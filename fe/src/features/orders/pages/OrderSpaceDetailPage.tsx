@@ -2,8 +2,8 @@ import { Fragment, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { isAxiosError } from 'axios';
 import { TransformWrapper, TransformComponent } from 'react-zoom-pan-pinch';
+import { ApiError } from '../../../lib/api/apiError';
 import { HeaderTopLeft } from '../../../components/layout/WmmsAppShell';
 import { resolveBackendAssetUrl } from '../../../constants/env';
 import { useWmms } from '../../auth/hooks/WmmsContext';
@@ -72,8 +72,10 @@ export default function OrderSpaceDetailPage() {
 
   const activeKey = spaceKey || currentSpaceKey || orderSpaces[0]?.spaceKey || '';
 
-  // Quyền người dùng
+  // Quyền người dùng (SALES chỉ xem thông tin đơn hàng & tiến độ, không truy cập BOM hay Đối chiếu tồn kho MRP)
   const activeRole = currentUser?.activeRole || 'OWNER';
+  const canViewCustomer = ['OWNER', 'ADMIN', 'SALES'].includes(activeRole);
+  const isSales = activeRole === 'SALES';
   const canReleaseBatches = ['OWNER', 'ADMIN', 'LEADER'].includes(activeRole);
   const canAccessBom = ['OWNER', 'PLANNER', 'ADMIN'].includes(activeRole);
   const canAccessReconciliation = [
@@ -143,7 +145,7 @@ export default function OrderSpaceDetailPage() {
 
     // Đánh giá tính hợp lệ để tick chọn phát hành hàng loạt:
     // 1. Chưa có BOM -> Chặn cứng (Disabled), nộp lên backend chắc chắn ném BOM_NOT_CONFIGURED
-    // 2. Đã phát hành hết 100% -> Chặn (Disabled)
+    // 2. Đã phát hành đủ số lượng -> Chặn (Disabled)
     let isEligible = true;
     let disableReason: string | null = null;
 
@@ -152,7 +154,7 @@ export default function OrderSpaceDetailPage() {
       disableReason = 'Chưa thiết lập định mức BOM (Chặn cứng)';
     } else if (remainingQty <= 0) {
       isEligible = false;
-      disableReason = 'Đã phát hành 100% số lượng';
+      disableReason = 'Đã phát hành đủ số lượng';
     }
 
     return {
@@ -257,8 +259,10 @@ export default function OrderSpaceDetailPage() {
         successCount++;
       } catch (err) {
         let msg = `Lỗi SP "${item.productName}": `;
-        if (isAxiosError(err)) {
-          msg += err.response?.data?.message || err.message;
+        if (err instanceof ApiError) {
+          msg += err.message;
+        } else if (err instanceof Error) {
+          msg += err.message;
         } else {
           msg += 'Không thể phát hành.';
         }
@@ -343,8 +347,10 @@ export default function OrderSpaceDetailPage() {
           <div>
             <div className="flex flex-wrap items-center gap-2.5">
               <h1 className="text-xl md:text-2xl font-extrabold text-slate-900 tracking-tight">
-                {spaceDetail?.spaceKey || fallbackSpace?.spaceKey || activeKey}:{' '}
-                {spaceDetail?.customerName || fallbackSpace?.customerName || 'Đang tải...'}
+                {spaceDetail?.spaceKey || fallbackSpace?.spaceKey || activeKey}
+                {canViewCustomer && (spaceDetail?.customerName || fallbackSpace?.customerName)
+                  ? `: ${spaceDetail?.customerName || fallbackSpace?.customerName}`
+                  : ''}
               </h1>
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-bold uppercase rounded-full bg-blue-50 text-blue-700 border border-blue-200 whitespace-nowrap">
                 <span className="w-1.5 h-1.5 rounded-full bg-blue-600" />
@@ -382,7 +388,14 @@ export default function OrderSpaceDetailPage() {
               <span className="text-slate-300">|</span>
               <span>
                 Hạn giao (ETD):{' '}
-                <strong className="text-rose-600">
+                <strong
+                  className={
+                    (spaceDetail?.isUrgentEtd ?? fallbackSpace?.isUrgentEtd) ||
+                    (spaceDetail?.daysRemaining ?? fallbackSpace?.daysRemaining ?? 0) < 0
+                      ? 'text-rose-600'
+                      : 'text-slate-900'
+                  }
+                >
                   {spaceDetail?.etdDate
                     ? new Date(spaceDetail.etdDate).toLocaleDateString('vi-VN')
                     : fallbackSpace?.etdDate || '—'}{' '}
@@ -424,55 +437,106 @@ export default function OrderSpaceDetailPage() {
           </div>
         </div>
 
-        {/* 4 KPI Cards */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-          <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-xs">
-            <div className="text-xs font-bold uppercase tracking-wider text-slate-500">
-              TỔNG SỐ LƯỢNG ĐẶT
+        {/* 4 KPI Cards (Ẩn đối với vai trò SALES) */}
+        {activeRole !== 'SALES' && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+            <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-xs">
+              <div className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                TỔNG SỐ LƯỢNG ĐẶT
+              </div>
+              <div className="text-2xl font-extrabold text-slate-900 mt-2">
+                {spaceDetail?.totalOrderedUnits ?? fallbackSpace?.totalOrderedUnits ?? 0} cái
+              </div>
+              <div className="text-xs text-slate-500 mt-1">
+                {spaceDetail?.totalOrderedSubtitle || `${lineItems.length} dòng sản phẩm`}
+              </div>
             </div>
-            <div className="text-2xl font-extrabold text-slate-900 mt-2">
-              {spaceDetail?.totalOrderedUnits ?? fallbackSpace?.totalOrderedUnits ?? 0} cái
-            </div>
-            <div className="text-xs text-slate-500 mt-1">
-              {spaceDetail?.totalOrderedSubtitle || `${lineItems.length} dòng sản phẩm`}
-            </div>
-          </div>
 
-          <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-xs">
-            <div className="text-xs font-bold uppercase tracking-wider text-slate-500">
-              TRẠNG THÁI BOM
+            <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-xs">
+              <div className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                TRẠNG THÁI BOM
+              </div>
+              <div
+                className={`text-2xl font-extrabold mt-2 ${
+                  spaceDetail?.bomStatusTitle === 'Sẵn sàng' ||
+                  (spaceDetail?.bomStatusTitle || '').includes('Sẵn sàng')
+                    ? 'text-emerald-600'
+                    : 'text-amber-600'
+                }`}
+              >
+                {spaceDetail?.bomStatusTitle || 'Đang kiểm tra'}
+              </div>
+              <div className="text-xs text-slate-500 mt-1">
+                {spaceDetail?.bomStatusSubtitle || 'Cập nhật từ định mức sản phẩm'}
+              </div>
             </div>
-            <div className="text-2xl font-extrabold text-emerald-600 mt-2">
-              {spaceDetail?.bomStatusTitle || 'Đang kiểm tra'}
-            </div>
-            <div className="text-xs text-slate-500 mt-1">
-              {spaceDetail?.bomStatusSubtitle || 'Cập nhật từ định mức sản phẩm'}
-            </div>
-          </div>
 
-          <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-xs">
-            <div className="text-xs font-bold uppercase tracking-wider text-slate-500">
-              PHÂN BỔ VẬT TƯ
+            <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-xs">
+              <div className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                PHÂN BỔ VẬT TƯ
+              </div>
+              <div className="text-2xl font-extrabold text-slate-900 mt-2">
+                {spaceDetail?.materialAllocationTitle || 'Chưa phân bổ'}
+              </div>
+              <div className="text-xs text-slate-500 mt-1">
+                {spaceDetail?.materialAllocationSubtitle || 'Theo dõi giữ chỗ tồn kho'}
+              </div>
             </div>
-            <div className="text-2xl font-extrabold text-slate-900 mt-2">
-              {spaceDetail?.materialAllocationTitle || 'Chưa phân bổ'}
-            </div>
-            <div className="text-xs text-slate-500 mt-1">
-              {spaceDetail?.materialAllocationSubtitle || 'Theo dõi giữ chỗ tồn kho'}
-            </div>
-          </div>
 
-          <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-xs">
-            <div className="text-xs font-bold uppercase tracking-wider text-slate-500">
-              TIẾN ĐỘ XƯỞNG
-            </div>
-            <div className="text-2xl font-extrabold text-slate-900 mt-2">
-              Hoàn thành {spaceDetail?.floorProgressPct ?? 0}%
-            </div>
-            <div className="text-xs text-slate-500 mt-1">
-              {spaceDetail?.floorProgressSubtitle || 'Tiến độ sản xuất tại xưởng'}
+            <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-xs">
+              <div className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                TIẾN ĐỘ XƯỞNG
+              </div>
+              <div className="text-2xl font-extrabold text-slate-900 mt-2">
+                Hoàn thành {spaceDetail?.floorProgressPct ?? 0}%
+              </div>
+              <div className="text-xs text-slate-500 mt-1">
+                {spaceDetail?.floorProgressSubtitle || 'Tiến độ sản xuất tại xưởng'}
+              </div>
             </div>
           </div>
+        )}
+
+        {/* Recent Space Activity & Milestones (Đặt ngay dưới khung thông tin đơn hàng) */}
+        <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-xs">
+          <h2 className="text-base font-bold text-slate-900 mb-4">
+            Nhật ký tiến độ &amp; Cột mốc đơn hàng
+          </h2>
+
+          {milestones.length === 0 ? (
+            <p className="text-sm text-slate-500">Chưa có cột mốc hoạt động nào được ghi nhận.</p>
+          ) : (
+            <div className="relative pl-6 border-l-2 border-slate-200 space-y-5 text-sm">
+              {milestones.map((m, i) => {
+                const parsedDate = m.timestamp ? new Date(m.timestamp) : null;
+                const timeStr =
+                  parsedDate && !Number.isNaN(parsedDate.getTime())
+                    ? parsedDate.toLocaleString('vi-VN')
+                    : m.timestamp || '';
+                const actorStr = m.actorName
+                  ? `bởi ${m.actorName}${m.actorRole ? ` (${m.actorRole})` : ''}`
+                  : '';
+                const metaSuffix = [timeStr, actorStr].filter(Boolean).join(' ');
+
+                return (
+                  <div key={i} className="relative">
+                    <span
+                      className={`w-3 h-3 rounded-full absolute -left-[31px] top-1 ring-4 ring-white ${
+                        i === 0 ? 'bg-emerald-500' : i === 1 ? 'bg-blue-600' : 'bg-slate-400'
+                      }`}
+                    />
+                    <div className="text-slate-900">
+                      <strong className="font-bold">{m.title}</strong>
+                      {metaSuffix && (
+                        <span className="text-slate-500 text-xs"> — {metaSuffix}</span>
+                      )}
+                    </div>
+                    <p className="text-slate-600 text-sm mt-0.5">{m.description}</p>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {/* Ordered Product Line Items Table */}
@@ -500,22 +564,28 @@ export default function OrderSpaceDetailPage() {
                   <th className="py-3.5 px-3 min-w-[190px]">Mẫu sản phẩm &amp; quy cách</th>
                   <th className="py-3.5 px-3 min-w-[115px]">Quy cách hoàn thiện</th>
                   <th className="py-3.5 px-3 min-w-[90px]">Số lượng đặt</th>
-                  <th className="py-3.5 px-3 min-w-[130px]">Tiến độ phát hành</th>
+                  {!isSales && (
+                    <th className="py-3.5 px-3 min-w-[130px]">Tiến độ phát hành</th>
+                  )}
                   <th className="py-3.5 px-3 min-w-[145px]">Bản vẽ kỹ thuật</th>
-                  <th className="py-3.5 px-3 min-w-[140px]">Trạng thái BOM</th>
-                  <th className="py-3.5 px-4 text-right min-w-[175px]">Thao tác</th>
+                  {!isSales && (
+                    <>
+                      <th className="py-3.5 px-3 min-w-[140px]">Trạng thái BOM</th>
+                      <th className="py-3.5 px-4 text-right min-w-[175px]">Thao tác</th>
+                    </>
+                  )}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 text-sm bg-white">
                 {isLoading ? (
                   <tr>
-                    <td colSpan={8} className="py-10 px-6 text-center text-slate-500">
+                    <td colSpan={isSales ? 5 : 8} className="py-10 px-6 text-center text-slate-500">
                       Đang tải danh sách sản phẩm trong Không gian đơn hàng...
                     </td>
                   </tr>
                 ) : lineItems.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="py-10 px-6 text-center text-rose-600 font-semibold">
+                    <td colSpan={isSales ? 5 : 8} className="py-10 px-6 text-center text-rose-600 font-semibold">
                       Lỗi: Không tìm thấy dữ liệu sản phẩm nào trong Không gian đơn hàng này.
                     </td>
                   </tr>
@@ -545,21 +615,23 @@ export default function OrderSpaceDetailPage() {
                         <td className="py-4 px-3 font-bold text-slate-900 whitespace-nowrap">
                           {fmtNum(item.orderedQty)} cái
                         </td>
-                        <td className="py-4 px-3 whitespace-nowrap">
-                          <div className="text-xs font-bold text-slate-800">
-                            <span className={stats.initialReleasedQty > 0 ? 'text-blue-600' : 'text-slate-400'}>
-                              {fmtNum(stats.initialReleasedQty)}
-                            </span>{' '}
-                            / {fmtNum(item.orderedQty)} SP
-                          </div>
-                          <div className="text-[11px] text-slate-500 mt-0.5">
-                            {stats.remainingQty > 0 ? (
-                              <span>Còn {fmtNum(stats.remainingQty)} SP</span>
-                            ) : (
-                              <span className="text-emerald-600 font-bold">✓ Đã phát hành 100%</span>
-                            )}
-                          </div>
-                        </td>
+                        {!isSales && (
+                          <td className="py-4 px-3 whitespace-nowrap">
+                            <div className="text-xs font-bold text-slate-800">
+                              <span className={stats.initialReleasedQty > 0 ? 'text-blue-600' : 'text-slate-400'}>
+                                {fmtNum(stats.initialReleasedQty)}
+                              </span>{' '}
+                              / {fmtNum(item.orderedQty)} SP
+                            </div>
+                            <div className="text-[11px] text-slate-500 mt-0.5">
+                              {stats.remainingQty > 0 ? (
+                                <span>Còn {fmtNum(stats.remainingQty)} SP</span>
+                              ) : (
+                                <span className="text-emerald-600 font-bold">✓ Đã phát hành đủ</span>
+                              )}
+                            </div>
+                          </td>
+                        )}
                         <td className="py-4 px-3 whitespace-nowrap">
                           {(() => {
                             const imgUrl = !brokenImageIds[item.orderItemId]
@@ -640,49 +712,53 @@ export default function OrderSpaceDetailPage() {
                             return <span className="text-slate-400 text-xs italic">Chưa đính kèm</span>;
                           })()}
                         </td>
-                        <td className="py-4 px-3 whitespace-nowrap">
-                          <span
-                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-bold uppercase rounded-full border whitespace-nowrap ${badgeStyle.badge}`}
-                          >
-                            <span className={`w-1.5 h-1.5 rounded-full ${badgeStyle.dot}`} />
-                            {(item as { bomLifecycleLabel?: string; itemStatusLabel?: string }).bomLifecycleLabel ||
-                              (item as { itemStatusLabel?: string }).itemStatusLabel ||
-                              bomStatusLabel(statusText)}
-                          </span>
-                        </td>
-                        <td className="py-4 px-4 text-right whitespace-nowrap space-x-2">
-                          {canAccessBom && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                navigate(
-                                  `/bom?spaceKey=${encodeURIComponent(activeKey)}&orderItemId=${item.orderItemId}&sku=${encodeURIComponent(item.productSku)}`
-                                )
-                              }
-                              className="px-2.5 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
-                            >
-                              Xem BOM →
-                            </button>
-                          )}
+                        {!isSales && (
+                          <>
+                            <td className="py-4 px-3 whitespace-nowrap">
+                              <span
+                                className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-bold uppercase rounded-full border whitespace-nowrap ${badgeStyle.badge}`}
+                              >
+                                <span className={`w-1.5 h-1.5 rounded-full ${badgeStyle.dot}`} />
+                                {(item as { bomLifecycleLabel?: string; itemStatusLabel?: string }).bomLifecycleLabel ||
+                                  (item as { itemStatusLabel?: string }).itemStatusLabel ||
+                                  bomStatusLabel(statusText)}
+                              </span>
+                            </td>
+                            <td className="py-4 px-4 text-right whitespace-nowrap space-x-2">
+                              {canAccessBom && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    navigate(
+                                      `/bom?spaceKey=${encodeURIComponent(activeKey)}&orderItemId=${item.orderItemId}&sku=${encodeURIComponent(item.productSku)}`
+                                    )
+                                  }
+                                  className="px-2.5 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
+                                >
+                                  Xem BOM →
+                                </button>
+                              )}
 
-                          {canAccessProductionProgress && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                navigate(
-                                  `/production/progress?spaceKey=${encodeURIComponent(activeKey)}&orderItemId=${item.orderItemId}&sku=${encodeURIComponent(item.productSku)}`
-                                )
-                              }
-                              className="px-2.5 py-1.5 text-xs font-bold text-blue-700 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100 transition cursor-pointer shadow-2xs"
-                            >
-                              Tiến trình SX →
-                            </button>
-                          )}
+                              {canAccessProductionProgress && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    navigate(
+                                      `/production/progress?spaceKey=${encodeURIComponent(activeKey)}&orderItemId=${item.orderItemId}&sku=${encodeURIComponent(item.productSku)}`
+                                    )
+                                  }
+                                  className="px-2.5 py-1.5 text-xs font-bold text-blue-700 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100 transition cursor-pointer shadow-2xs"
+                                >
+                                  Tiến trình SX →
+                                </button>
+                              )}
 
-                          {!canAccessBom && !canAccessProductionProgress && (
-                            <span className="text-xs text-slate-400 italic">Chỉ xem</span>
-                          )}
-                        </td>
+                              {!canAccessBom && !canAccessProductionProgress && (
+                                <span className="text-xs text-slate-400 italic">Chỉ xem</span>
+                              )}
+                            </td>
+                          </>
+                        )}
                       </tr>
                     );
                   })
@@ -769,36 +845,6 @@ export default function OrderSpaceDetailPage() {
             </div>
           </div>
         </div>
-
-        {/* Recent Space Activity & Milestones */}
-        <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-xs">
-          <h2 className="text-base font-bold text-slate-900 mb-4">
-            Nhật ký tiến độ &amp; Cột mốc đơn hàng
-          </h2>
-
-          {milestones.length === 0 ? (
-            <p className="text-sm text-slate-500">Chưa có cột mốc hoạt động nào được ghi nhận.</p>
-          ) : (
-            <div className="relative pl-6 border-l-2 border-slate-200 space-y-5 text-sm">
-              {milestones.map((m, i) => (
-                <div key={i} className="relative">
-                  <span
-                    className={`w-3 h-3 rounded-full absolute -left-[31px] top-1 ring-4 ring-white ${
-                      i === 0 ? 'bg-emerald-500' : i === 1 ? 'bg-blue-600' : 'bg-slate-400'
-                    }`}
-                  />
-                  <div className="text-slate-900">
-                    <strong className="font-bold">{m.title}</strong>{' '}
-                    <span className="text-slate-500 text-xs">
-                      — {new Date(m.timestamp).toLocaleString('vi-VN')} bởi {m.actorName} ({m.actorRole})
-                    </span>
-                  </div>
-                  <p className="text-slate-600 text-sm mt-0.5">{m.description}</p>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
       </div>
 
       {/* MODAL PHÁT HÀNH LỆNH SẢN XUẤT HÀNG LOẠT (BULK RELEASE) */}
@@ -812,7 +858,7 @@ export default function OrderSpaceDetailPage() {
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
                   Không gian đơn hàng: <strong className="font-mono text-slate-800">{activeKey}</strong>.
-                  Các sản phẩm chưa có định mức BOM hoặc đã phát hành hết 100% sẽ được khóa an toàn.
+                  Các sản phẩm chưa có định mức BOM hoặc đã phát hành đủ số lượng sẽ được khóa an toàn.
                 </p>
               </div>
               {!isBulkExecuting && (

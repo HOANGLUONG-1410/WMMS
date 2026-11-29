@@ -125,7 +125,7 @@ public class StandardQualityGateDto
     public string QualityGateName { get; set; } = string.Empty;
     public int StageSequence { get; set; }
     public bool IsHoldPoint { get; set; }
-    public string InspectionType { get; set; } = "100% Gate";
+    public string InspectionType { get; set; } = "Kiểm định bắt buộc";
     public string InspectionCriteria { get; set; } = string.Empty;
 }
 
@@ -336,11 +336,5 @@ public class IssueReplenishLotRequestDto
 
     /// <summary>Lý do phát hành lô bù và thông tin phế phẩm KCS.</summary>
     public string? Reason { get; set; }
-
-    /// <summary>Cho phép chạy trước các công đoạn đầu (Overdrive) nếu phụ kiện chưa xuất kho.</summary>
-    public bool AllowOverdrive { get; set; } = false;
-
-    /// <summary>Lý do giải trình kỹ thuật nếu kích hoạt Overdrive.</summary>
-    public string? OverdriveJustification { get; set; }
 }
 

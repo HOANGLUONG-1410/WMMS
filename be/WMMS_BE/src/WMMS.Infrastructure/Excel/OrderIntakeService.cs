@@ -421,7 +421,7 @@ public class OrderIntakeService : IOrderIntakeService
                 customer = new Customer
                 {
                     CustomerCode = generatedCode,
-                    CompanyName = request.CustomerName.Trim(),
+                    CompanyName = string.IsNullOrWhiteSpace(request.CustomerName) ? $"Khách hàng {generatedCode}" : request.CustomerName.Trim(),
                     Country = string.IsNullOrWhiteSpace(request.CustomerCountry) ? "USA" : request.CustomerCountry.Trim(),
                     CreatedAt = now,
                     UpdatedAt = now
@@ -432,14 +432,18 @@ public class OrderIntakeService : IOrderIntakeService
 
             // 3. Xác định ngày đặt hàng và hạn giao ETD sớm nhất trong các dòng PO
             var orderDate = request.OrderDate?.Date ?? now.Date;
-            var earliestEtd = request.TargetEtd?.Date ?? now.Date.AddDays(25);
+            DateTime? parsedRowMinEtd = null;
             foreach (var r in validationResult.Rows)
             {
-                if (TryParseFlexibleDate(r.TargetEtd, out var rowEtd) && rowEtd.Date < earliestEtd)
+                if (TryParseFlexibleDate(r.TargetEtd, out var rowEtd))
                 {
-                    earliestEtd = rowEtd.Date;
+                    if (!parsedRowMinEtd.HasValue || rowEtd.Date < parsedRowMinEtd.Value)
+                    {
+                        parsedRowMinEtd = rowEtd.Date;
+                    }
                 }
             }
+            var earliestEtd = request.TargetEtd?.Date ?? parsedRowMinEtd ?? now.Date.AddDays(25);
 
             // 4. Tạo bản ghi CustomerOrder (bảng sales_orders)
             var salesOrder = new CustomerOrder
@@ -590,22 +594,36 @@ public class OrderIntakeService : IOrderIntakeService
             await _context.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
 
-            if (_notificationHubService != null)
+            try
             {
-                await _notificationHubService.NotifyOrderSpaceCreatedAsync(
-                    orderSpace.SpaceKey,
-                    salesOrder.PoNumber,
-                    customer.CompanyName,
-                    totalUnits,
-                    validationResult.Rows.Count,
-                    cancellationToken);
+                if (_notificationHubService != null)
+                {
+                    await _notificationHubService.NotifyOrderSpaceCreatedAsync(
+                        orderSpace.SpaceKey,
+                        salesOrder.PoNumber,
+                        customer.CompanyName,
+                        totalUnits,
+                        validationResult.Rows.Count,
+                        cancellationToken);
+                }
+            }
+            catch
+            {
+                // Lỗi phát thông báo SignalR sau khi đã Commit CSDL không được làm rollback hoặc trả lỗi 500
             }
 
             return await GetOrderSpaceDetailAsync(orderSpace.SpaceKey, false, cancellationToken);
         }
         catch
         {
-            await transaction.RollbackAsync(cancellationToken);
+            try
+            {
+                await transaction.RollbackAsync(cancellationToken);
+            }
+            catch
+            {
+                // Bỏ qua nếu transaction đã hoàn tất trước đó
+            }
             throw;
         }
     }
@@ -632,7 +650,9 @@ public class OrderIntakeService : IOrderIntakeService
         var mappedItems = allOrders.Select(o => MapToSalesOrderListItem(o, today)).ToList();
 
         // Tính toán 3 KPI Cards trên đầu màn hình SCR-ORD-01
-        var activeOrders = mappedItems.Where(i => i.OrderStatus != nameof(OrderStatusEnum.CANCELLED)).ToList();
+        var activeOrders = mappedItems.Where(i =>
+            i.OrderStatus != nameof(OrderStatusEnum.CANCELLED) &&
+            i.OrderStatus != nameof(OrderStatusEnum.COMPLETED)).ToList();
         var inProductionCount = activeOrders.Count(i => i.LifecycleStatusBadge == "IN_PRODUCTION");
         var bomSettingCount = activeOrders.Count(i => i.LifecycleStatusBadge == "BOM_SETTING");
         var newlyReceivedCount = activeOrders.Count(i => i.LifecycleStatusBadge == "NEWLY_RECEIVED");
@@ -783,23 +803,28 @@ public class OrderIntakeService : IOrderIntakeService
         }).ToList();
 
         // Tính toán 4 thẻ KPI trên màn hình SCR-ORD-03
-        var readyBomCount = lineDtos.Count(l => l.BomLifecycleBadge == "READY_FOR_PRODUCTION");
+        var readyBomCount = lineDtos.Count(l => l.BomLifecycleBadge is "READY_FOR_PRODUCTION" or "APPROVED" or "WAITING_FOR_MATERIALS");
         var bomReadyPct = lineDtos.Count > 0 ? (int)Math.Round(readyBomCount * 100.0 / lineDtos.Count) : 0;
         var avgScrap = lineDtos.Where(l => l.ScrapRatePct.HasValue).Select(l => l.ScrapRatePct!.Value).DefaultIfEmpty(3.5m).Average();
 
-        var bomStatusTitle = bomReadyPct == 100
-            ? "100% Sẵn sàng"
-            : bomReadyPct > 0
-                ? $"{bomReadyPct}% Sẵn sàng"
+        var bomStatusTitle = lineDtos.Count > 0 && readyBomCount == lineDtos.Count
+            ? "Sẵn sàng"
+            : readyBomCount > 0
+                ? $"Đã duyệt {readyBomCount}/{lineDtos.Count} dòng"
                 : "Chờ thiết lập";
-        var bomStatusSubtitle = bomReadyPct > 0
+        var bomStatusSubtitle = readyBomCount > 0
             ? $"Đã bóc tách định mức với tỷ lệ hao hụt {avgScrap:0.#}%"
             : "Đang chờ thiết lập định mức BOM & quy trình sản xuất";
 
-        var allAllocations = order.OrderItems.SelectMany(oi => oi.MaterialAllocations).ToList();
-        var materialAllocationTitle = allAllocations.Count > 0 && allAllocations.All(a => a.ShortageQty <= 0)
+        var activeAllocations = order.OrderItems
+            .SelectMany(oi => oi.MaterialAllocations)
+            .Where(a => a.AllocationStatus != AllocationStatusEnum.RELEASED)
+            .ToList();
+        var allItemsHaveAlloc = order.OrderItems.Count > 0 &&
+            order.OrderItems.All(oi => oi.MaterialAllocations.Any(a => a.AllocationStatus != AllocationStatusEnum.RELEASED));
+        var materialAllocationTitle = allItemsHaveAlloc && activeAllocations.All(a => a.ShortageQty <= 0)
             ? "Đã khóa đủ vật tư"
-            : allAllocations.Count > 0
+            : activeAllocations.Count > 0
                 ? "Tạm giữ một phần / Chờ mua"
                 : "Chưa phân bổ";
         var materialAllocationSubtitle = materialAllocationTitle == "Đã khóa đủ vật tư"
@@ -807,11 +832,11 @@ public class OrderIntakeService : IOrderIntakeService
             : "Đang chờ đối chiếu tồn kho và phân bổ vật tư";
 
         var lifecycleBadge = DetermineLifecycleBadge(order);
-        var floorProgressPct = space.OverallProgressPct;
+        var floorProgressPct = ResolveOrderProgressPct(order);
         var floorSubtitle = floorProgressPct >= 100
             ? "Đã hoàn tất toàn bộ công đoạn và đóng gói thành phẩm"
             : floorProgressPct > 0
-                ? $"Đang gia công tại xưởng ({floorProgressPct:0.#}% khối lượng hoàn thành)"
+                ? "Đang gia công sản xuất tại xưởng"
                 : "Đang chờ phát lệnh sản xuất xuống xưởng";
 
         // Xây dựng dòng thời gian hoạt động Recent Space Activity & Milestones (SCR-ORD-03)
@@ -822,7 +847,7 @@ public class OrderIntakeService : IOrderIntakeService
             {
                 Title = "Đã xuất kho vật tư xuống xưởng sản xuất",
                 ActorAndTimestamp = $"{order.OrderDate.AddDays(4):dd/MM/yyyy} 14:20 bởi Vũ Đức Thắng (Thủ kho)",
-                Description = "Đã bàn giao 100% gỗ phôi và phụ kiện kim khí cho Quản đốc. Đã mở khóa lô sản xuất.",
+                Description = "Đã bàn giao đầy đủ gỗ phôi và phụ kiện kim khí cho Quản đốc. Đã mở khóa lô sản xuất.",
                 DotColor = "green",
                 OccurredAt = order.OrderDate.AddDays(4)
             });
@@ -962,12 +987,12 @@ public class OrderIntakeService : IOrderIntakeService
         var lifecycleBadge = DetermineLifecycleBadge(order);
 
         var itemDescriptions = order.OrderItems
-            .Select(oi => oi.Product?.ProductName ?? "Sản phẩm nội thất gỗ")
+            .Select(oi => ShortenProductSummaryName(oi.Product?.ProductName))
             .Distinct()
             .ToList();
 
         var volumeSummary = order.OrderItems.Count > 1
-            ? $"{totalUnits} bộ ({string.Join(" + ", itemDescriptions.Take(2))})"
+            ? $"{totalUnits} bộ"
             : $"{totalUnits} chiếc {itemDescriptions.FirstOrDefault() ?? "sản phẩm gỗ"}";
 
         var customerDisplay = !string.IsNullOrWhiteSpace(order.Customer?.Country)
@@ -992,8 +1017,63 @@ public class OrderIntakeService : IOrderIntakeService
             LineItemsVolumeSummary = volumeSummary,
             OrderStatus = order.Status.ToString(),
             LifecycleStatusBadge = lifecycleBadge,
-            OverallProgressPct = order.OrderSpace?.OverallProgressPct ?? 0m
+            OverallProgressPct = ResolveOrderProgressPct(order)
         };
+    }
+
+    /// <summary>
+    /// Rút gọn tên sản phẩm trên cột Dòng hàng / Số lượng (ví dụ: "Tủ sideboard gỗ tần bì 3 ngăn" -> "Tủ sideboard").
+    /// </summary>
+    private static string ShortenProductSummaryName(string? productName)
+    {
+        if (string.IsNullOrWhiteSpace(productName))
+        {
+            return "sản phẩm gỗ";
+        }
+
+        var trimmed = productName.Trim();
+        var lower = trimmed.ToLowerInvariant();
+        if (lower.Contains("sideboard")) return "Tủ sideboard";
+        if (lower.Contains("bàn cà phê")) return "Bàn cà phê";
+        if (lower.Contains("khung giường")) return "Khung giường";
+        if (lower.Contains("ghế đẩu")) return "Ghế đẩu gỗ";
+        if (lower.Contains("ghế ăn")) return "Ghế ăn";
+        if (lower.Contains("bàn ăn")) return "Bàn ăn";
+
+        var woodIdx = lower.IndexOf(" gỗ ", StringComparison.Ordinal);
+        if (woodIdx > 0)
+        {
+            return trimmed[..woodIdx].Trim();
+        }
+
+        return trimmed;
+    }
+
+    private static decimal ResolveOrderProgressPct(CustomerOrder order)
+    {
+        if (order.Status == OrderStatusEnum.COMPLETED)
+        {
+            return 100m;
+        }
+
+        if (order.OrderSpace != null && order.OrderSpace.OverallProgressPct > 0m)
+        {
+            return order.OrderSpace.OverallProgressPct;
+        }
+
+        var totalUnits = order.OrderItems.Sum(oi => oi.OrderedQty);
+        if (totalUnits <= 0)
+        {
+            return 0m;
+        }
+
+        var doneUnits = order.OrderItems
+            .Where(oi => oi.Status == OrderItemStatusEnum.DONE)
+            .Sum(oi => oi.OrderedQty);
+
+        return doneUnits > 0
+            ? Math.Min(100m, Math.Round((decimal)doneUnits * 100m / totalUnits, 2))
+            : 0m;
     }
 
     private static string DetermineLifecycleBadge(CustomerOrder order)

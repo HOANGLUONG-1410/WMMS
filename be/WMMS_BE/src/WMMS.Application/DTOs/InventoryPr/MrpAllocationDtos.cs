@@ -295,3 +295,42 @@ public class ScrapReplenishmentPreviewDto
     public string Recommendation { get; set; } = string.Empty;
     public List<ScrapMaterialAllocationDetailDto> MaterialRequirements { get; set; } = new();
 }
+
+/// <summary>
+/// DTO Tổng hợp thông tin Yêu cầu Cấp bù Phế phẩm trên toàn nhà máy (UC-75, SC-14b).
+/// Phục vụ Bảng điều khiển Giám đốc/Chủ xưởng (Executive Dashboard) để theo dõi và phê duyệt.
+/// </summary>
+public class ScrapReplenishmentSummaryDto
+{
+    public long OrderItemId { get; set; }
+    public long OrderId { get; set; }
+    public string PoNumber { get; set; } = string.Empty;
+    public string CustomerName { get; set; } = string.Empty;
+    public string ProductSku { get; set; } = string.Empty;
+    public string ProductName { get; set; } = string.Empty;
+    public int OrderedQty { get; set; }
+    public int ActiveBatchQty { get; set; }
+    public int TotalScrappedQty { get; set; }
+    public int IssuedReplenishLotQty { get; set; }
+    public int MissingQty { get; set; }
+    public string Status { get; set; } = string.Empty;
+    public string StatusLabel { get; set; } = string.Empty;
+    public bool IsStockSufficient { get; set; }
+    public long? PurchaseRequestId { get; set; }
+    public string? PurchaseRequestCode { get; set; }
+    public string? PurchaseRequestStatus { get; set; }
+    public DateTime? EtdDate { get; set; }
+}
+
+/// <summary>
+/// DTO Yêu cầu Phê duyệt Cấp bù Phế phẩm từ Chủ xưởng (UC-75).
+/// </summary>
+public class ApproveScrapReplenishmentRequestDto
+{
+    /// <summary>Ghi chú hoặc phê duyệt từ Chủ xưởng.</summary>
+    public string? ApprovalNote { get; set; }
+
+    /// <summary>Tự động tạo hoặc gom phần thiếu hụt kho vào Phiếu PR tổng hợp trong ngày (mặc định: true).</summary>
+    public bool AutoCreatePrIfShortage { get; set; } = true;
+}
+

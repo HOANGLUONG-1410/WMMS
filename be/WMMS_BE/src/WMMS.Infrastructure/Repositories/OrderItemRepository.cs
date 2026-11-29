@@ -65,6 +65,17 @@ public class OrderItemRepository : IOrderItemRepository
             .ToListAsync(cancellationToken);
     }
 
+    public async Task<List<OrderItem>> GetAllOrderItemsForScrapReplenishmentAsync(CancellationToken cancellationToken = default)
+    {
+        return await BuildFullMrpQuery()
+            .Where(oi => oi.CustomerOrder.Status != OrderStatusEnum.CANCELLED &&
+                         oi.BomHeader != null)
+            .OrderBy(oi => oi.CustomerOrder.EtdDate)
+            .ThenBy(oi => oi.OrderId)
+            .ThenBy(oi => oi.OrderItemId)
+            .ToListAsync(cancellationToken);
+    }
+
     public async Task<List<OrderItem>> GetWaitingMaterialItemsOrderedByEtdAsync(
         IEnumerable<long>? filterMaterialIds = null,
         CancellationToken cancellationToken = default)
@@ -78,7 +89,10 @@ public class OrderItemRepository : IOrderItemRepository
                          (oi.Status == OrderItemStatusEnum.WAITING_MAT ||
                           oi.Status == OrderItemStatusEnum.BOM_APPROVED ||
                           oi.BomHeader.BomStatus == BomStatusEnum.WAITING_FOR_MATERIALS ||
-                          oi.BomHeader.BomStatus == BomStatusEnum.APPROVED));
+                          oi.BomHeader.BomStatus == BomStatusEnum.APPROVED ||
+                          oi.MaterialAllocations.Any(a =>
+                              a.AllocationStatus != AllocationStatusEnum.RELEASED &&
+                              a.RequiredQty > a.ReservedQty + a.IssuedQty)));
 
         if (materialIdSet != null && materialIdSet.Count > 0)
         {

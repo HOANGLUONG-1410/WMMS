@@ -467,7 +467,7 @@ public class ProductionOrderService : IProductionOrderService
                 WorkstationName = "Trạm KCS xuất xưởng & Đóng thùng Carton (KCS & Packing)",
                 DefaultStageSequence = 7,
                 StandardCapacityPerHour = 150,
-                Description = "Kiểm tra chất lượng xuất xưởng 100%, dán nhãn tem kiểm định KCS, bọc xốp màng PE và đóng thùng carton 5 lớp."
+                Description = "Kiểm tra chất lượng xuất xưởng toàn bộ sản phẩm, dán nhãn tem kiểm định KCS, bọc xốp màng PE và đóng thùng carton 5 lớp."
             }
         };
     }
@@ -482,7 +482,7 @@ public class ProductionOrderService : IProductionOrderService
                 QualityGateName = "Cổng kiểm soát độ ẩm & Kích thước phôi (Rough Mill Gate)",
                 StageSequence = 1,
                 IsHoldPoint = false,
-                InspectionType = "In-Process Self-Check",
+                InspectionType = "Tự kiểm tra trên chuyền",
                 InspectionCriteria = "Độ ẩm gỗ tự nhiên < 12%, kích thước phôi sai lệch chiều dài/dày không quá ±1.0mm."
             },
             new()
@@ -491,7 +491,7 @@ public class ProductionOrderService : IProductionOrderService
                 QualityGateName = "Cổng kiểm soát độ nhẵn & Độ phẳng bề mặt (Sanding Gate)",
                 StageSequence = 3,
                 IsHoldPoint = false,
-                InspectionType = "In-Process Self-Check",
+                InspectionType = "Tự kiểm tra trên chuyền",
                 InspectionCriteria = "Bề mặt gỗ phẳng đều, không vết lẹm dao bào, độ nhám Ra <= 3.2µm."
             },
             new()
@@ -500,7 +500,7 @@ public class ProductionOrderService : IProductionOrderService
                 QualityGateName = "Cổng kiểm soát độ khít mộng & Tim lỗ khoan (CNC Joinery Gate)",
                 StageSequence = 4,
                 IsHoldPoint = false,
-                InspectionType = "In-Process Self-Check",
+                InspectionType = "Tự kiểm tra trên chuyền",
                 InspectionCriteria = "Mộng âm dương khít chặt (khe hở <= 0.2mm), tim lỗ cam chốt chuẩn xác theo bản vẽ CAD."
             },
             new()
@@ -509,8 +509,8 @@ public class ProductionOrderService : IProductionOrderService
                 QualityGateName = "Cổng KCS bắt buộc Kết cấu khung & Mộng dán keo (Hold Point Assembly Gate)",
                 StageSequence = 5,
                 IsHoldPoint = true,
-                InspectionType = "100% Mandatory Gate (Hold Point)",
-                InspectionCriteria = "Độ vuông góc chéo sai lệch <= 1.0mm, keo ghép mộng ngấu 100%, kết cấu chịu lực đạt chuẩn trước khi chuyển sang sơn."
+                InspectionType = "Cổng kiểm định bắt buộc (Hold Point)",
+                InspectionCriteria = "Độ vuông góc chéo sai lệch <= 1.0mm, keo ghép mộng ngấu đều, kết cấu chịu lực đạt chuẩn trước khi chuyển sang sơn."
             },
             new()
             {
@@ -518,7 +518,7 @@ public class ProductionOrderService : IProductionOrderService
                 QualityGateName = "Cổng kiểm soát màng sơn & Màu sắc hoàn thiện (Finish Coating Gate)",
                 StageSequence = 6,
                 IsHoldPoint = false,
-                InspectionType = "In-Process Self-Check",
+                InspectionType = "Tự kiểm tra trên chuyền",
                 InspectionCriteria = "Màng sơn phủ bóng đều màu, không da cam, không bọt khí rộp, độ bám dính đạt cấp 1."
             },
             new()
@@ -527,8 +527,8 @@ public class ProductionOrderService : IProductionOrderService
                 QualityGateName = "Cổng KCS xuất xưởng & Đóng gói hoàn thiện (Final QC Gate)",
                 StageSequence = 7,
                 IsHoldPoint = false,
-                InspectionType = "100% Mandatory Gate",
-                InspectionCriteria = "Kiểm tra ngoại quan 100% không trầy xước, đầy đủ tem mác barcode, phụ kiện ốc vít kèm theo và đóng thùng đạt chuẩn."
+                InspectionType = "Cổng kiểm định bắt buộc",
+                InspectionCriteria = "Kiểm tra ngoại quan toàn bộ sản phẩm không trầy xước, đầy đủ tem mác barcode, phụ kiện ốc vít kèm theo và đóng thùng đạt chuẩn."
             }
         };
     }
@@ -608,7 +608,7 @@ public class ProductionOrderService : IProductionOrderService
         if (!is100Passed)
         {
             throw new DomainException(
-                $"Công đoạn {currentSeq} ({currentStep.StageName}) chưa đạt 100% sản phẩm đạt chuẩn ({currentStep.PassedQty}/{batch.BatchQty} sản phẩm). Bắt buộc bộ phận KCS kiểm tra đạt 100% mới được chuyển sang công đoạn tiếp theo.",
+                $"Công đoạn {currentSeq} ({currentStep.StageName}) chưa hoàn tất nghiệm thu chất lượng cho toàn bộ sản phẩm ({currentStep.PassedQty}/{batch.BatchQty} sản phẩm). Bắt buộc bộ phận KCS kiểm tra đạt chuẩn đủ số lượng mới được chuyển sang công đoạn tiếp theo.",
                 "QC_GATE_INCOMPLETE");
         }
 
@@ -718,7 +718,7 @@ public class ProductionOrderService : IProductionOrderService
                 EntityId = batch.BatchCode,
                 BeforeState = $"Stage_{currentSeq}",
                 AfterState = targetSeq <= maxSeq ? $"Stage_{targetSeq}" : "DONE",
-                Reason = request.Notes ?? $"Chuyển bước lô sản xuất {batch.BatchCode} từ công đoạn {currentSeq} sang {(targetSeq <= maxSeq ? $"công đoạn {targetSeq}" : "Hoàn tất sản xuất")} sau khi đạt 100% kiểm định KCS.",
+                Reason = request.Notes ?? $"Chuyển bước lô sản xuất {batch.BatchCode} từ công đoạn {currentSeq} sang {(targetSeq <= maxSeq ? $"công đoạn {targetSeq}" : "Hoàn tất sản xuất")} sau khi hoàn tất kiểm định KCS.",
                 CreatedAt = DateTime.UtcNow
             });
 
@@ -829,7 +829,7 @@ public class ProductionOrderService : IProductionOrderService
         if (request.InspectedQty != batch.BatchQty)
         {
             throw new DomainException(
-                $"Số lượng đưa vào kiểm định ({request.InspectedQty} sản phẩm) phải bằng đúng 100% sản lượng hiện có của lô ({batch.BatchQty} sản phẩm). Không chấp nhận kiểm định xác suất.",
+                $"Số lượng đưa vào kiểm định ({request.InspectedQty} sản phẩm) phải bằng đúng toàn bộ sản lượng hiện có của lô ({batch.BatchQty} sản phẩm). Không chấp nhận kiểm định xác suất.",
                 "QC_100_RULE_VIOLATION");
         }
 
@@ -875,7 +875,7 @@ public class ProductionOrderService : IProductionOrderService
                     EntityId = batch.BatchCode,
                     BeforeState = $"Stage_{step.StageSequence}_IN_PROGRESS",
                     AfterState = $"Stage_{step.StageSequence}_100_PASS",
-                    Reason = $"Kiểm định KCS đạt chuẩn 100% ({request.PassQty}/{request.InspectedQty} sản phẩm) tại công đoạn {step.StageName} cho lô {batch.BatchCode}.",
+                    Reason = $"Kiểm định KCS đạt chuẩn toàn bộ ({request.PassQty}/{request.InspectedQty} sản phẩm) tại công đoạn {step.StageName} cho lô {batch.BatchCode}.",
                     CreatedAt = DateTime.UtcNow
                 });
 
@@ -891,7 +891,7 @@ public class ProductionOrderService : IProductionOrderService
                     PassQty = request.PassQty,
                     FailQty = 0,
                     IsBranched = false,
-                    Message = $"Ghi nhận kiểm định đạt chuẩn 100% ({request.PassQty} SP). Lô sản xuất {batch.BatchCode} đủ điều kiện chuyển sang công đoạn tiếp theo."
+                    Message = $"Ghi nhận kiểm định đạt chuẩn ({request.PassQty} SP). Lô sản xuất {batch.BatchCode} đủ điều kiện chuyển sang công đoạn tiếp theo."
                 };
             }
             else
@@ -1070,7 +1070,7 @@ public class ProductionOrderService : IProductionOrderService
                         RequiresScrapReplenishment = true,
                         SpawnedSubBatchId = null,
                         SpawnedSubBatchCode = null,
-                        Message = $"Ghi nhận hủy {request.FailQty} sản phẩm phế phẩm thành công! Lô chính {batch.BatchCode} tiếp tục với {request.PassQty} SP đạt chuẩn. Cần yêu cầu cấp bù vật tư và phát hành lô sản xuất bù để bù đủ 100% sản lượng."
+                        Message = $"Ghi nhận hủy {request.FailQty} sản phẩm phế phẩm thành công! Lô chính {batch.BatchCode} tiếp tục với {request.PassQty} SP đạt chuẩn. Cần yêu cầu cấp bù vật tư và phát hành lô sản xuất bù để bù đủ sản lượng đơn hàng."
                     };
                 }
 
@@ -1457,7 +1457,7 @@ public class ProductionOrderService : IProductionOrderService
     /// Phát hành Lô sản xuất bù (REPLENISH_LOT) cho số lượng sản phẩm phế phẩm đã hủy (P0-04, UC-62).
     /// Lô sản xuất bù chạy độc lập đầy đủ từ Trạm 1 (Pha phôi thô) đến Trạm 7 (Đóng gói) để bù đủ số lượng đơn hàng.
     /// </summary>
-    /// <param name="request">DTO chứa OrderItemId, ReplenishQty, Reason, AllowOverdrive, OverdriveJustification.</param>
+    /// <param name="request">DTO chứa OrderItemId, ReplenishQty, Reason (lô bù không tự bật Overdrive; muốn chạy trước phải qua luồng Yêu cầu/Phê duyệt Overdrive của Chủ xưởng - KBN02).</param>
     /// <param name="currentUserId">ID người dùng đang thao tác (Chủ xưởng / Quản đốc).</param>
     /// <param name="cancellationToken">Token hủy tác vụ bất đồng bộ.</param>
     /// <returns>DTO thông tin Lô sản xuất bù kèm tiến trình 7 công đoạn.</returns>
@@ -1495,11 +1495,64 @@ public class ProductionOrderService : IProductionOrderService
         var holdPointStage = routingStages.FirstOrDefault(s => s.IsHoldPoint);
         int? holdPointSeq = holdPointStage?.StageSequence ?? (routingStages.Count >= 5 ? 5 : null);
 
-        // Kiểm tra điều kiện xuất kho vật tư bù (bỏ RELEASED và yêu cầu IssuedQty >= RequiredQty)
+        // Kiểm tra giới hạn số lượng bù và chốt chặn xuất kho vật tư bù (BR-008)
+        var existingOrderBatches = await _batchRepository.GetByOrderItemIdAsync(orderItem.OrderItemId, cancellationToken);
+        var currentActiveAndDoneQty = existingOrderBatches
+            .Where(b => b.BatchQty > 0)
+            .Sum(b => b.BatchQty);
+
+        var missingQtyForOrderItem = Math.Max(0, orderItem.OrderedQty - currentActiveAndDoneQty);
+        if (missingQtyForOrderItem <= 0)
+        {
+            throw new DomainException(
+                $"Hạng mục sản phẩm '{product.ProductName}' đã có đủ sản lượng ({currentActiveAndDoneQty}/{orderItem.OrderedQty} SP), không cần phát hành thêm lô sản xuất bù.",
+                "REPLENISH_NOT_REQUIRED");
+        }
+        if (request.ReplenishQty > missingQtyForOrderItem)
+        {
+            throw new DomainException(
+                $"Số lượng lô sản xuất bù ({request.ReplenishQty} SP) không được vượt quá sản lượng còn thiếu của hạng mục ({missingQtyForOrderItem} SP).",
+                "REPLENISH_QTY_EXCEEDED");
+        }
+
+        // Kiểm tra điều kiện xuất kho vật tư bù: tổng lượng đã xuất phải đủ cho (OrderedQty + tổng các lô REPLENISH_LOT đã phát hành + request.ReplenishQty)
         var activeRepAllocations = orderItem.MaterialAllocations
             .Where(a => a.AllocationStatus != AllocationStatusEnum.RELEASED)
             .ToList();
+        var bom = orderItem.BomHeader;
+        bool hasIssuedExtraForReplenish = true;
+        if (bom != null && bom.BomDetails.Count > 0)
+        {
+            var existingReplenishLotsQty = existingOrderBatches
+                .Where(b => b.BatchType == BatchTypeEnum.REPLENISH_LOT)
+                .Sum(b => b.BatchRoutingSteps.OrderBy(s => s.StageSequence).FirstOrDefault()?.TargetQty ?? b.BatchQty);
+            var totalCumulativeReplenishQty = existingReplenishLotsQty + request.ReplenishQty;
+
+            var cumulativeRequiredByMaterial = bom.BomDetails
+                .GroupBy(d => d.MaterialId)
+                .ToDictionary(
+                    g => g.Key,
+                    g =>
+                    {
+                        var baseDemand = g.Sum(d => d.GrossTotalDemand > 0m
+                            ? d.GrossTotalDemand
+                            : (d.NetQtyPerUnit * orderItem.OrderedQty) * (1m + bom.ScrapRatePercent / 100m));
+                        var extraDemand = g.Sum(d => (d.NetQtyPerUnit * totalCumulativeReplenishQty) * (1m + bom.ScrapRatePercent / 100m));
+                        return Math.Round(baseDemand + extraDemand, 4);
+                    });
+
+            hasIssuedExtraForReplenish = cumulativeRequiredByMaterial.All(kvp =>
+            {
+                var alloc = activeRepAllocations.FirstOrDefault(a => a.MaterialId == kvp.Key);
+                if (alloc == null) return false;
+                return alloc.RequiredQty + 0.0001m >= kvp.Value &&
+                       alloc.AllocationStatus == AllocationStatusEnum.ISSUED_TO_SHOP &&
+                       alloc.IssuedQty >= alloc.RequiredQty;
+            });
+        }
+
         bool isIssuedToShop = activeRepAllocations.Any() &&
+                              hasIssuedExtraForReplenish &&
                               activeRepAllocations.All(a =>
                                   a.AllocationStatus == AllocationStatusEnum.ISSUED_TO_SHOP &&
                                   a.IssuedQty >= a.RequiredQty);
@@ -1566,19 +1619,6 @@ public class ProductionOrderService : IProductionOrderService
             }).ToList();
 
             await _batchRepository.AddStepsRangeAsync(steps, cancellationToken);
-
-            if (isOverdriver && holdPointSeq.HasValue)
-            {
-                replenishBatch.OverdriveLogs.Add(new OverdriveLog
-                {
-                    ProductionBatch = replenishBatch,
-                    RequestedBy = currentUserId,
-                    ApprovedBy = currentUserId,
-                    Justification = request.OverdriveJustification?.Trim() ?? "Chạy trước Overdrive cho lô sản xuất bù để kịp tiến độ giao hàng.",
-                    HoldPointStageSeq = holdPointSeq.Value,
-                    ApprovedAt = DateTime.UtcNow
-                });
-            }
 
             // Ghi nhật ký kiểm toán bất biến GBR-05
             var auditPayload = JsonSerializer.Serialize(new
@@ -1783,7 +1823,7 @@ public class ProductionOrderService : IProductionOrderService
         if (request.InspectedQty != subBatch.BatchQty)
         {
             throw new DomainException(
-                $"Số lượng nghiệm thu lại ({request.InspectedQty} sản phẩm) phải bằng đúng 100% sản lượng của lô phụ ({subBatch.BatchQty} sản phẩm).",
+                $"Số lượng nghiệm thu lại ({request.InspectedQty} sản phẩm) phải bằng đúng toàn bộ sản lượng của lô phụ ({subBatch.BatchQty} sản phẩm).",
                 "QC_100_RULE_VIOLATION");
         }
 
@@ -2037,10 +2077,18 @@ public class ProductionOrderService : IProductionOrderService
             var mainSteps = mainBatch.BatchRoutingSteps.OrderBy(s => s.StageSequence).ToList();
             foreach (var step in mainSteps.Where(s => s.StageSequence >= mainBatch.CurrentStageSeq))
             {
-                step.TargetQty += mergeQty;
-                if (step.StageSequence == mainBatch.CurrentStageSeq && step.StepStatus == StepStatusEnum.PASSED)
+                if (step.StageSequence > mainBatch.CurrentStageSeq)
                 {
-                    step.PassedQty += mergeQty;
+                    step.TargetQty = newMainQty;
+                }
+                else
+                {
+                    // Tại công đoạn hiện tại: khi tách nhánh TargetQty chưa từng bị trừ, chỉ cập nhật nếu TargetQty < newMainQty (tránh phình TargetQty > BatchQty gây kẹt Is100PercentPassed)
+                    step.TargetQty = Math.Max(step.TargetQty, newMainQty);
+                    if (step.StepStatus == StepStatusEnum.PASSED)
+                    {
+                        step.PassedQty = Math.Min(step.TargetQty, step.PassedQty + mergeQty);
+                    }
                 }
                 await _batchRepository.UpdateStepAsync(step);
             }
@@ -2249,17 +2297,17 @@ public class ProductionOrderService : IProductionOrderService
 
     private static string InferQualityGateName(int seq, string stageName, bool isHoldPoint)
     {
-        if (isHoldPoint) return "Cổng kiểm soát Hold Point (Kiểm định 100% bắt buộc)";
+        if (isHoldPoint) return "Cổng kiểm soát Hold Point (Kiểm định bắt buộc)";
         var lower = (stageName ?? string.Empty).ToLowerInvariant();
         if (lower.Contains("carton") || lower.Contains("xuất xưởng") || lower.Contains("đóng gói"))
-            return "Cổng kiểm định đóng gói thành phẩm (100%)";
+            return "Cổng kiểm định đóng gói thành phẩm";
         return "Tự kiểm tra chất lượng tại công đoạn";
     }
 
     private static string InferInspectionCriteria(int seq, string stageName, bool isHoldPoint)
     {
         if (isHoldPoint)
-            return "Độ vuông góc chéo sai lệch <= 1.0mm, keo ghép mộng ngấu 100%, kết cấu chịu lực đạt chuẩn.";
+            return "Độ vuông góc chéo sai lệch <= 1.0mm, keo ghép mộng ngấu đều, kết cấu chịu lực đạt chuẩn.";
         var lower = (stageName ?? string.Empty).ToLowerInvariant();
         if (lower.Contains("pha phôi") || lower.Contains("cắt"))
             return "Độ ẩm gỗ tự nhiên < 12%, kích thước phôi sai lệch không quá ±1.0mm.";
@@ -2270,7 +2318,7 @@ public class ProductionOrderService : IProductionOrderService
         if (lower.Contains("sơn") || lower.Contains("pu"))
             return "Màng sơn phủ bóng đều màu, không da cam, không bọt khí rộp.";
         if (lower.Contains("carton") || lower.Contains("xuất xưởng"))
-            return "Kiểm tra ngoại quan 100% không trầy xước, dán tem phụ kiện và barcode đạt chuẩn.";
+            return "Kiểm tra ngoại quan toàn bộ sản phẩm không trầy xước, dán tem phụ kiện và barcode đạt chuẩn.";
         return "Kiểm tra chất lượng bán thành phẩm theo tiêu chuẩn kỹ thuật xưởng mộc.";
     }
 
