@@ -22,6 +22,7 @@ import VisualProductCatalogModal, {
 } from "./VisualProductCatalogModal";
 import MaterialItemModal from "./MaterialItemModal";
 import { bomStatusLabel } from "../../../lib/statusLabels";
+import { useSession } from "../../auth/store/SessionContext";
 
 interface ProductBomModalProps {
   isOpen: boolean;
@@ -85,8 +86,17 @@ export default function ProductBomModal({
     text: string;
   } | null>(null);
 
+  const { currentUser } = useSession();
+  const activeRole = currentUser?.activeRole || "";
+  const canEditBom = ["OWNER", "PLANNER", "ADMIN"].includes(activeRole);
+
   const isLockedForProduction =
-    bomStatus === "READY_FOR_PRODUCTION" || bomStatus === "LOCKED";
+    bomStatus === "READY_FOR_PRODUCTION" ||
+    bomStatus === "LOCKED" ||
+    lineItem?.itemStatus === "IN_PROD" ||
+    lineItem?.itemStatus === "DONE";
+
+  const isReadOnlyBom = isLockedForProduction || !canEditBom;
 
   useEffect(() => {
     if (!isOpen || !lineItem) return;
@@ -136,8 +146,17 @@ export default function ProductBomModal({
             setScrapRate(3.5);
             try {
               const routeRes = await bomApi.getProductRouting(lineItem.productId);
-              if (routeRes?.data?.length) {
-                setRoutingStages(routeRes.data);
+              const rawRoute = routeRes?.data as
+                | RoutingStageDto[]
+                | { stages?: RoutingStageDto[] }
+                | undefined;
+              const resolvedStages = Array.isArray(rawRoute)
+                ? rawRoute
+                : Array.isArray(rawRoute?.stages)
+                  ? rawRoute.stages
+                  : [];
+              if (resolvedStages.length > 0) {
+                setRoutingStages(resolvedStages);
               } else {
                 const defRes = await bomApi.getDefaultRouting(lineItem.productId);
                 setRoutingStages(defRes?.data || []);
@@ -725,9 +744,10 @@ export default function ProductBomModal({
                   step="0.1"
                   min="3"
                   max="15"
+                  disabled={isReadOnlyBom}
                   value={scrapRate}
                   onChange={(e) => handleScrapRateChange(e.target.value)}
-                  className="w-20 px-3 py-1.5 text-sm font-bold text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600 text-center"
+                  className="w-20 px-3 py-1.5 text-sm font-bold text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600 text-center disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
                 />
                 <span className="text-sm font-semibold text-slate-500">%</span>
               </div>
@@ -736,42 +756,44 @@ export default function ProductBomModal({
               </code>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2.5">
-              <input
-                ref={excelInputRef}
-                type="file"
-                accept=".xlsx,.xls"
-                onChange={handleExcelFileChange}
-                className="hidden"
-              />
-              <button
-                type="button"
-                onClick={() => excelInputRef.current?.click()}
-                disabled={previewStagingMutation.isPending}
-                className="px-3.5 py-2 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-xs font-semibold rounded-lg transition disabled:opacity-60 cursor-pointer"
-              >
-                {previewStagingMutation.isPending
-                  ? "Đang đọc file Excel..."
-                  : "Nhập từ file Excel"}
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowVisualCatalogModal(true)}
-                className="px-3.5 py-2 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-xs font-semibold rounded-lg transition cursor-pointer"
-              >
-                Kế thừa từ danh mục
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setEditingMaterialItem(null);
-                  setShowMaterialModal(true);
-                }}
-                className="px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-lg shadow-2xs transition cursor-pointer"
-              >
-                + Thêm vật tư
-              </button>
-            </div>
+            {!isReadOnlyBom && (
+              <div className="flex flex-wrap items-center gap-2.5">
+                <input
+                  ref={excelInputRef}
+                  type="file"
+                  accept=".xlsx,.xls"
+                  onChange={handleExcelFileChange}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={() => excelInputRef.current?.click()}
+                  disabled={previewStagingMutation.isPending}
+                  className="px-3.5 py-2 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-xs font-semibold rounded-lg transition disabled:opacity-60 cursor-pointer"
+                >
+                  {previewStagingMutation.isPending
+                    ? "Đang đọc file Excel..."
+                    : "Nhập từ file Excel"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowVisualCatalogModal(true)}
+                  className="px-3.5 py-2 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-xs font-semibold rounded-lg transition cursor-pointer"
+                >
+                  Kế thừa từ danh mục
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingMaterialItem(null);
+                    setShowMaterialModal(true);
+                  }}
+                  className="px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-lg shadow-2xs transition cursor-pointer"
+                >
+                  + Thêm vật tư
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Bảng kiểm tra & sửa lỗi Excel inline (chỉ hiện khi file Excel có dòng lỗi) */}
@@ -1168,30 +1190,36 @@ export default function ProductBomModal({
 
                           {/* 5. Thao tác */}
                           <td className="py-3.5 px-4 text-right whitespace-nowrap">
-                            <div className="inline-flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setEditingMaterialItem(item);
-                                  setShowMaterialModal(true);
-                                }}
-                                className="px-2.5 py-1 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs font-semibold rounded-lg transition cursor-pointer"
-                              >
-                                Sửa
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  handleDeleteMaterialItem(
-                                    item.bomDetailId,
-                                    item.materialCode,
-                                  )
-                                }
-                                className="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold rounded-lg transition cursor-pointer"
-                              >
-                                Xóa
-                              </button>
-                            </div>
+                            {isReadOnlyBom ? (
+                              <span className="inline-flex items-center px-2.5 py-1 text-xs font-semibold text-slate-500 bg-slate-100 border border-slate-200 rounded-md">
+                                {isLockedForProduction ? "Đã khóa BOM" : "Chỉ xem"}
+                              </span>
+                            ) : (
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingMaterialItem(item);
+                                    setShowMaterialModal(true);
+                                  }}
+                                  className="px-2.5 py-1 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs font-semibold rounded-lg transition cursor-pointer"
+                                >
+                                  Sửa
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleDeleteMaterialItem(
+                                      item.bomDetailId,
+                                      item.materialCode,
+                                    )
+                                  }
+                                  className="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold rounded-lg transition cursor-pointer"
+                                >
+                                  Xóa
+                                </button>
+                              </div>
+                            )}
                           </td>
                         </tr>
                       );
@@ -1225,20 +1253,22 @@ export default function ProductBomModal({
               </button>
             )}
 
-            <button
-              type="button"
-              onClick={handleSaveDraftAndReconcile}
-              disabled={saveBomMutation.isPending}
-              className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-lg shadow-xs transition disabled:opacity-50 cursor-pointer"
-            >
-              {saveBomMutation.isPending
-                ? "Đang lưu..."
-                : activeBomId
-                  ? "Lưu bản nháp & Đối chiếu"
-                  : "Lưu BOM nháp mới"}
-            </button>
+            {!isReadOnlyBom && (
+              <button
+                type="button"
+                onClick={handleSaveDraftAndReconcile}
+                disabled={saveBomMutation.isPending}
+                className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-lg shadow-xs transition disabled:opacity-50 cursor-pointer"
+              >
+                {saveBomMutation.isPending
+                  ? "Đang lưu..."
+                  : activeBomId
+                    ? "Lưu bản nháp & Đối chiếu"
+                    : "Lưu BOM nháp mới"}
+              </button>
+            )}
 
-            {activeBomId && !isLockedForProduction && (
+            {activeBomId && !isReadOnlyBom && (
               <button
                 type="button"
                 onClick={handleApproveAndLockBom}

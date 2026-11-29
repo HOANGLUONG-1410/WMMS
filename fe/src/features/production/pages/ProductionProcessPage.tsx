@@ -557,8 +557,10 @@ export default function ProductionProcessPage() {
       bomApi
         .getProductRouting(currentLineItem.productId)
         .then((res) => {
-          if (res?.data && res.data.length > 0) {
-            setProductRoutingStages(res.data);
+          const raw = res?.data as RoutingStageDto[] | { stages?: RoutingStageDto[] } | undefined;
+          const stages = Array.isArray(raw) ? raw : Array.isArray(raw?.stages) ? raw.stages : [];
+          if (stages.length > 0) {
+            setProductRoutingStages(stages);
           } else {
             return bomApi
               .getDefaultRouting(currentLineItem.productId)
