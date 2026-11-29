@@ -313,8 +313,6 @@ public class ScrapReplenishmentSummaryDto
     public int TotalScrappedQty { get; set; }
     public int IssuedReplenishLotQty { get; set; }
     public int MissingQty { get; set; }
-    public bool CanAbsorbShortfall { get; set; }
-    public decimal ShortfallTolerancePercent { get; set; } = 5.0m;
     public string Status { get; set; } = string.Empty;
     public string StatusLabel { get; set; } = string.Empty;
     public bool IsStockSufficient { get; set; }
@@ -334,30 +332,5 @@ public class ApproveScrapReplenishmentRequestDto
 
     /// <summary>Tự động tạo hoặc gom phần thiếu hụt kho vào Phiếu PR tổng hợp trong ngày (mặc định: true).</summary>
     public bool AutoCreatePrIfShortage { get; set; } = true;
-}
-
-/// <summary>
-/// DTO Yêu cầu Chấp nhận Thiếu hụt Phế phẩm không cần làm bù (UC075.1 - Absorb Shortfall).
-/// Áp dụng khi hợp đồng cho phép dung sai giao hàng +/- 5% và Chủ xưởng quyết định không phát hành lô bù.
-/// </summary>
-public class AbsorbScrapShortfallRequestDto
-{
-    /// <summary>Lý do Chủ xưởng quyết định chấp nhận thiếu hụt (bắt buộc).</summary>
-    public string Reason { get; set; } = string.Empty;
-}
-
-/// <summary>
-/// DTO Kết quả sau khi Chủ xưởng quyết định chấp nhận thiếu hụt phế phẩm (UC075.1).
-/// </summary>
-public class AbsorbScrapShortfallResultDto
-{
-    public long OrderItemId { get; set; }
-    public string PoNumber { get; set; } = string.Empty;
-    public string ProductSku { get; set; } = string.Empty;
-    public int OrderedQty { get; set; }
-    public int AbsorbedShortfallQty { get; set; }
-    public decimal ShortfallPercentage { get; set; }
-    public string Message { get; set; } = string.Empty;
-    public DateTime DecidedAt { get; set; } = DateTime.UtcNow;
 }
 

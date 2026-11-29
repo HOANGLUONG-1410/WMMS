@@ -1500,6 +1500,7 @@ public class ProductionOrderService : IProductionOrderService
         var currentActiveAndDoneQty = existingOrderBatches
             .Where(b => b.BatchQty > 0)
             .Sum(b => b.BatchQty);
+
         var missingQtyForOrderItem = Math.Max(0, orderItem.OrderedQty - currentActiveAndDoneQty);
         if (missingQtyForOrderItem <= 0)
         {
