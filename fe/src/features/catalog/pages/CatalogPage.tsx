@@ -9,9 +9,11 @@ type ActiveTab = "products" | "materials";
 
 export default function CatalogPage() {
   const { currentUser } = useSession();
+  const isPurchasing = currentUser?.activeRole === ROLES.PURCHASING;
   const [activeTab, setActiveTab] = useState<ActiveTab>(
-    currentUser?.activeRole === ROLES.PURCHASING ? "materials" : "products",
+    isPurchasing ? "materials" : "products",
   );
+  const effectiveTab: ActiveTab = isPurchasing ? "materials" : activeTab;
 
   // Fetch dữ liệu tóm tắt cho stats bar
   const { data: products } = useVisualProducts();
@@ -28,41 +30,51 @@ export default function CatalogPage() {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <h1 className="text-xl md:text-2xl font-extrabold text-slate-900 tracking-tight">
-              Danh mục sản phẩm &amp; vật tư gốc
+              {isPurchasing
+                ? "Danh mục vật tư thô"
+                : "Danh mục sản phẩm & vật tư gốc"}
             </h1>
             <p className="text-sm text-slate-500 mt-1">
-              Kho dữ liệu kỹ thuật tập trung cho thành phẩm chuẩn, các công đoạn sản xuất và vật tư thô của xưởng.
+              {isPurchasing
+                ? "Kho dữ liệu kỹ thuật cho vật tư thô, quy cách kích thước và chứng nhận FSC phục vụ thu mua."
+                : "Kho dữ liệu kỹ thuật tập trung cho thành phẩm chuẩn, các công đoạn sản xuất và vật tư thô của xưởng."}
             </p>
           </div>
         </div>
 
         {/* Quick KPI Stat Cards */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-          <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold uppercase tracking-wider text-slate-500">SKU chuẩn</span>
-              <span className="p-2 rounded-lg bg-blue-50 text-blue-600">
-                <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
-                  <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
-                </svg>
-              </span>
-            </div>
-            <div className="text-2xl font-extrabold text-slate-900 mt-2">{totalProducts}</div>
-            <span className="text-xs text-slate-500 mt-1 block">Sản phẩm trong thư viện trực quan</span>
-          </div>
+        <div
+          className={`grid grid-cols-1 sm:grid-cols-2 ${isPurchasing ? "" : "lg:grid-cols-4"} gap-5`}
+        >
+          {!isPurchasing && (
+            <>
+              <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold uppercase tracking-wider text-slate-500">SKU chuẩn</span>
+                  <span className="p-2 rounded-lg bg-blue-50 text-blue-600">
+                    <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                      <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
+                    </svg>
+                  </span>
+                </div>
+                <div className="text-2xl font-extrabold text-slate-900 mt-2">{totalProducts}</div>
+                <span className="text-xs text-slate-500 mt-1 block">Sản phẩm trong thư viện trực quan</span>
+              </div>
 
-          <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold uppercase tracking-wider text-slate-500">BOM đang hoạt động</span>
-              <span className="p-2 rounded-lg bg-emerald-50 text-emerald-600">
-                <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
-                  <path d="M9 11l3 3L22 4" /><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" />
-                </svg>
-              </span>
-            </div>
-            <div className="text-2xl font-extrabold text-emerald-700 mt-2">{activeBomProducts}</div>
-            <span className="text-xs text-slate-500 mt-1 block">Mẫu sẵn sàng sản xuất</span>
-          </div>
+              <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold uppercase tracking-wider text-slate-500">BOM đang hoạt động</span>
+                  <span className="p-2 rounded-lg bg-emerald-50 text-emerald-600">
+                    <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                      <path d="M9 11l3 3L22 4" /><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" />
+                    </svg>
+                  </span>
+                </div>
+                <div className="text-2xl font-extrabold text-emerald-700 mt-2">{activeBomProducts}</div>
+                <span className="text-xs text-slate-500 mt-1 block">Mẫu sẵn sàng sản xuất</span>
+              </div>
+            </>
+          )}
 
           <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs">
             <div className="flex items-center justify-between">
@@ -93,23 +105,25 @@ export default function CatalogPage() {
 
         {/* Tab Navigation Switcher */}
         <div className="flex border-b border-slate-200 gap-2 bg-white px-5 pt-2 rounded-xl border shadow-xs">
-          <button
-            type="button"
-            onClick={() => setActiveTab("products")}
-            className={`px-4 py-3 text-sm font-bold transition flex items-center gap-2 border-b-2 -mb-px ${
-              activeTab === "products"
-                ? "border-blue-600 text-blue-700 bg-blue-50/40 rounded-t-lg"
-                : "border-transparent text-slate-500 hover:text-slate-800"
-            }`}
-          >
-            <span>Danh mục thành phẩm ({totalProducts})</span>
-          </button>
+          {!isPurchasing && (
+            <button
+              type="button"
+              onClick={() => setActiveTab("products")}
+              className={`px-4 py-3 text-sm font-bold transition flex items-center gap-2 border-b-2 -mb-px ${
+                effectiveTab === "products"
+                  ? "border-blue-600 text-blue-700 bg-blue-50/40 rounded-t-lg"
+                  : "border-transparent text-slate-500 hover:text-slate-800"
+              }`}
+            >
+              <span>Danh mục thành phẩm ({totalProducts})</span>
+            </button>
+          )}
 
           <button
             type="button"
             onClick={() => setActiveTab("materials")}
             className={`px-4 py-3 text-sm font-bold transition flex items-center gap-2 border-b-2 -mb-px ${
-              activeTab === "materials"
+              effectiveTab === "materials"
                 ? "border-blue-600 text-blue-700 bg-blue-50/40 rounded-t-lg"
                 : "border-transparent text-slate-500 hover:text-slate-800"
             }`}
@@ -120,7 +134,7 @@ export default function CatalogPage() {
 
         {/* Tab Content Panels */}
         <div>
-          {activeTab === "products" ? <ProductCatalogTab /> : <MaterialCatalogTab />}
+          {effectiveTab === "products" ? <ProductCatalogTab /> : <MaterialCatalogTab />}
         </div>
       </div>
   );

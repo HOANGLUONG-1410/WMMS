@@ -6,9 +6,12 @@ import type { ProductionBatchDto } from "../../production/types";
 
 export interface OrderSpaceMilestoneDto {
   title: string;
-  timestamp: string;
-  actorName: string;
-  actorRole: string;
+  actorAndTimestamp?: string;
+  occurredAt?: string;
+  dotColor?: string;
+  timestamp?: string;
+  actorName?: string;
+  actorRole?: string;
   description: string;
 }
 

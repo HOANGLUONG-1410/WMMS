@@ -16,8 +16,8 @@ import type {
 export default function InventoryStockPage() {
   const navigate = useNavigate();
   const { currentUser } = useSession();
-  const canOperateWarehouse =
-    currentUser?.activeRole === ROLES.WAREHOUSE || currentUser?.activeRole === ROLES.ADMIN;
+  // Chỉ Thủ kho thực hiện thao tác nhập/xuất kho (khớp SRS 4.4 Permission Matrix)
+  const canOperateWarehouse = currentUser?.activeRole === ROLES.WAREHOUSE;
 
   // Tab điều hướng chính: "balance" (Tab 1: Tồn kho 3 cấp) | "ledger" (Tab 2: Sổ kho điện tử)
   const [activeTab, setActiveTab] = useState<"balance" | "ledger">("balance");

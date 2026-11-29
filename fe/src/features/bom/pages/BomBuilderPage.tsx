@@ -4,6 +4,7 @@ import { isAxiosError } from "axios";
 import { ApiError } from "../../../lib/api/apiError";
 import { HeaderTopLeft } from "../../../components/layout/WmmsAppShell";
 import { useWmms } from "../../auth/hooks/WmmsContext";
+import { useSession } from "../../auth/store/SessionContext";
 import { orderIntakeApi } from "../../../services/wmmsApi";
 import { bomApi } from "../api/bomApi";
 import type { OrderSpaceLineItemForBom, RoutingStageDto } from "../types";
@@ -14,6 +15,10 @@ export default function BomBuilderPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { currentSpaceKey, setCurrentSpaceKey } = useWmms();
+  const { currentUser } = useSession();
+  const canViewCustomer = ["ADMIN", "OWNER", "SALES"].includes(
+    currentUser?.activeRole || "OWNER",
+  );
 
   const spaceParam = searchParams.get("spaceKey");
   const activeSpaceKey = spaceParam || currentSpaceKey || "";
@@ -101,8 +106,10 @@ export default function BomBuilderPage() {
       let stages: RoutingStageDto[] = [];
       try {
         const res = await bomApi.getProductRouting(item.productId);
-        if (res?.data?.length) {
-          stages = res.data;
+        const raw = res?.data as RoutingStageDto[] | { stages?: RoutingStageDto[] } | undefined;
+        const resolved = Array.isArray(raw) ? raw : Array.isArray(raw?.stages) ? raw.stages : [];
+        if (resolved.length > 0) {
+          stages = resolved;
         }
       } catch {
         // Nếu chưa có routing tùy chỉnh riêng, lấy default routing
@@ -220,7 +227,7 @@ export default function BomBuilderPage() {
                   Mã PO: <strong className="font-mono text-slate-900">{spacePoNumber}</strong>
                 </span>
               )}
-              {spaceCustomerName && (
+              {canViewCustomer && spaceCustomerName && (
                 <span className="text-sm text-slate-600">
                   • Khách hàng: <strong className="text-slate-900">{spaceCustomerName}</strong>
                 </span>
@@ -234,16 +241,6 @@ export default function BomBuilderPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-            {activeSpaceKey && (
-              <button
-                type="button"
-                onClick={() => navigate(`/orders/spaces/${encodeURIComponent(activeSpaceKey)}`)}
-                className="px-3.5 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-sm font-semibold rounded-lg shadow-2xs transition cursor-pointer"
-              >
-                ← Danh sách sản phẩm
-              </button>
-            )}
-
             {activeSpaceKey && (
               <button
                 type="button"

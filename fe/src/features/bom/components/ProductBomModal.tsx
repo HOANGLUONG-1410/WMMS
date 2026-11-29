@@ -1,16 +1,19 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { isAxiosError } from "axios";
-import { ApiError } from "../../../lib/api/apiError";
+import { catalogApi } from "../../catalog/api/catalogApi";
+import { DEFAULT_MASTER_MATERIALS } from "../../catalog/data/defaultMaterials";
+import type { MaterialCatalogDto } from "../../catalog/types";
 import { bomApi } from "../api/bomApi";
 import {
   useApproveBom,
   useCalculateDemand,
   useOrderItemBom,
+  usePreviewBomStaging,
   useSaveBomDraft,
 } from "../hooks/useBom";
 import type {
   BomDetailDto,
-  BomDto,
+  BomStagingRowDto,
   OrderSpaceLineItemForBom,
   RoutingStageDto,
 } from "../types";
@@ -18,8 +21,8 @@ import VisualProductCatalogModal, {
   type VisualModelOption,
 } from "./VisualProductCatalogModal";
 import MaterialItemModal from "./MaterialItemModal";
-import BomStagingModal from "./BomStagingModal";
 import { bomStatusLabel } from "../../../lib/statusLabels";
+import { useSession } from "../../auth/store/SessionContext";
 
 interface ProductBomModalProps {
   isOpen: boolean;
@@ -50,9 +53,11 @@ export default function ProductBomModal({
     refetch: refetchOrderItemBom,
   } = useOrderItemBom(isOpen ? orderItemId : 0);
 
+  const excelInputRef = useRef<HTMLInputElement | null>(null);
   const calculateDemandMutation = useCalculateDemand();
   const saveBomMutation = useSaveBomDraft();
   const approveBomMutation = useApproveBom();
+  const previewStagingMutation = usePreviewBomStaging();
 
   const [activeBomId, setActiveBomId] = useState<number | null>(null);
   const [bomStatus, setBomStatus] = useState<string>("NOT_CREATED");
@@ -63,19 +68,35 @@ export default function ProductBomModal({
 
   const [showVisualCatalogModal, setShowVisualCatalogModal] = useState(false);
   const [showMaterialModal, setShowMaterialModal] = useState(false);
-  const [showStagingModal, setShowStagingModal] = useState(false);
   const [editingMaterialItem, setEditingMaterialItem] = useState<BomDetailDto | null>(null);
+
+  const [masterMaterials, setMasterMaterials] = useState<MaterialCatalogDto[]>(
+    DEFAULT_MASTER_MATERIALS,
+  );
+  const [inlineStagingRows, setInlineStagingRows] = useState<BomStagingRowDto[] | null>(null);
+  const [inlineStagingMeta, setInlineStagingMeta] = useState<{
+    fileName: string;
+    sheetName?: string;
+    detectedProductSku?: string | null;
+    detectedProductDimensions?: string | null;
+  } | null>(null);
 
   const [toastBanner, setToastBanner] = useState<{
     type: "success" | "error" | "info";
     text: string;
   } | null>(null);
 
+  const { currentUser } = useSession();
+  const activeRole = currentUser?.activeRole || "";
+  const canEditBom = ["OWNER", "PLANNER", "ADMIN"].includes(activeRole);
+
   const isLockedForProduction =
     bomStatus === "READY_FOR_PRODUCTION" ||
     bomStatus === "LOCKED" ||
     lineItem?.itemStatus === "IN_PROD" ||
     lineItem?.itemStatus === "DONE";
+
+  const isReadOnlyBom = isLockedForProduction || !canEditBom;
 
   useEffect(() => {
     if (!isOpen || !lineItem) return;
@@ -125,8 +146,17 @@ export default function ProductBomModal({
             setScrapRate(3.5);
             try {
               const routeRes = await bomApi.getProductRouting(lineItem.productId);
-              if (routeRes?.data?.length) {
-                setRoutingStages(routeRes.data);
+              const rawRoute = routeRes?.data as
+                | RoutingStageDto[]
+                | { stages?: RoutingStageDto[] }
+                | undefined;
+              const resolvedStages = Array.isArray(rawRoute)
+                ? rawRoute
+                : Array.isArray(rawRoute?.stages)
+                  ? rawRoute.stages
+                  : [];
+              if (resolvedStages.length > 0) {
+                setRoutingStages(resolvedStages);
               } else {
                 const defRes = await bomApi.getDefaultRouting(lineItem.productId);
                 setRoutingStages(defRes?.data || []);
@@ -346,9 +376,7 @@ export default function ProductBomModal({
       });
     } catch (err) {
       let msg = "Không thể lưu BOM xuống máy chủ. Vui lòng kiểm tra lại dữ liệu.";
-      if (err instanceof ApiError) {
-        msg = err.message || msg;
-      } else if (isAxiosError(err)) {
+      if (isAxiosError(err)) {
         msg = err.response?.data?.message || err.message || msg;
       }
       setToastBanner({
@@ -388,9 +416,7 @@ export default function ProductBomModal({
       });
     } catch (err) {
       let msg = "Phê duyệt BOM thất bại.";
-      if (err instanceof ApiError) {
-        msg = err.message || msg;
-      } else if (isAxiosError(err)) {
+      if (isAxiosError(err)) {
         msg = err.response?.data?.message || err.message || msg;
       }
       setToastBanner({
@@ -400,17 +426,181 @@ export default function ProductBomModal({
     }
   };
 
-  const handleConfirmedStagingBom = async (createdBom: BomDto, message: string) => {
-    setActiveBomId(createdBom.bomId);
-    setScrapRate(createdBom.scrapRatePercent);
-    setBomItems(createdBom.bomDetails || []);
-    setBomStatus(createdBom.bomStatusText || "DRAFT");
-    setLastSaved("Vừa nhập từ Excel Staging");
-    await refetchOrderItemBom();
-    onSaved();
+  const revalidateStagingRowLocally = (
+    row: BomStagingRowDto,
+    materialsPool: MaterialCatalogDto[] = masterMaterials,
+  ): BomStagingRowDto => {
+    const errors: string[] = [];
+    const codeUpper = (row.materialCode || "").trim().toUpperCase();
+    const matchedMat = materialsPool.find(
+      (m) => m.materialCode.toUpperCase() === codeUpper,
+    );
+
+    let resolvedMaterialId = row.resolvedMaterialId ?? null;
+    let materialName = row.materialName;
+    let materialGroup = row.materialGroup;
+    let unitOfMeasure = row.unitOfMeasure;
+    let availableStock = row.availableStock ?? 0;
+
+    if (!codeUpper) {
+      errors.push("Mã nguyên vật liệu không được để trống.");
+      resolvedMaterialId = null;
+    } else if (matchedMat) {
+      resolvedMaterialId = matchedMat.materialId;
+      materialName = matchedMat.materialName;
+      materialGroup = matchedMat.materialGroup;
+      unitOfMeasure = matchedMat.unitOfMeasure;
+      availableStock = matchedMat.currentStockQty ?? availableStock;
+    } else if (!resolvedMaterialId) {
+      errors.push(`Mã nguyên vật liệu '${row.materialCode}' không tồn tại trong danh mục.`);
+    }
+
+    if (Number.isNaN(Number(row.netQtyPerUnit)) || Number(row.netQtyPerUnit) <= 0) {
+      errors.push("Định mức 1 sản phẩm phải lớn hơn 0.");
+    }
+
+    return {
+      ...row,
+      materialCode: codeUpper,
+      materialName,
+      materialGroup,
+      unitOfMeasure,
+      availableStock,
+      resolvedMaterialId,
+      isValid: errors.length === 0,
+      errors,
+    };
+  };
+
+  const applyStagingRowsToBom = async (
+    rowsToApply: BomStagingRowDto[],
+    sourceInfo: string,
+  ) => {
+    const mappedDetails: BomDetailDto[] = rowsToApply.map((r, idx) => ({
+      bomDetailId: -(Date.now() + idx + 1),
+      materialId: r.resolvedMaterialId || 0,
+      materialCode: r.materialCode,
+      materialName: r.materialName,
+      materialGroup: r.materialGroup,
+      unitOfMeasure: r.unitOfMeasure,
+      netQtyPerUnit: Number(r.netQtyPerUnit),
+      grossTotalDemand: 0,
+      availableStock: r.availableStock,
+      subAssemblyName: r.subAssemblyName || null,
+      componentDimensionSpec: r.componentDimensionSpec || r.componentPartName || null,
+      notes: r.notes || null,
+    }));
+
+    setBomItems(mappedDetails);
+    setInlineStagingRows(null);
+    setInlineStagingMeta(null);
+    await syncCalculateDemandWithServer(scrapRate, mappedDetails, lineItem.orderedQty);
     setToastBanner({
       type: "success",
-      text: message,
+      text: `${sourceInfo} Vui lòng kiểm tra lại và nhấn "${activeBomId ? "Lưu bản nháp & Đối chiếu" : "Lưu BOM nháp mới"}" để lưu.`,
+    });
+  };
+
+  const handleExcelFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setToastBanner(null);
+
+    try {
+      const res = await previewStagingMutation.mutateAsync({
+        file,
+        orderItemId: lineItem.orderItemId,
+        productId: lineItem.productId,
+      });
+
+      const incomingRows: BomStagingRowDto[] = (res?.data?.rows || []).map((r, idx) => ({
+        ...r,
+        rowIndex: r.rowIndex ?? r.rowNumber ?? idx + 1,
+      }));
+
+      if (incomingRows.length === 0) {
+        setToastBanner({
+          type: "error",
+          text: "Tệp Excel không có dòng vật tư hợp lệ nào để nhập.",
+        });
+        return;
+      }
+
+      const errCount =
+        res?.data?.errorRows ?? incomingRows.filter((r) => !r.isValid).length;
+
+      if (!res?.data?.hasErrors && errCount === 0) {
+        await applyStagingRowsToBom(
+          incomingRows,
+          `Đã nhập ${incomingRows.length} dòng vật tư từ file "${file.name}"${res?.data?.sheetName ? ` (sheet "${res.data.sheetName}")` : ""}.`,
+        );
+      } else {
+        try {
+          const list = await catalogApi.getMaterials();
+          if (list && list.length > 0) {
+            setMasterMaterials(list);
+          }
+        } catch {
+          setMasterMaterials(DEFAULT_MASTER_MATERIALS);
+        }
+
+        setInlineStagingMeta({
+          fileName: file.name,
+          sheetName: res?.data?.sheetName,
+          detectedProductSku: res?.data?.detectedProductSku,
+          detectedProductDimensions: res?.data?.detectedProductDimensions,
+        });
+        setInlineStagingRows(incomingRows);
+        setToastBanner({
+          type: "error",
+          text:
+            res?.message ||
+            `File "${file.name}" có ${errCount}/${incomingRows.length} dòng lỗi. Vui lòng chỉnh sửa trực tiếp ở bảng kiểm tra bên dưới rồi bấm "Áp dụng vào bảng BOM".`,
+        });
+      }
+    } catch (err) {
+      let msg = "Không thể phân tích file Excel BOM trên máy chủ.";
+      if (isAxiosError(err)) {
+        msg = err.response?.data?.message || err.message || msg;
+      }
+      setToastBanner({
+        type: "error",
+        text: msg,
+      });
+    } finally {
+      if (excelInputRef.current) {
+        excelInputRef.current.value = "";
+      }
+    }
+  };
+
+  const handleUpdateInlineStagingRow = (
+    index: number,
+    field: keyof BomStagingRowDto,
+    value: string | number,
+  ) => {
+    setInlineStagingRows((prev) =>
+      prev
+        ? prev.map((r, idx) => {
+            if (idx !== index) return r;
+            const updated = { ...r, [field]: value };
+            if (field === "materialCode") {
+              return revalidateStagingRowLocally({
+                ...updated,
+                resolvedMaterialId: null,
+              });
+            }
+            return revalidateStagingRowLocally(updated);
+          })
+        : null,
+    );
+  };
+
+  const handleRemoveInlineStagingRow = (index: number) => {
+    setInlineStagingRows((prev) => {
+      if (!prev) return null;
+      const next = prev.filter((_, idx) => idx !== index);
+      return next.length > 0 ? next : null;
     });
   };
 
@@ -554,9 +744,10 @@ export default function ProductBomModal({
                   step="0.1"
                   min="3"
                   max="15"
+                  disabled={isReadOnlyBom}
                   value={scrapRate}
                   onChange={(e) => handleScrapRateChange(e.target.value)}
-                  className="w-20 px-3 py-1.5 text-sm font-bold text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600 text-center"
+                  className="w-20 px-3 py-1.5 text-sm font-bold text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600 text-center disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
                 />
                 <span className="text-sm font-semibold text-slate-500">%</span>
               </div>
@@ -565,33 +756,269 @@ export default function ProductBomModal({
               </code>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2.5">
-              <button
-                type="button"
-                onClick={() => setShowStagingModal(true)}
-                className="px-3.5 py-2 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-xs font-semibold rounded-lg transition cursor-pointer"
-              >
-                Nhập BOM Excel
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowVisualCatalogModal(true)}
-                className="px-3.5 py-2 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-xs font-semibold rounded-lg transition cursor-pointer"
-              >
-                Kế thừa từ danh mục
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setEditingMaterialItem(null);
-                  setShowMaterialModal(true);
-                }}
-                className="px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-lg shadow-2xs transition cursor-pointer"
-              >
-                + Thêm vật tư
-              </button>
-            </div>
+            {!isReadOnlyBom && (
+              <div className="flex flex-wrap items-center gap-2.5">
+                <input
+                  ref={excelInputRef}
+                  type="file"
+                  accept=".xlsx,.xls"
+                  onChange={handleExcelFileChange}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={() => excelInputRef.current?.click()}
+                  disabled={previewStagingMutation.isPending}
+                  className="px-3.5 py-2 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-xs font-semibold rounded-lg transition disabled:opacity-60 cursor-pointer"
+                >
+                  {previewStagingMutation.isPending
+                    ? "Đang đọc file Excel..."
+                    : "Nhập từ file Excel"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowVisualCatalogModal(true)}
+                  className="px-3.5 py-2 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-xs font-semibold rounded-lg transition cursor-pointer"
+                >
+                  Kế thừa từ danh mục
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingMaterialItem(null);
+                    setShowMaterialModal(true);
+                  }}
+                  className="px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-lg shadow-2xs transition cursor-pointer"
+                >
+                  + Thêm vật tư
+                </button>
+              </div>
+            )}
           </div>
+
+          {/* Bảng kiểm tra & sửa lỗi Excel inline (chỉ hiện khi file Excel có dòng lỗi) */}
+          {inlineStagingRows && inlineStagingRows.length > 0 && (
+            <div className="border border-amber-300 bg-amber-50/40 rounded-xl p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="space-y-0.5">
+                  <div className="text-sm font-bold text-slate-900">
+                    Kiểm tra &amp; hiệu chỉnh dữ liệu từ file{" "}
+                    <span className="font-mono text-blue-700">
+                      {inlineStagingMeta?.fileName}
+                    </span>
+                    {inlineStagingMeta?.sheetName
+                      ? ` (Sheet: ${inlineStagingMeta.sheetName})`
+                      : ""}
+                  </div>
+                  <div className="text-xs text-slate-600">
+                    Hợp lệ:{" "}
+                    <strong className="text-emerald-700">
+                      {inlineStagingRows.filter((r) => r.isValid).length}
+                    </strong>{" "}
+                    • Lỗi:{" "}
+                    <strong className="text-rose-600">
+                      {inlineStagingRows.filter((r) => !r.isValid).length}
+                    </strong>
+                    {inlineStagingMeta?.detectedProductSku &&
+                      ` • Mã SP phát hiện: ${inlineStagingMeta.detectedProductSku}`}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setInlineStagingRows(null);
+                      setInlineStagingMeta(null);
+                    }}
+                    className="px-3 py-1.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-xs font-semibold rounded-lg cursor-pointer"
+                  >
+                    Hủy nhập Excel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={inlineStagingRows.some((r) => !r.isValid)}
+                    onClick={() =>
+                      applyStagingRowsToBom(
+                        inlineStagingRows,
+                        `Đã áp dụng ${inlineStagingRows.length} dòng từ file "${inlineStagingMeta?.fileName || "Excel"}".`,
+                      )
+                    }
+                    className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-lg shadow-2xs disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                  >
+                    Áp dụng vào bảng BOM ({inlineStagingRows.length} dòng)
+                  </button>
+                </div>
+              </div>
+
+              <div className="border border-slate-200 rounded-lg overflow-x-auto bg-white">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-slate-200 uppercase tracking-wider font-bold text-slate-500">
+                      <th className="py-2.5 px-3 w-12">Dòng</th>
+                      <th className="py-2.5 px-3 min-w-[170px]">Cụm BTP / Quy cách phôi</th>
+                      <th className="py-2.5 px-3 min-w-[200px]">Mã NVL</th>
+                      <th className="py-2.5 px-3 min-w-[180px]">Tên vật tư &amp; Ghi chú</th>
+                      <th className="py-2.5 px-2.5 w-20 text-center">ĐVT</th>
+                      <th className="py-2.5 px-3 w-28 text-right">Định mức / SP</th>
+                      <th className="py-2.5 px-3 min-w-[180px]">Trạng thái</th>
+                      <th className="py-2.5 px-2.5 w-14 text-right">Xóa</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200">
+                    {inlineStagingRows.map((row, idx) => (
+                      <tr
+                        key={`inline-staging-${row.rowIndex ?? idx}-${idx}`}
+                        className={row.isValid ? "bg-white" : "bg-rose-50/70"}
+                      >
+                        <td className="py-2.5 px-3 font-mono text-slate-500 font-semibold">
+                          #{row.rowIndex ?? row.rowNumber ?? idx + 1}
+                        </td>
+                        <td className="py-2.5 px-3 space-y-1">
+                          <input
+                            type="text"
+                            value={row.subAssemblyName || ""}
+                            onChange={(e) =>
+                              handleUpdateInlineStagingRow(
+                                idx,
+                                "subAssemblyName",
+                                e.target.value,
+                              )
+                            }
+                            placeholder="Cụm BTP"
+                            className="w-full px-2 py-1 border border-slate-300 rounded bg-white text-slate-800 font-medium"
+                          />
+                          <input
+                            type="text"
+                            value={row.componentDimensionSpec || row.componentPartName || ""}
+                            onChange={(e) =>
+                              handleUpdateInlineStagingRow(
+                                idx,
+                                "componentDimensionSpec",
+                                e.target.value,
+                              )
+                            }
+                            placeholder="Quy cách phôi"
+                            className="w-full px-2 py-1 border border-slate-200 rounded bg-slate-50 font-mono text-slate-600"
+                          />
+                        </td>
+                        <td className="py-2.5 px-3 space-y-1">
+                          <input
+                            type="text"
+                            value={row.materialCode}
+                            onChange={(e) =>
+                              handleUpdateInlineStagingRow(
+                                idx,
+                                "materialCode",
+                                e.target.value,
+                              )
+                            }
+                            className={`w-full px-2 py-1 font-mono font-bold rounded border ${
+                              row.isValid
+                                ? "border-slate-300 bg-white text-slate-900"
+                                : "border-rose-400 bg-white text-rose-700"
+                            }`}
+                          />
+                          <select
+                            value={row.materialCode.toUpperCase()}
+                            onChange={(e) =>
+                              handleUpdateInlineStagingRow(
+                                idx,
+                                "materialCode",
+                                e.target.value,
+                              )
+                            }
+                            className="w-full px-2 py-1 bg-slate-50 border border-slate-200 rounded text-slate-600"
+                          >
+                            <option value="">-- Chọn mã NVL chuẩn --</option>
+                            {masterMaterials.map((m) => (
+                              <option key={m.materialId} value={m.materialCode}>
+                                {m.materialCode} ({m.materialName})
+                              </option>
+                            ))}
+                          </select>
+                        </td>
+                        <td className="py-2.5 px-3 space-y-1">
+                          <input
+                            type="text"
+                            value={row.materialName}
+                            onChange={(e) =>
+                              handleUpdateInlineStagingRow(
+                                idx,
+                                "materialName",
+                                e.target.value,
+                              )
+                            }
+                            className="w-full px-2 py-1 border border-slate-300 rounded bg-white text-slate-800"
+                          />
+                          <input
+                            type="text"
+                            value={row.notes || ""}
+                            onChange={(e) =>
+                              handleUpdateInlineStagingRow(idx, "notes", e.target.value)
+                            }
+                            placeholder="Ghi chú..."
+                            className="w-full px-2 py-1 border border-slate-200 rounded bg-slate-50 text-slate-600"
+                          />
+                        </td>
+                        <td className="py-2.5 px-2.5">
+                          <input
+                            type="text"
+                            value={row.unitOfMeasure}
+                            onChange={(e) =>
+                              handleUpdateInlineStagingRow(
+                                idx,
+                                "unitOfMeasure",
+                                e.target.value,
+                              )
+                            }
+                            className="w-full px-2 py-1 border border-slate-300 rounded bg-white text-center"
+                          />
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <input
+                            type="number"
+                            step="any"
+                            value={row.netQtyPerUnit}
+                            onChange={(e) =>
+                              handleUpdateInlineStagingRow(
+                                idx,
+                                "netQtyPerUnit",
+                                parseFloat(e.target.value) || 0,
+                              )
+                            }
+                            className="w-full px-2 py-1 border border-slate-300 rounded bg-white text-right font-mono font-bold"
+                          />
+                        </td>
+                        <td className="py-2.5 px-3">
+                          {row.isValid ? (
+                            <span className="text-emerald-700 font-semibold">
+                              ✓ Hợp lệ
+                            </span>
+                          ) : (
+                            <div className="text-rose-700 font-medium space-y-0.5">
+                              {row.errors.map((errText, errIdx) => (
+                                <div key={errIdx}>• {errText}</div>
+                              ))}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-2.5 text-right">
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveInlineStagingRow(idx)}
+                            className="text-rose-600 hover:underline font-semibold cursor-pointer"
+                          >
+                            Xóa
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
 
           {/* BOM Material Breakdown Table */}
           <div className="border border-slate-200 rounded-xl overflow-hidden">
@@ -599,29 +1026,23 @@ export default function ProductBomModal({
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-slate-200 text-xs font-bold uppercase tracking-wider text-slate-500 bg-[#F8FAFC]">
-                    <th className="py-3 px-4 min-w-[130px]">Mã vật tư</th>
-                    <th className="py-3 px-3 min-w-[110px]">Nhóm</th>
-                    <th className="py-3 px-4 min-w-[240px]">Tên vật tư &amp; Quy cách chi tiết</th>
-                    <th className="py-3 px-3 min-w-[70px]">ĐVT</th>
-                    <th className="py-3 px-3 min-w-[110px]">Định mức / SP</th>
-                    <th className="py-3 px-3 min-w-[140px]">
-                      Tổng định mức ({lineItem.orderedQty} cái)
-                    </th>
-                    <th className="py-3 px-3 min-w-[130px]">Hao hụt</th>
-                    <th className="py-3 px-4 min-w-[170px]">Tổng nhu cầu &amp; Tồn kho</th>
-                    <th className="py-3 px-4 text-right min-w-[120px]">Thao tác</th>
+                    <th className="py-3 px-4 min-w-[230px]">Nguyên vật liệu</th>
+                    <th className="py-3 px-4 min-w-[230px]">Chi tiết &amp; Kích thước phôi</th>
+                    <th className="py-3 px-3 min-w-[120px]">Định mức / SP</th>
+                    <th className="py-3 px-4 min-w-[250px]">Tổng nhu cầu &amp; Tồn kho</th>
+                    <th className="py-3 px-4 text-right min-w-[110px]">Thao tác</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 text-sm bg-white">
                   {isLoadingBom ? (
                     <tr>
-                      <td colSpan={9} className="py-10 text-center text-slate-500">
+                      <td colSpan={5} className="py-10 text-center text-slate-500">
                         Đang tải dữ liệu BOM của sản phẩm từ máy chủ...
                       </td>
                     </tr>
                   ) : bomItems.length === 0 ? (
                     <tr>
-                      <td colSpan={9} className="py-12 px-6 text-center">
+                      <td colSpan={5} className="py-12 px-6 text-center">
                         <div className="max-w-lg mx-auto bg-slate-50 border border-slate-200 rounded-xl p-5 text-slate-600 space-y-2">
                           <div className="flex items-center justify-center text-slate-400">
                             <svg className="w-8 h-8" fill="none" stroke="currentColor" strokeWidth={1.5} viewBox="0 0 24 24">
@@ -632,7 +1053,7 @@ export default function ProductBomModal({
                             Sản phẩm {lineItem.productSku} chưa có dữ liệu định mức BOM
                           </div>
                           <p className="text-xs text-slate-500 leading-relaxed">
-                            Hãy sử dụng các nút <strong>Nhập BOM Excel</strong>, <strong>Kế thừa từ danh mục</strong> hoặc <strong>+ Thêm vật tư</strong> ở thanh công cụ phía trên để thiết lập danh sách nguyên vật liệu.
+                            Hãy sử dụng các nút <strong>Nhập từ file Excel</strong>, <strong>Kế thừa từ danh mục</strong> hoặc <strong>+ Thêm vật tư</strong> ở thanh công cụ phía trên để thiết lập danh sách nguyên vật liệu.
                           </p>
                         </div>
                       </td>
@@ -644,71 +1065,114 @@ export default function ProductBomModal({
                         lineItem.orderedQty,
                         scrapRate,
                       );
+
+                      // Tách tên chi tiết & ghi chú phụ nếu note đang theo mẫu "[Cụm] Chi tiết: tên (kích thước) - ghi chú"
+                      let parsedPartName: string | null = null;
+                      let cleanNote: string | null = item.notes || null;
+                      if (item.notes && item.componentDimensionSpec) {
+                        const match = item.notes.match(
+                          /^\[[^\]]+\]\s*Chi tiết:\s*([^(]+)\([^)]*\)\s*(?:-\s*(.+))?$/i,
+                        );
+                        if (match) {
+                          parsedPartName = match[1]?.trim() || null;
+                          cleanNote = match[2]?.trim() || null;
+                        }
+                      }
+
                       return (
                         <tr
                           key={item.bomDetailId}
-                          className="hover:bg-slate-50/90 transition-colors"
+                          className="hover:bg-slate-50/90 transition-colors align-top"
                         >
-                          <td className="py-3.5 px-4 font-mono text-sm font-bold text-slate-800 whitespace-nowrap">
-                            {item.materialCode}
-                          </td>
-                          <td className="py-3.5 px-3 whitespace-nowrap">
-                            <span
-                              className={`inline-block px-2 py-0.5 text-xs font-bold uppercase rounded border ${getCategoryBadgeClass(
-                                item.materialGroup,
-                              )}`}
-                            >
-                              {(item as { materialGroupLabel?: string }).materialGroupLabel || item.materialGroup}
-                            </span>
-                          </td>
+                          {/* 1. Nguyên vật liệu (Mã + Nhóm + Tên) */}
                           <td className="py-3.5 px-4">
-                            <div className="font-semibold text-slate-900">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-mono text-xs font-bold text-slate-800">
+                                {item.materialCode}
+                              </span>
+                              <span
+                                className={`inline-block px-1.5 py-0.5 text-[10px] font-bold uppercase rounded border ${getCategoryBadgeClass(
+                                  item.materialGroup,
+                                )}`}
+                              >
+                                {(item as { materialGroupLabel?: string }).materialGroupLabel ||
+                                  item.materialGroup}
+                              </span>
+                            </div>
+                            <div className="font-semibold text-slate-900 mt-1">
                               {item.materialName}
                             </div>
-                            {(item.subAssemblyName || item.componentDimensionSpec) && (
-                              <div className="flex flex-wrap items-center gap-1.5 mt-1">
-                                {item.subAssemblyName && (
-                                  <span className="px-2 py-0.5 text-xs font-semibold rounded bg-amber-50 text-amber-800 border border-amber-200">
-                                    {item.subAssemblyName}
-                                  </span>
+                            {item.dimensionSpec && (
+                              <div className="text-xs text-slate-500 mt-0.5">
+                                Quy cách kho: {item.dimensionSpec}
+                              </div>
+                            )}
+                          </td>
+
+                          {/* 2. Chi tiết & Kích thước phôi */}
+                          <td className="py-3.5 px-4">
+                            {item.subAssemblyName ||
+                            parsedPartName ||
+                            item.componentDimensionSpec ||
+                            cleanNote ? (
+                              <div className="space-y-1.5">
+                                {(item.subAssemblyName || parsedPartName) && (
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    {item.subAssemblyName && (
+                                      <span className="px-2 py-0.5 text-xs font-semibold rounded bg-amber-50 text-amber-800 border border-amber-200">
+                                        {item.subAssemblyName}
+                                      </span>
+                                    )}
+                                    {parsedPartName && (
+                                      <span className="text-xs font-bold text-slate-800">
+                                        {parsedPartName}
+                                      </span>
+                                    )}
+                                  </div>
                                 )}
                                 {item.componentDimensionSpec && (
-                                  <span className="font-mono text-xs font-semibold text-blue-700 bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
-                                    {item.componentDimensionSpec}
-                                  </span>
+                                  <div>
+                                    <span className="inline-block font-mono text-xs font-semibold text-blue-700 bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
+                                      {item.componentDimensionSpec}
+                                    </span>
+                                  </div>
+                                )}
+                                {cleanNote && (
+                                  <div className="text-xs text-slate-500">
+                                    Ghi chú: {cleanNote}
+                                  </div>
                                 )}
                               </div>
-                            )}
-                            {(item.dimensionSpec || item.notes) && (
-                              <div className="text-xs text-slate-500 mt-1">
-                                {item.dimensionSpec}
-                                {item.dimensionSpec && item.notes ? " • " : ""}
-                                {item.notes}
-                              </div>
+                            ) : (
+                              <span className="text-xs text-slate-400 italic">—</span>
                             )}
                           </td>
-                          <td className="py-3.5 px-3 text-slate-600 whitespace-nowrap">
-                            {item.unitOfMeasure}
+
+                          {/* 3. Định mức / SP */}
+                          <td className="py-3.5 px-3 whitespace-nowrap">
+                            <span className="font-bold text-slate-900">
+                              {item.netQtyPerUnit}
+                            </span>
+                            <span className="text-xs font-medium text-slate-500 ml-1">
+                              {item.unitOfMeasure}
+                            </span>
                           </td>
-                          <td className="py-3.5 px-3 font-bold text-slate-900 whitespace-nowrap">
-                            {item.netQtyPerUnit}
-                          </td>
-                          <td className="py-3.5 px-3 text-slate-700 whitespace-nowrap">
-                            {metrics.netSubtotalText}
-                          </td>
-                          <td className="py-3.5 px-3 text-slate-600 whitespace-nowrap">
-                            {metrics.scrapAllowanceText}
-                          </td>
+
+                          {/* 4. Tổng nhu cầu & Tồn kho (gồm Tổng định mức, Hao hụt & ĐVT ở dòng phụ) */}
                           <td className="py-3.5 px-4 whitespace-nowrap">
                             <div className="font-extrabold text-blue-700">
                               {metrics.grossTotalText}
                             </div>
+                            <div className="text-[11px] text-slate-500 mt-0.5">
+                              Gốc ({lineItem.orderedQty} SP): {metrics.netSubtotalText} • Hao hụt:{" "}
+                              {metrics.scrapAllowanceText}
+                            </div>
                             {item.availableStock !== undefined && (
-                              <div className="mt-1 flex items-center gap-1.5 text-xs">
+                              <div className="mt-1.5 flex items-center gap-1.5 text-xs">
                                 <span className="text-slate-500">
                                   Khả dụng:{" "}
                                   <strong className="text-slate-800">
-                                    {item.availableStock}
+                                    {item.availableStock} {item.unitOfMeasure}
                                   </strong>
                                 </span>
                                 {item.isShortage ? (
@@ -717,37 +1181,45 @@ export default function ProductBomModal({
                                   </span>
                                 ) : (
                                   <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold">
-                                    Đủ tồn
+                                    Đủ tồn kho
                                   </span>
                                 )}
                               </div>
                             )}
                           </td>
+
+                          {/* 5. Thao tác */}
                           <td className="py-3.5 px-4 text-right whitespace-nowrap">
-                            <div className="inline-flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setEditingMaterialItem(item);
-                                  setShowMaterialModal(true);
-                                }}
-                                className="px-2.5 py-1 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs font-semibold rounded-lg transition cursor-pointer"
-                              >
-                                Sửa
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  handleDeleteMaterialItem(
-                                    item.bomDetailId,
-                                    item.materialCode,
-                                  )
-                                }
-                                className="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold rounded-lg transition cursor-pointer"
-                              >
-                                Xóa
-                              </button>
-                            </div>
+                            {isReadOnlyBom ? (
+                              <span className="inline-flex items-center px-2.5 py-1 text-xs font-semibold text-slate-500 bg-slate-100 border border-slate-200 rounded-md">
+                                {isLockedForProduction ? "Đã khóa BOM" : "Chỉ xem"}
+                              </span>
+                            ) : (
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingMaterialItem(item);
+                                    setShowMaterialModal(true);
+                                  }}
+                                  className="px-2.5 py-1 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs font-semibold rounded-lg transition cursor-pointer"
+                                >
+                                  Sửa
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleDeleteMaterialItem(
+                                      item.bomDetailId,
+                                      item.materialCode,
+                                    )
+                                  }
+                                  className="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold rounded-lg transition cursor-pointer"
+                                >
+                                  Xóa
+                                </button>
+                              </div>
+                            )}
                           </td>
                         </tr>
                       );
@@ -781,20 +1253,22 @@ export default function ProductBomModal({
               </button>
             )}
 
-            <button
-              type="button"
-              onClick={handleSaveDraftAndReconcile}
-              disabled={saveBomMutation.isPending}
-              className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-lg shadow-xs transition disabled:opacity-50 cursor-pointer"
-            >
-              {saveBomMutation.isPending
-                ? "Đang lưu..."
-                : activeBomId
-                  ? "Lưu bản nháp & Đối chiếu"
-                  : "Lưu BOM nháp mới"}
-            </button>
+            {!isReadOnlyBom && (
+              <button
+                type="button"
+                onClick={handleSaveDraftAndReconcile}
+                disabled={saveBomMutation.isPending}
+                className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-lg shadow-xs transition disabled:opacity-50 cursor-pointer"
+              >
+                {saveBomMutation.isPending
+                  ? "Đang lưu..."
+                  : activeBomId
+                    ? "Lưu bản nháp & Đối chiếu"
+                    : "Lưu BOM nháp mới"}
+              </button>
+            )}
 
-            {activeBomId && !isLockedForProduction && (
+            {activeBomId && !isReadOnlyBom && (
               <button
                 type="button"
                 onClick={handleApproveAndLockBom}
@@ -823,18 +1297,6 @@ export default function ProductBomModal({
           setEditingMaterialItem(null);
         }}
         onSave={handleSaveMaterialItem}
-      />
-
-      <BomStagingModal
-        isOpen={showStagingModal}
-        orderItemId={lineItem.orderItemId}
-        productId={lineItem.productId}
-        productSku={lineItem.productSku}
-        productName={lineItem.productName}
-        existingBomId={activeBomId}
-        initialScrapRate={scrapRate}
-        onClose={() => setShowStagingModal(false)}
-        onConfirmedBom={handleConfirmedStagingBom}
       />
     </div>
   );

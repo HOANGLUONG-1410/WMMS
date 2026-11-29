@@ -58,19 +58,40 @@ export const bomApi = {
 
   /** Lấy cấu hình quy trình động hiện tại của sản phẩm (GET /api/v1/bom/routing/{productId}) */
   getProductRouting: async (productId: number) => {
-    const res = await apiClient.get<{ success: boolean; data: RoutingStageDto[]; message?: string }>(
-      `/bom/routing/${productId}`,
-    );
-    return res.data;
+    const res = await apiClient.get<{
+      success: boolean;
+      data: RoutingStageDto[] | { stages?: RoutingStageDto[] };
+      message?: string;
+    }>(`/bom/routing/${productId}`);
+    const rawData = res.data?.data;
+    const stages = Array.isArray(rawData)
+      ? rawData
+      : Array.isArray(rawData?.stages)
+        ? rawData.stages
+        : [];
+    return {
+      ...res.data,
+      data: stages,
+    };
   },
 
   /** Lưu cấu hình quy trình động cho sản phẩm (PUT /api/v1/bom/routing/{productId}) */
   saveProductRouting: async (productId: number, stages: RoutingStageDto[]) => {
-    const res = await apiClient.put<{ success: boolean; data: RoutingStageDto[]; message?: string }>(
-      `/bom/routing/${productId}`,
-      { stages },
-    );
-    return res.data;
+    const res = await apiClient.put<{
+      success: boolean;
+      data: RoutingStageDto[] | { stages?: RoutingStageDto[] };
+      message?: string;
+    }>(`/bom/routing/${productId}`, { stages });
+    const rawData = res.data?.data;
+    const savedStages = Array.isArray(rawData)
+      ? rawData
+      : Array.isArray(rawData?.stages)
+        ? rawData.stages
+        : stages;
+    return {
+      ...res.data,
+      data: savedStages,
+    };
   },
 
   /** Xem trước tính toán tổng nhu cầu nguyên vật liệu có hao hụt (POST /api/v1/bom/calculate-demand) */
