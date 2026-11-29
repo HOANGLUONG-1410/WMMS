@@ -135,10 +135,32 @@ function SidebarAccordion({
   isOpen: boolean;
   children: ReactNode;
 }) {
+  const [rendered, setRendered] = useState(isOpen);
+  const [expanded, setExpanded] = useState(false);
+
+  useEffect(() => {
+    if (isOpen) {
+      setRendered(true);
+      let raf2 = 0;
+      const raf1 = requestAnimationFrame(() => {
+        raf2 = requestAnimationFrame(() => setExpanded(true));
+      });
+      return () => {
+        cancelAnimationFrame(raf1);
+        if (raf2) cancelAnimationFrame(raf2);
+      };
+    }
+    setExpanded(false);
+    const timer = setTimeout(() => setRendered(false), 220);
+    return () => clearTimeout(timer);
+  }, [isOpen]);
+
+  if (!rendered) return null;
+
   return (
     <div
       className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${
-        isOpen
+        expanded
           ? "grid-rows-[1fr] opacity-100"
           : "grid-rows-[0fr] opacity-0 pointer-events-none"
       }`}
@@ -242,6 +264,7 @@ export default function WmmsSidebar({
   const roleMeta = ROLE_CONFIG[activeRole] || ROLE_CONFIG.ADMIN;
 
   const isInOrderSpace = location.pathname.startsWith("/orders/spaces");
+  const isInStagingPage = location.pathname.startsWith("/orders/staging");
   const isInBomPage = location.pathname.startsWith("/bom");
   const isInReconciliation = location.pathname.startsWith("/inventory/reconciliation");
   const isInProductionPage =
@@ -289,6 +312,84 @@ export default function WmmsSidebar({
     ] as string[]
   ).includes(activeRole);
 
+  const [collapsedMap, setCollapsedMap] = useState<Record<string, boolean>>({});
+  const [closingProductSnap, setClosingProductSnap] = useState<{
+    role: RoleCode;
+    spaceKey: string;
+    item: SidebarItem;
+  } | null>(null);
+  const [closingSpaceSnap, setClosingSpaceSnap] = useState<{
+    role: RoleCode;
+    item: SidebarItem;
+  } | null>(null);
+  const [closingOrderSnap, setClosingOrderSnap] = useState<{
+    role: RoleCode;
+    items: SidebarItem[];
+  } | null>(null);
+
+  const isProductSubRoute =
+    isSpaceContextActive &&
+    Boolean(displaySpaceKey) &&
+    (isInBomPage || isInProductionPage) &&
+    Boolean(orderItemIdFromQuery) &&
+    (canAccessBom || canAccessProductionProgress);
+
+  const productTitle = skuFromQuery
+    ? `Sản phẩm ${skuFromQuery}`
+    : `Sản phẩm #${orderItemIdFromQuery}`;
+  const productQuerySuffix = `spaceKey=${encodeURIComponent(displaySpaceKey)}&orderItemId=${encodeURIComponent(orderItemIdFromQuery)}${skuFromQuery ? `&sku=${encodeURIComponent(skuFromQuery)}` : ""}`;
+  const bomPath = `/bom?${productQuerySuffix}`;
+  const prodPath = `/production/progress?${productQuerySuffix}`;
+
+  const productChildren: SidebarItem[] = [];
+  if (canAccessBom) {
+    productChildren.push({
+      icon: Icons.bom,
+      label: "BOM & Quy trình SX",
+      path: bomPath,
+    });
+  }
+  if (canAccessProductionProgress) {
+    productChildren.push({
+      icon: Icons.routing,
+      label: "Tiến trình sản xuất",
+      path: prodPath,
+    });
+  }
+
+  const currentProductItem: SidebarItem | undefined = isProductSubRoute
+    ? {
+        id: `product-${displaySpaceKey}-${orderItemIdFromQuery}`,
+        icon: Icons.catalog,
+        label: productTitle,
+        path: isInBomPage && canAccessBom ? bomPath : prodPath,
+        children: productChildren,
+        dynamicOpen: true,
+      }
+    : undefined;
+
+  useEffect(() => {
+    if (currentProductItem) {
+      setClosingProductSnap({
+        role: activeRole,
+        spaceKey: displaySpaceKey,
+        item: currentProductItem,
+      });
+      return;
+    }
+    const timer = setTimeout(() => setClosingProductSnap(null), 240);
+    return () => clearTimeout(timer);
+  }, [
+    activeRole,
+    displaySpaceKey,
+    isProductSubRoute,
+    orderItemIdFromQuery,
+    skuFromQuery,
+    isInBomPage,
+    canAccessBom,
+    canAccessProductionProgress,
+  ]);
+
   const spaceSubItems: SidebarItem[] = [];
   if (isSpaceContextActive && displaySpaceKey) {
     spaceSubItems.push({
@@ -305,49 +406,16 @@ export default function WmmsSidebar({
       });
     }
 
-    // Tab Sản phẩm và các tab con (BOM & Quy trình SX, Tiến trình sản xuất): hiện khi truy cập trang BOM hoặc Tiến trình SX của sản phẩm cụ thể
-    const isProductSubRoute =
-      (isInBomPage || isInProductionPage) &&
-      Boolean(orderItemIdFromQuery) &&
-      (canAccessBom || canAccessProductionProgress);
-
-    if (isProductSubRoute) {
-      const productTitle = skuFromQuery
-        ? `Sản phẩm ${skuFromQuery}`
-        : `Sản phẩm #${orderItemIdFromQuery}`;
-      const querySuffix = `spaceKey=${encodeURIComponent(displaySpaceKey)}&orderItemId=${encodeURIComponent(orderItemIdFromQuery)}${skuFromQuery ? `&sku=${encodeURIComponent(skuFromQuery)}` : ""}`;
-      const bomPath = `/bom?${querySuffix}`;
-      const prodPath = `/production/progress?${querySuffix}`;
-
-      const productChildren: SidebarItem[] = [];
-      if (canAccessBom) {
-        productChildren.push({
-          icon: Icons.bom,
-          label: "BOM & Quy trình SX",
-          path: bomPath,
-        });
-      }
-      if (canAccessProductionProgress) {
-        productChildren.push({
-          icon: Icons.routing,
-          label: "Tiến trình sản xuất",
-          path: prodPath,
-        });
-      }
-
-      const productItem: SidebarItem = {
-        id: `product-${displaySpaceKey}-${orderItemIdFromQuery}`,
-        icon: Icons.catalog,
-        label: productTitle,
-        path: isInBomPage && canAccessBom ? bomPath : prodPath,
-        children: productChildren,
-        dynamicOpen: true,
-      };
-      spaceSubItems.push(productItem);
+    if (currentProductItem) {
+      spaceSubItems.push(currentProductItem);
+    } else if (
+      closingProductSnap &&
+      closingProductSnap.role === activeRole &&
+      closingProductSnap.spaceKey === displaySpaceKey
+    ) {
+      spaceSubItems.push({ ...closingProductSnap.item, dynamicOpen: false });
     }
   }
-
-  const [collapsedMap, setCollapsedMap] = useState<Record<string, boolean>>({});
 
   const orderSpaceChildItem: SidebarItem | undefined = isSpaceContextActive
     ? {
@@ -358,6 +426,15 @@ export default function WmmsSidebar({
       }
     : undefined;
 
+  useEffect(() => {
+    if (orderSpaceChildItem) {
+      setClosingSpaceSnap({ role: activeRole, item: orderSpaceChildItem });
+      return;
+    }
+    const timer = setTimeout(() => setClosingSpaceSnap(null), 240);
+    return () => clearTimeout(timer);
+  }, [activeRole, isSpaceContextActive, displaySpaceKey, isProductSubRoute]);
+
   const orderChildren: SidebarItem[] = [];
   if (canAccessStaging) {
     orderChildren.push({
@@ -367,13 +444,46 @@ export default function WmmsSidebar({
     });
     if (orderSpaceChildItem) {
       orderChildren.push({ ...orderSpaceChildItem, dynamicOpen: true });
+    } else if (closingSpaceSnap && closingSpaceSnap.role === activeRole) {
+      orderChildren.push({ ...closingSpaceSnap.item, dynamicOpen: false });
     }
   } else if (orderSpaceChildItem) {
-    orderChildren.push(orderSpaceChildItem);
+    orderChildren.push({ ...orderSpaceChildItem, dynamicOpen: true });
+  } else if (closingSpaceSnap && closingSpaceSnap.role === activeRole) {
+    orderChildren.push({ ...closingSpaceSnap.item, dynamicOpen: false });
   }
 
+  useEffect(() => {
+    if (orderChildren.length > 0) {
+      setClosingOrderSnap({ role: activeRole, items: orderChildren });
+      return;
+    }
+    const timer = setTimeout(() => setClosingOrderSnap(null), 240);
+    return () => clearTimeout(timer);
+  }, [activeRole, canAccessStaging, isSpaceContextActive, displaySpaceKey]);
+
+  // Xóa snapshot cũ ngay khi chuyển vai trò để không giữ nhầm menu của role trước đó
+  useEffect(() => {
+    setClosingProductSnap(null);
+    setClosingSpaceSnap(null);
+    setClosingOrderSnap(null);
+  }, [activeRole]);
+
+  // Tự động mở lại nhánh "Danh sách đơn hàng" mỗi khi đi vào ngữ cảnh Space hoặc Đơn hàng mới
+  useEffect(() => {
+    if (isSpaceContextActive || isInStagingPage) {
+      setCollapsedMap((prev) =>
+        prev["/orders"] ? { ...prev, "/orders": false } : prev,
+      );
+    }
+  }, [isSpaceContextActive, isInStagingPage, displaySpaceKey]);
+
   const effectiveOrderChildren =
-    orderChildren.length > 0 ? orderChildren : undefined;
+    orderChildren.length > 0
+      ? orderChildren
+      : closingOrderSnap && closingOrderSnap.role === activeRole
+        ? closingOrderSnap.items
+        : undefined;
 
   const getSidebarSections = (): SidebarSection[] => {
     switch (activeRole) {
@@ -403,8 +513,6 @@ export default function WmmsSidebar({
               { icon: Icons.reports, label: "Báo cáo sản xuất & KCS", path: "/analytics/reports" },
               { icon: Icons.inventory, label: "Tồn kho vật tư 3 cấp", path: "/inventory/stock" },
               { icon: Icons.audit, label: "Yêu cầu mua hàng", path: "/purchasing/requisitions" },
-              { icon: Icons.orders, label: "Nhập kho vật tư", path: "/warehouse/receipts" },
-              { icon: Icons.space, label: "Xuất kho & bàn giao", path: "/warehouse/issues" },
             ],
           },
         ];
