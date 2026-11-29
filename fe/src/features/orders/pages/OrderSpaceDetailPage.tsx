@@ -75,7 +75,7 @@ export default function OrderSpaceDetailPage() {
   // Quyền người dùng
   const activeRole = currentUser?.activeRole || 'OWNER';
   const canReleaseBatches = ['OWNER', 'ADMIN', 'LEADER'].includes(activeRole);
-  const canAccessBom = ['OWNER', 'ADMIN'].includes(activeRole);
+  const canAccessBom = ['OWNER', 'PLANNER', 'ADMIN'].includes(activeRole);
   const canAccessReconciliation = [
     'OWNER',
     'PLANNER',

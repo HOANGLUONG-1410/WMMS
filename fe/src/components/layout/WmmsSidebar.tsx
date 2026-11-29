@@ -285,7 +285,7 @@ export default function WmmsSidebar({
   const canAccessStaging = (
     [ROLES.SALES, ROLES.OWNER, ROLES.ADMIN] as string[]
   ).includes(activeRole);
-  const canAccessBom = ([ROLES.ADMIN, ROLES.OWNER] as string[]).includes(
+  const canAccessBom = ([ROLES.ADMIN, ROLES.OWNER, ROLES.PLANNER] as string[]).includes(
     activeRole,
   );
   const canAccessReconciliation = (

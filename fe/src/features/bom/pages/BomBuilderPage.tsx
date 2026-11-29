@@ -234,16 +234,6 @@ export default function BomBuilderPage() {
             {activeSpaceKey && (
               <button
                 type="button"
-                onClick={() => navigate(`/orders/spaces/${encodeURIComponent(activeSpaceKey)}`)}
-                className="px-3.5 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-sm font-semibold rounded-lg shadow-2xs transition cursor-pointer"
-              >
-                ← Danh sách sản phẩm
-              </button>
-            )}
-
-            {activeSpaceKey && (
-              <button
-                type="button"
                 onClick={() =>
                   navigate(`/inventory/reconciliation?spaceKey=${encodeURIComponent(activeSpaceKey)}`)
                 }
