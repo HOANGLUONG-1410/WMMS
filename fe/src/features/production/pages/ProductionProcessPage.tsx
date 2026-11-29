@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { isAxiosError } from "axios";
 import { ApiError } from "../../../lib/api/apiError";
-import WmmsAppShell from "../../../components/layout/WmmsAppShell";
+import { HeaderTopLeft } from "../../../components/layout/WmmsAppShell";
 import { useWmms } from "../../auth/hooks/WmmsContext";
 import { useSession } from "../../auth/store/SessionContext";
 import { orderIntakeApi } from "../../../services/wmmsApi";
@@ -499,7 +499,7 @@ export default function ProductionProcessPage() {
         })
         .catch((err) => {
           setItemBom(null);
-          if (isAxiosError(err) && err.response?.status === 403) {
+          if ((err instanceof ApiError && err.status === 403) || (isAxiosError(err) && err.response?.status === 403)) {
             setBomCheckState("RESTRICTED");
           } else {
             setBomCheckState("NOT_CREATED");
@@ -1182,8 +1182,8 @@ export default function ProductionProcessPage() {
       : { startedAt: null, completedAt: null };
 
   return (
-    <WmmsAppShell
-      customTopLeft={
+    <>
+      <HeaderTopLeft>
         <div className="flex items-center gap-2">
           <button
             type="button"
@@ -1234,8 +1234,8 @@ export default function ProductionProcessPage() {
             </button>
           )}
         </div>
-      }
-    >
+      </HeaderTopLeft>
+
       <div className="max-w-[1440px] mx-auto space-y-6">
         {/* Toast thông báo kết quả */}
         {toastBanner && (
@@ -3488,6 +3488,6 @@ export default function ProductionProcessPage() {
           </div>
         )}
       </div>
-    </WmmsAppShell>
+    </>
   );
 }

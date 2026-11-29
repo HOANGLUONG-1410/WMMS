@@ -1,4 +1,4 @@
-import { type ReactNode } from "react";
+import { startTransition, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { useSession } from "../../features/auth/store/SessionContext";
 import { useLogout } from "../../features/auth/hooks/useLogout";
@@ -83,8 +83,11 @@ export default function WmmsHeader({
   };
 
   const handleRoleSwitch = (targetRole: RoleCode) => {
-    switchActiveRole(targetRole);
-    navigate(getDefaultRouteForRole(targetRole));
+    if (targetRole === activeRole) return;
+    startTransition(() => {
+      switchActiveRole(targetRole);
+      navigate(getDefaultRouteForRole(targetRole), { replace: true });
+    });
   };
 
   const handleLogout = async () => {
