@@ -271,26 +271,4 @@ public class MrpController : MasterDataControllerBase
         var result = await _mrpAllocationService.ApproveScrapReplenishmentAsync(orderItemId, request, userId, cancellationToken);
         return Ok(ApiResponse<ScrapReplenishmentResultDto>.Ok(result, result.Message));
     }
-
-    /// <summary>
-    /// [UC-75, UC075.1]: Chủ xưởng phê duyệt chấp nhận mức thiếu hụt phế phẩm theo dung sai hợp đồng (+/- 5%) mà không cần làm bù (Absorb Shortfall).
-    /// Áp dụng khi khách hàng cho phép dung sai giao hàng và Chủ xưởng quyết định đóng luồng cấp bù không remaking.
-    /// </summary>
-    /// <param name="orderItemId">ID dòng sản phẩm đơn hàng.</param>
-    /// <param name="request">DTO chứa lý do bắt buộc.</param>
-    /// <param name="cancellationToken">Token hủy tác vụ.</param>
-    [HttpPost("scrap-replenishment-requests/{orderItemId:long}/absorb-shortfall")]
-    [Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Owner}")]
-    [ProducesResponseType(typeof(ApiResponse<AbsorbScrapShortfallResultDto>), StatusCodes.Status200OK)]
-    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]
-    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status404NotFound)]
-    public async Task<IActionResult> AbsorbScrapShortfallAsync(
-        [FromRoute] long orderItemId,
-        [FromBody] AbsorbScrapShortfallRequestDto request,
-        CancellationToken cancellationToken)
-    {
-        var userId = GetCurrentUserId();
-        var result = await _mrpAllocationService.AbsorbScrapShortfallAsync(orderItemId, request, userId, cancellationToken);
-        return Ok(ApiResponse<AbsorbScrapShortfallResultDto>.Ok(result, result.Message));
-    }
 }

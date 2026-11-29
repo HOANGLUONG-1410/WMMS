@@ -172,7 +172,7 @@ public class OrdersController : ControllerBase
         var canViewCustomer = User.IsInRole(RoleConstants.Owner) ||
                               User.IsInRole(RoleConstants.Admin) ||
                               User.IsInRole(RoleConstants.Sales);
-        if (!canViewCustomer && detail != null)
+        if (!canViewCustomer)
         {
             detail.CustomerId = 0;
             detail.CustomerName = string.Empty;

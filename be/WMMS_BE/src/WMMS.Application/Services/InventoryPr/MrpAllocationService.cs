@@ -687,29 +687,11 @@ public class MrpAllocationService : IMrpAllocationService
         var existingOrderBatches = await _unitOfWork.ProductionBatches.GetByOrderItemIdAsync(orderItem.OrderItemId, cancellationToken);
         var activeAndDoneQty = existingOrderBatches.Where(b => b.BatchQty > 0).Sum(b => b.BatchQty);
 
-        var absorbLogs = await _bomRepository.GetAuditLogsAsync("OrderItem", new[] { orderItem.OrderItemId.ToString() }, "SCRAP_REPLENISHMENT_ABSORBED", cancellationToken);
-        int absorbedQty = 0;
-        foreach (var log in absorbLogs)
-        {
-            if (!string.IsNullOrEmpty(log.AfterState))
-            {
-                try
-                {
-                    using var doc = JsonDocument.Parse(log.AfterState);
-                    if (doc.RootElement.TryGetProperty("AbsorbedShortfallQty", out var prop))
-                    {
-                        absorbedQty += prop.GetInt32();
-                    }
-                }
-                catch { }
-            }
-        }
-
-        var missingQty = Math.Max(0, orderItem.OrderedQty - activeAndDoneQty - absorbedQty);
+        var missingQty = Math.Max(0, orderItem.OrderedQty - activeAndDoneQty);
         if (missingQty <= 0)
         {
             throw new DomainException(
-                $"Hạng mục '{orderItem.Product?.ProductName}' đã đủ sản lượng hoặc đã được Chủ xưởng chấp nhận thiếu hụt ({activeAndDoneQty + absorbedQty}/{orderItem.OrderedQty} SP), không có phế phẩm cần cấp bù.",
+                $"Hạng mục '{orderItem.Product?.ProductName}' đã đủ sản lượng ({activeAndDoneQty}/{orderItem.OrderedQty} SP), không có phế phẩm cần cấp bù.",
                 "SCRAP_REPLENISH_NOT_REQUIRED");
         }
 
@@ -1159,26 +1141,6 @@ public class MrpAllocationService : IMrpAllocationService
         var results = new List<ScrapReplenishmentSummaryDto>();
         var prs = await _purchaseRequestRepository.GetAllAsync(null, cancellationToken);
 
-        // Lấy danh sách AuditLog chấp nhận thiếu hụt (UC075.1) để đối chiếu
-        var itemIds = activeOrderItems.Select(oi => oi.OrderItemId.ToString()).ToList();
-        var absorbLogs = await _bomRepository.GetAuditLogsAsync("OrderItem", itemIds, "SCRAP_REPLENISHMENT_ABSORBED", cancellationToken);
-        var absorbedMap = new Dictionary<long, int>();
-        foreach (var log in absorbLogs)
-        {
-            if (long.TryParse(log.EntityId, out var oId) && !string.IsNullOrEmpty(log.AfterState))
-            {
-                try
-                {
-                    using var doc = JsonDocument.Parse(log.AfterState);
-                    if (doc.RootElement.TryGetProperty("AbsorbedShortfallQty", out var prop))
-                    {
-                        absorbedMap[oId] = absorbedMap.GetValueOrDefault(oId, 0) + prop.GetInt32();
-                    }
-                }
-                catch { }
-            }
-        }
-
         // Lọc danh sách PR đang mở (chỉ PENDING_APPROVAL hoặc APPROVED, loại trừ REJECTED và PO_ISSUED)
         var openPrs = prs
             .Where(pr => pr.PrStatus == PrStatusEnum.PENDING_APPROVAL || pr.PrStatus == PrStatusEnum.APPROVED)
@@ -1198,13 +1160,9 @@ public class MrpAllocationService : IMrpAllocationService
             }
 
             int issuedRepQty = replenishBatches.Sum(b => b.BatchQty);
-            int absorbedQty = absorbedMap.GetValueOrDefault(item.OrderItemId, 0);
-            int missingQty = Math.Max(0, item.OrderedQty - (activeMainQty + issuedRepQty) - absorbedQty);
+            int missingQty = Math.Max(0, item.OrderedQty - (activeMainQty + issuedRepQty));
 
             var order = item.CustomerOrder;
-            decimal tolerancePcnt = 5.0m;
-            int maxAbsorbAllowed = (int)Math.Ceiling(item.OrderedQty * (tolerancePcnt / 100m));
-            bool canAbsorb = missingQty > 0 && missingQty <= maxAbsorbAllowed;
 
             // Xác định trạng thái cấp bù
             var activeAllocations = item.MaterialAllocations
@@ -1229,12 +1187,7 @@ public class MrpAllocationService : IMrpAllocationService
 
             string status;
             string statusLabel;
-            if (absorbedQty > 0 && missingQty == 0)
-            {
-                status = "SHORTFALL_ABSORBED";
-                statusLabel = "Chủ xưởng đã chấp nhận thiếu hụt (Đóng luồng)";
-            }
-            else if (missingQty == 0)
+            if (missingQty == 0)
             {
                 status = "LOT_ISSUED";
                 statusLabel = "Đã phát hành lô sản xuất bù đủ";
@@ -1290,9 +1243,6 @@ public class MrpAllocationService : IMrpAllocationService
                 TotalScrappedQty = totalScrapped,
                 IssuedReplenishLotQty = issuedRepQty,
                 MissingQty = missingQty,
-                CanAbsorbShortfall = canAbsorb,
-                ShortfallTolerancePercent = tolerancePcnt,
-                AbsorbedShortfallQty = absorbedQty > 0 ? absorbedQty : null,
                 Status = status,
                 StatusLabel = statusLabel,
                 IsStockSufficient = isStockSufficient,
@@ -1304,125 +1254,6 @@ public class MrpAllocationService : IMrpAllocationService
         }
 
         return results.OrderBy(r => r.EtdDate).ToList();
-    }
-
-    /// <inheritdoc />
-    public async Task<AbsorbScrapShortfallResultDto> AbsorbScrapShortfallAsync(
-        long orderItemId,
-        AbsorbScrapShortfallRequestDto request,
-        long currentUserId,
-        CancellationToken cancellationToken = default)
-    {
-        if (string.IsNullOrWhiteSpace(request?.Reason))
-        {
-            throw new DomainException("Bắt buộc phải nhập lý do khi Chủ xưởng quyết định chấp nhận thiếu hụt phế phẩm.", "REASON_REQUIRED");
-        }
-
-        var orderItem = await _orderItemRepository.GetByIdWithFullMrpGraphAsync(orderItemId, cancellationToken);
-        if (orderItem == null)
-        {
-            throw new NotFoundException("Không tìm thấy sản phẩm tương ứng trong đơn hàng.");
-        }
-
-        var batches = orderItem.ProductionBatches.ToList();
-        var mainBatches = batches.Where(b => b.BatchType != BatchTypeEnum.REPLENISH_LOT).ToList();
-        var replenishBatches = batches.Where(b => b.BatchType == BatchTypeEnum.REPLENISH_LOT).ToList();
-
-        int activeMainQty = mainBatches.Sum(b => b.BatchQty);
-        int issuedRepQty = replenishBatches.Sum(b => b.BatchQty);
-        int missingQty = Math.Max(0, orderItem.OrderedQty - (activeMainQty + issuedRepQty));
-
-        if (missingQty <= 0)
-        {
-            throw new DomainException($"Đơn hàng đã đủ sản lượng ({activeMainQty + issuedRepQty}/{orderItem.OrderedQty} SP), không có thiếu hụt để chấp nhận.", "NO_SHORTFALL_TO_ABSORB");
-        }
-
-        // Chặn nếu dòng sản phẩm này đã được chấp nhận thiếu hụt trước đó
-        var existingAbsorbLogs = await _bomRepository.GetAuditLogsAsync("OrderItem", new[] { orderItemId.ToString() }, "SCRAP_REPLENISHMENT_ABSORBED", cancellationToken);
-        if (existingAbsorbLogs.Any())
-        {
-            throw new DomainException(
-                "Dòng sản phẩm đơn hàng này đã được Chủ xưởng chấp nhận thiếu hụt phế phẩm trước đó.",
-                "SHORTFALL_ALREADY_ABSORBED");
-        }
-
-        // Chặn nếu đã có yêu cầu cấp bù đang giữ chỗ vật tư trong kho (tránh treo tồn kho giữ chỗ)
-        var bom = orderItem.BomHeader ?? await _bomRepository.GetByOrderItemIdAsync(orderItemId);
-        if (bom != null)
-        {
-            var (_, pendingRequestedQty, _) = CalculateScrapQuantities(orderItem, bom, batches);
-            if (pendingRequestedQty > 0)
-            {
-                throw new DomainException(
-                    "Đã có yêu cầu cấp bù vật tư đang giữ chỗ trong kho. Vui lòng giải phóng giữ chỗ hoặc phát hành lô bù trước khi chấp nhận thiếu hụt.",
-                    "SCRAP_REPLENISHMENT_ALREADY_REQUESTED");
-            }
-        }
-
-        decimal tolerancePcnt = 5.0m;
-        int maxAbsorbAllowed = (int)Math.Ceiling(orderItem.OrderedQty * (tolerancePcnt / 100m));
-        if (missingQty > maxAbsorbAllowed)
-        {
-            throw new DomainException(
-                $"Số lượng thiếu hụt ({missingQty} SP, tương đương {(missingQty * 100m / orderItem.OrderedQty):0.##}%) vượt quá dung sai hợp đồng cho phép tối đa ({tolerancePcnt}%, tức {maxAbsorbAllowed} SP). Bắt buộc phải sản xuất bù hoặc thỏa thuận lại hợp đồng.",
-                "SHORTFALL_EXCEEDS_TOLERANCE");
-        }
-
-        decimal shortfallPct = Math.Round(missingQty * 100m / orderItem.OrderedQty, 2);
-
-        // Ghi AuditLog bất biến ghi nhận quyết định chấp nhận thiếu hụt của Chủ xưởng (GBR-05, UC075.1)
-        await _bomRepository.AddAuditLogAsync(new AuditLog
-        {
-            UserId = currentUserId,
-            ActionType = "SCRAP_REPLENISHMENT_ABSORBED",
-            EntityName = "OrderItem",
-            EntityId = orderItemId.ToString(),
-            BeforeState = JsonSerializer.Serialize(new { OrderedQty = orderItem.OrderedQty, MissingQty = missingQty }),
-            AfterState = JsonSerializer.Serialize(new
-            {
-                OrderItemId = orderItemId,
-                AbsorbedShortfallQty = missingQty,
-                ShortfallPercentage = shortfallPct,
-                Reason = request.Reason.Trim(),
-                DecidedBy = currentUserId
-            }),
-            Reason = $"Chủ xưởng chấp nhận thiếu hụt {missingQty}/{orderItem.OrderedQty} SP ({shortfallPct}%, trong dung sai {tolerancePcnt}%). Không phát hành lô bù. Lý do: {request.Reason.Trim()}",
-            CreatedAt = DateTime.UtcNow
-        });
-
-        // Đóng luồng: Nếu tất cả các lô hiện tại của OrderItem đều DONE thì hoàn thành OrderItem và đơn hàng
-        var existingBatches = orderItem.ProductionBatches.ToList();
-        bool allBatchesDone = existingBatches.Count > 0 && existingBatches.All(b => b.BatchStatus == BatchStatusEnum.DONE);
-        if (allBatchesDone)
-        {
-            orderItem.Status = OrderItemStatusEnum.DONE;
-            await _orderItemRepository.UpdateAsync(orderItem);
-
-            var order = orderItem.CustomerOrder ?? await _orderItemRepository.GetOrderByIdAsync(orderItem.OrderId, cancellationToken);
-            if (order != null)
-            {
-                var orderWithItems = await _orderItemRepository.GetOrderWithFullProgressGraphAsync(order.OrderId, cancellationToken);
-                if (orderWithItems != null && orderWithItems.OrderItems.All(oi => oi.OrderItemId == orderItem.OrderItemId ? true : oi.Status == OrderItemStatusEnum.DONE))
-                {
-                    order.Status = OrderStatusEnum.COMPLETED;
-                    await _orderItemRepository.UpdateOrderAsync(order);
-                }
-            }
-        }
-
-        await _unitOfWork.SaveChangesAsync(cancellationToken);
-
-        return new AbsorbScrapShortfallResultDto
-        {
-            OrderItemId = orderItemId,
-            PoNumber = orderItem.CustomerOrder?.PoNumber ?? "PO-DEFAULT",
-            ProductSku = orderItem.Product?.ProductSku ?? string.Empty,
-            OrderedQty = orderItem.OrderedQty,
-            AbsorbedShortfallQty = missingQty,
-            ShortfallPercentage = shortfallPct,
-            Message = $"Chủ xưởng đã xác nhận chấp nhận thiếu hụt {missingQty} SP ({shortfallPct}%) cho đơn hàng {orderItem.CustomerOrder?.PoNumber}. Đã ghi nhận nhật ký kiểm toán đóng luồng cấp bù.",
-            DecidedAt = DateTime.UtcNow
-        };
     }
 
     /// <inheritdoc />
