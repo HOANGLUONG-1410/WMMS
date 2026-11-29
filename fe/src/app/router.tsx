@@ -29,9 +29,9 @@ import GoodsIssuePage from "../features/warehouse/pages/GoodsIssuePage";
 import InventoryStockPage from "../features/inventory/pages/InventoryStockPage";
 import InventoryReconciliationPage from "../features/inventory/pages/InventoryReconciliationPage";
 import ProductionProcessPage from "../features/production/pages/ProductionProcessPage";
-
-// Placeholder Page for Screens Under Development
-import UnderConstructionPage from "../components/common/UnderConstructionPage";
+import ExecutiveDashboardPage from "../features/dashboard/pages/ExecutiveDashboardPage";
+import AnalyticsReportsPage from "../features/analytics/pages/AnalyticsReportsPage";
+import ReplacementApprovalPage from "../features/production/pages/ReplacementApprovalPage";
 
 function RootLayout() {
   const navigate = useNavigate();
@@ -305,25 +305,11 @@ export const router = createBrowserRouter([
         children: [
           {
             path: "/dashboard",
-            element: (
-              <UnderConstructionPage
-                title="Bảng điều hành & cảnh báo rủi ro ETD"
-                screenCode="SCR-DSH-01"
-                moduleName="Điều hành & Sản xuất"
-                allowedRoles={[ROLES.OWNER, ROLES.LEADER, ROLES.ADMIN]}
-              />
-            ),
+            element: <ExecutiveDashboardPage />,
           },
           {
             path: "/analytics/reports",
-            element: (
-              <UnderConstructionPage
-                title="Báo cáo phân tích sản xuất & chất lượng"
-                screenCode="SCR-RPT-01"
-                moduleName="Phân tích & Báo cáo"
-                allowedRoles={[ROLES.OWNER, ROLES.LEADER, ROLES.ADMIN]}
-              />
-            ),
+            element: <AnalyticsReportsPage />,
           },
         ],
       },
@@ -352,14 +338,7 @@ export const router = createBrowserRouter([
         children: [
           {
             path: "/production/replacement-approvals",
-            element: (
-              <UnderConstructionPage
-                title="Duyệt lệnh sản xuất bù"
-                screenCode="SCR-PRD-05"
-                moduleName="Xưởng sản xuất"
-                allowedRoles={[ROLES.OWNER, ROLES.ADMIN]}
-              />
-            ),
+            element: <ReplacementApprovalPage />,
           },
         ],
       },

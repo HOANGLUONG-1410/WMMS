@@ -4,6 +4,7 @@ import { isAxiosError } from "axios";
 import { ApiError } from "../../../lib/api/apiError";
 import { HeaderTopLeft } from "../../../components/layout/WmmsAppShell";
 import { useWmms } from "../../auth/hooks/WmmsContext";
+import { useSession } from "../../auth/store/SessionContext";
 import { orderIntakeApi } from "../../../services/wmmsApi";
 import { bomApi } from "../api/bomApi";
 import type { OrderSpaceLineItemForBom, RoutingStageDto } from "../types";
@@ -14,6 +15,10 @@ export default function BomBuilderPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { currentSpaceKey, setCurrentSpaceKey } = useWmms();
+  const { currentUser } = useSession();
+  const canViewCustomer = ["ADMIN", "OWNER", "SALES"].includes(
+    currentUser?.activeRole || "OWNER",
+  );
 
   const spaceParam = searchParams.get("spaceKey");
   const activeSpaceKey = spaceParam || currentSpaceKey || "";
@@ -220,7 +225,7 @@ export default function BomBuilderPage() {
                   Mã PO: <strong className="font-mono text-slate-900">{spacePoNumber}</strong>
                 </span>
               )}
-              {spaceCustomerName && (
+              {canViewCustomer && spaceCustomerName && (
                 <span className="text-sm text-slate-600">
                   • Khách hàng: <strong className="text-slate-900">{spaceCustomerName}</strong>
                 </span>
