@@ -453,11 +453,11 @@ public class BomRoutingService : IBomRoutingService
         }
 
         var orderItem = await _orderItemRepository.GetByIdAsync(bomHeader.OrderItemId);
-        if (bomHeader.BomStatus is BomStatusEnum.READY_FOR_PRODUCTION or BomStatusEnum.WAITING_FOR_MATERIALS
+        if (bomHeader.BomStatus == BomStatusEnum.READY_FOR_PRODUCTION
             || orderItem?.Status is OrderItemStatusEnum.IN_PROD or OrderItemStatusEnum.DONE)
         {
             throw new DomainException(
-                "Không thể chỉnh sửa định mức vật tư đã duyệt phân bổ/chốt khóa sản xuất hoặc của sản phẩm đang gia công tại xưởng.",
+                "Không thể chỉnh sửa định mức vật tư đã duyệt chốt khóa sản xuất hoặc của sản phẩm đang gia công tại xưởng.",
                 "BOM_LOCKED");
         }
 
@@ -479,6 +479,12 @@ public class BomRoutingService : IBomRoutingService
             });
 
             bomHeader.ScrapRatePercent = request.ScrapRatePercent;
+            if (bomHeader.BomStatus == BomStatusEnum.WAITING_FOR_MATERIALS)
+            {
+                // Khi Planner chỉnh sửa lại BOM từ trạng thái chờ nguyên liệu (ví dụ sau khi PR bị từ chối hoặc hủy giữ chỗ),
+                // chuyển về DRAFT để có thể đối chiếu kho và duyệt lại.
+                bomHeader.BomStatus = BomStatusEnum.DRAFT;
+            }
             bomHeader.UpdatedAt = now;
 
             await _bomRepository.UpdateAsync(bomHeader);
@@ -573,13 +579,8 @@ public class BomRoutingService : IBomRoutingService
                 "INVALID_ORDER_ITEM_STATUS");
         }
 
-        if (bomHeader.BomStatus == BomStatusEnum.WAITING_FOR_MATERIALS)
-        {
-            throw new DomainException(
-                "Định mức vật tư đang chờ nguyên vật liệu bổ sung từ kho/mua hàng, không thể duyệt vượt rào tồn kho.",
-                "BOM_WAITING_MATERIALS");
-        }
-
+        // Cho phép Planner duyệt lại BOM từ cả DRAFT lẫn WAITING_FOR_MATERIALS (sau khi PR bị từ chối hoặc hủy giữ chỗ)
+        // miễn là sản phẩm chưa vào sản xuất (IN_PROD/DONE).
         // QT-03: Kiểm tra xem tồn kho khả dụng (AvailableStock) có đáp ứng đủ toàn bộ dòng BOM không
         var hasShortage = bomHeader.BomDetails.Any(d =>
         {
@@ -778,11 +779,11 @@ public class BomRoutingService : IBomRoutingService
         var existingBom = await _bomRepository.GetByOrderItemIdAsync(request.OrderItemId);
         if (existingBom != null)
         {
-            // Nếu đã có BOM nhưng không phải DRAFT (đã duyệt/chốt sản xuất), chặn không cho ghi đè từ Staging
-            if (existingBom.BomStatus != BomStatusEnum.DRAFT)
+            // Nếu đã có BOM ở trạng thái đã duyệt/chốt sản xuất (READY_FOR_PRODUCTION), chặn không cho ghi đè từ Staging
+            if (existingBom.BomStatus is not (BomStatusEnum.DRAFT or BomStatusEnum.WAITING_FOR_MATERIALS))
             {
                 throw new DomainException(
-                    "Không thể nhập lại định mức vật tư vì bảng định mức hiện tại đã được phê duyệt. Chỉ những định mức đang ở trạng thái bản nháp mới được phép cập nhật.",
+                    "Không thể nhập lại định mức vật tư vì bảng định mức hiện tại đã được phê duyệt. Chỉ những định mức đang ở trạng thái bản nháp hoặc chờ vật tư mới được phép cập nhật.",
                     "BOM_ALREADY_APPROVED");
             }
 
