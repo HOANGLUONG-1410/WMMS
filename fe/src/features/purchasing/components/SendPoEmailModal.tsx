@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import type { SupplierPurchaseOrderDto } from "../types";
+import { useSession } from "../../auth/store/SessionContext";
 import {
   purchasingApi,
   type ActiveSupplierOptionDto,
@@ -41,6 +42,7 @@ export default function SendPoEmailModal({
   onClose,
   onSuccess,
 }: SendPoEmailModalProps) {
+  const { currentUser } = useSession();
   const [isLoadingData, setIsLoadingData] = useState(false);
   const [isSending, setIsSending] = useState(false);
   const [poDetail, setPoDetail] = useState<PurchaseOrderDetailViewDto | null>(null);
@@ -50,6 +52,7 @@ export default function SendPoEmailModal({
     Record<number, number>
   >({});
   const [hasSubmitted, setHasSubmitted] = useState(false);
+  const [replyToEmail, setReplyToEmail] = useState(currentUser?.email || "");
   const [deliveryAddress, setDeliveryAddress] = useState(DEFAULT_DELIVERY_ADDRESS);
   const [paymentMethodNote, setPaymentMethodNote] = useState(DEFAULT_PAYMENT_NOTE);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -62,6 +65,7 @@ export default function SendPoEmailModal({
     setErrorMsg(null);
     setHasSubmitted(false);
     setSelectedSuppliersByLine({});
+    setReplyToEmail(currentUser?.email || "");
 
     Promise.all([
       purchasingApi.getActiveSuppliers(),
@@ -219,6 +223,7 @@ export default function SendPoEmailModal({
         {
           supplierId: firstSupplierId,
           materialAssignments,
+          replyToEmail: replyToEmail.trim() || undefined,
           deliveryAddress: deliveryAddress.trim(),
           paymentMethodNote: paymentMethodNote.trim(),
         },
@@ -375,8 +380,28 @@ export default function SendPoEmailModal({
               })}
             </div>
 
-            {/* Địa điểm giao hàng & điều khoản thanh toán */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-slate-200">
+            {/* Thông tin người gửi (lấy từ tài khoản DB) & Email nhận phản hồi (Reply-To) */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2 border-t border-slate-200">
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">
+                  Email nhận phản hồi (Reply-To)
+                </label>
+                <input
+                  type="email"
+                  value={replyToEmail}
+                  onChange={(e) => setReplyToEmail(e.target.value)}
+                  placeholder={currentUser?.email || "Nhập email nhận phản hồi từ NCC..."}
+                  className="w-full px-3.5 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-slate-800"
+                />
+                <p className="mt-1 text-[11px] text-slate-500">
+                  Tên người gửi hiển thị từ tài khoản DB:{" "}
+                  <strong className="text-slate-700">
+                    {currentUser?.fullName || currentUser?.username} (
+                    {currentUser?.email || "Theo CSDL"})
+                  </strong>
+                </p>
+              </div>
+
               <div>
                 <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">
                   Địa điểm giao hàng ghi trên đơn
