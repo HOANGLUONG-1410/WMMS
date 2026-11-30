@@ -6,7 +6,9 @@ interface GoodsReceiptResultModalProps {
   onClose: () => void;
 }
 
-const fmtNum = (n?: number | null) => (n ?? 0).toLocaleString("vi-VN");
+/** Hiển thị đầy đủ số lượng thập phân gốc (không làm tròn) sau khi xác nhận nhập kho */
+const fmtNum = (n?: number | null) =>
+  (n ?? 0).toLocaleString("vi-VN", { maximumFractionDigits: 10 });
 const fmtDate = (v?: string | null) => {
   if (!v) return "—";
   const d = new Date(v);

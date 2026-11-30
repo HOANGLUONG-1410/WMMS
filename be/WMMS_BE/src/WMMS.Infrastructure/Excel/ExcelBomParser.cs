@@ -319,6 +319,10 @@ public class ExcelBomParser : IExcelBomParser
         }
     }
 
+    /// <summary>
+    /// Ánh xạ chi tiết từ sổ bóc tách xưởng sang mã nguyên vật liệu và đơn vị tính chuẩn khớp với Master Data (<c>materials</c>) trong WMMS_DB.
+    /// Tránh hardcode mã/đơn vị ngoài danh mục gây fallback nhầm sang <c>WOOD_OAK_01</c> hoặc tự tạo vật tư rác.
+    /// </summary>
     private static (string Code, string Name, string Group, string Uom) InferCatalogMaterialFromWorkshopPart(
         string subAssembly,
         string partName,
@@ -329,37 +333,79 @@ public class ExcelBomParser : IExcelBomParser
         var sectionLower = (subAssembly ?? string.Empty).ToLowerInvariant();
         var partLower = (partName ?? string.Empty).ToLowerInvariant();
 
-        // 1. Nhóm Ván Veneer / MDF
-        if (sectionLower.Contains("veneer") || partLower.Contains("veneer") || partLower.Contains("mdf"))
+        // 1. Nhóm Ván Veneer / MDF / Plywood -> khớp mã chuẩn WOOD_PLY_04 (M3)
+        if (sectionLower.Contains("veneer") || partLower.Contains("veneer") ||
+            sectionLower.Contains("mdf") || partLower.Contains("mdf") ||
+            sectionLower.Contains("plywood") || partLower.Contains("plywood") || partLower.Contains("ván dán"))
         {
-            return ("WOOD_MDF_18", "Ván MDF chống ẩm phủ Veneer Sồi 18mm", "WOOD", "Tấm");
+            return ("WOOD_PLY_04", "Gỗ dán Plywood cốt Birch phủ Veneer", "LUMBER", "M3");
         }
 
-        // 2. Nhóm Phụ kiện lắp ráp (Đệm, Ốc khế, Vít, Bản lề...)
-        if (sectionLower.Contains("lắp ráp") || partLower.Contains("ốc") || partLower.Contains("vít") || partLower.Contains("bu lông") || partLower.Contains("đệm"))
+        // 2. Nhóm Đóng gói & Mút xốp đệm -> khớp mã chuẩn FOAM_PE_01 (M2) / BOX_CARTON_01 (PCS)
+        if (partLower.Contains("đệm") || partLower.Contains("nệm") || partLower.Contains("mút") || partLower.Contains("foam"))
         {
-            if (partLower.Contains("đệm") || partLower.Contains("nệm") || partLower.Contains("mút"))
+            return ("FOAM_PE_01", "Màng xốp PE Foam 2mm bọc chống sốc bề mặt", "PACKAGING", "M2");
+        }
+
+        if (partLower.Contains("carton") || partLower.Contains("thùng") || sectionLower.Contains("đóng gói"))
+        {
+            return ("BOX_CARTON_01", "Thùng carton 5 lớp xuất khẩu Master Case", "PACKAGING", "PCS");
+        }
+
+        // 3. Nhóm Phụ kiện kim khí / Lắp ráp -> khớp đúng mã HARDWARE (PCS)
+        if (partLower.Contains("bản lề") || partLower.Contains("hinge"))
+        {
+            return ("HW_HINGE_01", "Bản lề giảm chấn Hafele SUS304 trùm nửa", "HARDWARE", "PCS");
+        }
+
+        if (partLower.Contains("tay nắm") || partLower.Contains("handle"))
+        {
+            return ("HW_HANDLE_01", "Tay nắm hợp kim nhôm xước mờ cao cấp", "HARDWARE", "PCS");
+        }
+
+        if (partLower.Contains("ray trượt") || partLower.Contains("ray bi") || partLower.Contains("slide"))
+        {
+            return ("HW_SLIDE_450", "Ray trượt bi 3 tầng giảm chấn 450mm", "HARDWARE", "PCS");
+        }
+
+        if (sectionLower.Contains("lắp ráp") || partLower.Contains("ốc") || partLower.Contains("vít") || partLower.Contains("bu lông"))
+        {
+            if (partLower.Contains("m5") || partLower.Contains("50") || partLower.Contains("khế"))
             {
-                return ("PACK_FOAM_10", "Mút xốp PE Foam bọc lót đệm 10mm", "PACKAGING", "Cuộn");
+                return ("HW_SCREW_M5", "Vít liên kết mộng giàn chân chìm M5x50", "HARDWARE", "PCS");
             }
 
-            return ("HW_BOLT_M6", "Bộ ốc vít lục giác & tán cấy gỗ M6x50mm", "HARDWARE", "Bộ");
+            return ("HW_SCREW_M4", "Vít bắt gỗ tự khoan mạ kẽm M4x30", "HARDWARE", "PCS");
         }
 
-        // 3. Nhóm Gỗ Sồi (Oak) phân loại theo chiều dày ván hoặc phôi tiện
-        if (sectionLower.Contains("sồi") || sectionLower.Contains("oak") || partLower.Contains("chân") || partLower.Contains("xà") || partLower.Contains("giằng"))
+        // 4. Nhóm Sơn & Keo -> khớp mã FINISH_PAINT (LITER)
+        if (partLower.Contains("keo") || partLower.Contains("glue"))
         {
-            if (widthText.Contains("phi", StringComparison.OrdinalIgnoreCase) ||
-                partLower.Contains("chân") ||
-                (decimal.TryParse(thicknessText.Replace(',', '.'), NumberStyles.Any, CultureInfo.InvariantCulture, out var t) && t >= 3.0m))
-            {
-                return ("WOOD_OAK_40", "Gỗ Sồi Trắng (White Oak) sấy 40mm - FSC 100%", "WOOD", "m3");
-            }
-
-            return ("WOOD_OAK_25", "Gỗ Sồi Trắng (White Oak) sấy 25mm - FSC 100%", "WOOD", "m3");
+            return ("GLUE_WOOD_T3", "Keo dán mộng gỗ công nghiệp Titebond II", "FINISH_PAINT", "LITER");
         }
 
-        return ("WOOD_OAK_25", "Gỗ Sồi Trắng (White Oak) sấy 25mm - FSC 100%", "WOOD", "m3");
+        if (partLower.Contains("sơn lót") || partLower.Contains("sealer"))
+        {
+            return ("PAINT_SEALER_01", "Sơn lót PU 2K kháng ẩm gốc nước", "FINISH_PAINT", "LITER");
+        }
+
+        if (partLower.Contains("sơn") || partLower.Contains("pu") || sectionLower.Contains("sơn"))
+        {
+            return ("PAINT_TOP_MATT", "Sơn phủ bóng mờ PU 50% chống trầy xước", "FINISH_PAINT", "LITER");
+        }
+
+        // 5. Nhóm Gỗ nguyên liệu (Tần bì / Cao su / Sồi) -> khớp mã LUMBER (M3)
+        if (sectionLower.Contains("tần bì") || partLower.Contains("tần bì") || sectionLower.Contains("ash") || partLower.Contains("ash"))
+        {
+            return ("WOOD_ASH_02", "Gỗ tần bì nhập khẩu sấy đạt chuẩn (Ash Timber)", "LUMBER", "M3");
+        }
+
+        if (sectionLower.Contains("cao su") || partLower.Contains("cao su") || sectionLower.Contains("rubber") || partLower.Contains("rubber"))
+        {
+            return ("WOOD_RUBBER_03", "Gỗ cao su ghép thanh tiêu chuẩn AB", "LUMBER", "M3");
+        }
+
+        return ("WOOD_OAK_01", "Gỗ sồi Bắc Mỹ xẻ sấy FAS (Oak Timber)", "LUMBER", "M3");
     }
 
     private static void ParseStandardTabularBom(List<List<string>> grid, BomStagingPreviewDto result)

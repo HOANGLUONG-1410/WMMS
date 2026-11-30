@@ -6,7 +6,22 @@ import GoodsReceiptResultModal from "../components/GoodsReceiptResultModal";
 import { useCommitGoodsReceipt, useOpenPurchaseOrders } from "../hooks/useWarehouse";
 import type { GoodsReceiptResult } from "../types";
 
-const fmtNum = (n?: number | null) => (n ?? 0).toLocaleString("vi-VN");
+/**
+ * Hiển thị đầy đủ số lượng thập phân gốc (tối đa 10 chữ số thập phân),
+ * không tự động làm tròn để thủ kho thấy chính xác phần còn thiếu (tránh hụt 0.000001).
+ */
+const fmtNum = (n?: number | null) =>
+  (n ?? 0).toLocaleString("vi-VN", { maximumFractionDigits: 10 });
+
+/**
+ * Chuyển số lượng sang chuỗi thập phân chính xác dùng cho ô input (không bị dạng khoa học như 1e-6).
+ */
+const toExactDecimalInput = (n: number): string => {
+  if (!Number.isFinite(n) || n <= 0) return "";
+  const raw = n.toString();
+  if (!raw.includes("e") && !raw.includes("E")) return raw;
+  return n.toFixed(10).replace(/\.?0+$/, "");
+};
 const fmtDate = (v?: string | null) => {
   if (!v) return "—";
   const d = new Date(v);
@@ -143,11 +158,30 @@ export default function GoodsReceiptPage() {
               </div>
             ) : (
               <>
-                <div className="px-6 py-4 border-b border-slate-200 bg-slate-50">
-                  <h2 className="text-base font-bold text-slate-900">
-                    Phiếu nhập kho cho <span className="font-mono">{selectedPo.poCode}</span>
-                  </h2>
-                  <p className="text-sm text-slate-500 mt-0.5">Nhà cung cấp: {selectedPo.supplierName}</p>
+                <div className="px-6 py-4 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-base font-bold text-slate-900">
+                      Phiếu nhập kho cho <span className="font-mono">{selectedPo.poCode}</span>
+                    </h2>
+                    <p className="text-sm text-slate-500 mt-0.5">Nhà cung cấp: {selectedPo.supplierName}</p>
+                  </div>
+                  {!readOnly && lines.some((l) => l.remainingQty > 0) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next: Record<number, string> = {};
+                        for (const line of lines) {
+                          if (line.remainingQty > 0) {
+                            next[line.materialId] = toExactDecimalInput(line.remainingQty);
+                          }
+                        }
+                        setQtyByMaterial(next);
+                      }}
+                      className="px-3 py-1.5 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg transition cursor-pointer"
+                    >
+                      Điền nhận đủ tất cả
+                    </button>
+                  )}
                 </div>
 
                 <div className="overflow-x-auto">
@@ -175,23 +209,40 @@ export default function GoodsReceiptPage() {
                           <td className="py-3 px-3 text-right font-semibold">{fmtNum(l.remainingQty)}</td>
                           {!readOnly && (
                           <td className="py-3 px-5 text-right">
-                            <input
-                              type="number"
-                              min={0}
-                              step="any"
-                              value={qtyByMaterial[l.materialId] ?? ""}
-                              onChange={(e) =>
-                                setQtyByMaterial((prev) => ({ ...prev, [l.materialId]: e.target.value }))
-                              }
-                              placeholder="0"
-                              className={`w-28 px-3 py-2 text-sm text-right border rounded-lg focus:outline-none focus:ring-2 ${
-                                l.invalid
-                                  ? "border-rose-400 focus:ring-rose-500"
-                                  : l.over
-                                  ? "border-amber-400 focus:ring-amber-500"
-                                  : "border-slate-300 focus:ring-blue-500"
-                              }`}
-                            />
+                            <div className="inline-flex items-center justify-end gap-1.5">
+                              <input
+                                type="number"
+                                min={0}
+                                step="any"
+                                value={qtyByMaterial[l.materialId] ?? ""}
+                                onChange={(e) =>
+                                  setQtyByMaterial((prev) => ({ ...prev, [l.materialId]: e.target.value }))
+                                }
+                                placeholder="0"
+                                className={`w-32 px-3 py-2 text-sm text-right border rounded-lg focus:outline-none focus:ring-2 ${
+                                  l.invalid
+                                    ? "border-rose-400 focus:ring-rose-500"
+                                    : l.over
+                                    ? "border-amber-400 focus:ring-amber-500"
+                                    : "border-slate-300 focus:ring-blue-500"
+                                }`}
+                              />
+                              {l.remainingQty > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setQtyByMaterial((prev) => ({
+                                      ...prev,
+                                      [l.materialId]: toExactDecimalInput(l.remainingQty),
+                                    }))
+                                  }
+                                  title={`Điền chính xác phần còn thiếu: ${toExactDecimalInput(l.remainingQty)}`}
+                                  className="px-2 py-2 text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition whitespace-nowrap cursor-pointer"
+                                >
+                                  Nhận đủ
+                                </button>
+                              )}
+                            </div>
                             {l.invalid && <div className="text-xs text-rose-600 mt-1">Số lượng không hợp lệ</div>}
                             {!l.invalid && l.over && (
                               <div className="text-xs text-amber-600 mt-1">Vượt phần còn lại trên PO</div>

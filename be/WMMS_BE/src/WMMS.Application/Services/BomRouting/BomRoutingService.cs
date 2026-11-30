@@ -122,10 +122,16 @@ public class BomRoutingService : IBomRoutingService
         return result;
     }
 
+    /// <summary>
+    /// QT-02: Lấy danh mục sản phẩm mẫu trực quan để kế thừa BOM — chỉ trả về các sản phẩm ĐÃ CÓ SẴN BOM (<c>HasActiveBom == true</c>)
+    /// nhằm tránh người dùng chọn nhầm sản phẩm chưa lập BOM.
+    /// </summary>
     public async Task<List<VisualCatalogProductDto>> GetVisualCatalogAsync(string? category = null)
     {
         var products = await _productRepository.GetAllAsync(category);
-        var dtos = _mapper.Map<List<VisualCatalogProductDto>>(products);
+        var dtos = _mapper.Map<List<VisualCatalogProductDto>>(products)
+            .Where(d => d.HasActiveBom)
+            .ToList();
 
         foreach (var dto in dtos)
         {
@@ -691,16 +697,11 @@ public class BomRoutingService : IBomRoutingService
             }
             else
             {
+                // Luôn chuẩn hóa tên, đơn vị tính và nhóm theo Master Data trong DB để không bị đơn vị/tên hardcode từ parser đè lên
                 row.ResolvedMaterialId = resolvedMaterial.MaterialId;
                 row.MaterialCode = resolvedMaterial.MaterialCode;
-                if (string.IsNullOrWhiteSpace(row.MaterialName))
-                {
-                    row.MaterialName = resolvedMaterial.MaterialName;
-                }
-                if (string.IsNullOrWhiteSpace(row.UnitOfMeasure))
-                {
-                    row.UnitOfMeasure = resolvedMaterial.UnitOfMeasure;
-                }
+                row.MaterialName = resolvedMaterial.MaterialName;
+                row.UnitOfMeasure = resolvedMaterial.UnitOfMeasure;
                 row.MaterialGroup = resolvedMaterial.MaterialGroup.ToString();
                 row.AvailableStock = resolvedMaterial.MaterialStock?.AvailableQty ?? 0m;
             }
@@ -806,6 +807,10 @@ public class BomRoutingService : IBomRoutingService
         return await CreateBomAsync(createRequest, currentUserId);
     }
 
+    /// <summary>
+    /// Đối chiếu fallback an toàn theo tiền tố 2 cấp (VD: <c>WOOD_OAK_*</c> -&gt; <c>WOOD_OAK_01</c>).
+    /// Không fallback mù theo tiền tố 1 cấp <c>WOOD</c> để tránh gộp nhầm Veneer/MDF vào Gỗ Sồi.
+    /// </summary>
     private static Material? MatchFallbackCatalogMaterial(BomStagingRowDto row, List<Material> catalog)
     {
         if (catalog.Count == 0) return null;
@@ -813,17 +818,25 @@ public class BomRoutingService : IBomRoutingService
         var codeUpper = (row.MaterialCode ?? string.Empty).Trim().ToUpperInvariant();
         if (!string.IsNullOrWhiteSpace(codeUpper))
         {
-            // Khớp theo tiền tố nhóm (VD: WOOD_OAK_40 -> WOOD_OAK_01, WOOD_MDF_18 -> WOOD_MDF_01, HW_BOLT_M6 -> HW_BOLT_01)
+            // Khớp theo tiền tố 2 cấp (VD: WOOD_OAK_40 -> WOOD_OAK_01, HW_SCREW_M6 -> HW_SCREW_M4)
             var prefixParts = codeUpper.Split('_');
             if (prefixParts.Length >= 2)
             {
                 var prefix2 = $"{prefixParts[0]}_{prefixParts[1]}";
                 var byPrefix = catalog.FirstOrDefault(m => m.MaterialCode.StartsWith(prefix2, StringComparison.OrdinalIgnoreCase));
                 if (byPrefix != null) return byPrefix;
-
-                var byPrefix1 = catalog.FirstOrDefault(m => m.MaterialCode.StartsWith(prefixParts[0], StringComparison.OrdinalIgnoreCase));
-                if (byPrefix1 != null) return byPrefix1;
             }
+        }
+
+        // Khớp theo tên vật tư gần đúng nếu file Excel có tên rõ ràng
+        var nameLower = (row.MaterialName ?? string.Empty).Trim().ToLowerInvariant();
+        if (!string.IsNullOrWhiteSpace(nameLower))
+        {
+            var byName = catalog.FirstOrDefault(m =>
+                !string.IsNullOrWhiteSpace(m.MaterialName) &&
+                (m.MaterialName.Contains(nameLower, StringComparison.OrdinalIgnoreCase) ||
+                 nameLower.Contains(m.MaterialName, StringComparison.OrdinalIgnoreCase)));
+            if (byName != null) return byName;
         }
 
         return null;
