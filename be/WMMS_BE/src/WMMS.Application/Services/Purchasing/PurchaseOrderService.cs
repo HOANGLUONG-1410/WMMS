@@ -38,6 +38,7 @@ public class PurchaseOrderService : IPurchaseOrderService
     private readonly IUnitOfWork _unitOfWork;
     private readonly INotificationHubService? _notificationHubService;
     private readonly IEmailService? _emailService;
+    private readonly IUserService? _userService;
 
     public PurchaseOrderService(
         IPurchaseOrderRepository purchaseOrderRepository,
@@ -45,7 +46,8 @@ public class PurchaseOrderService : IPurchaseOrderService
         IBomRepository bomRepository,
         IUnitOfWork unitOfWork,
         INotificationHubService? notificationHubService = null,
-        IEmailService? emailService = null)
+        IEmailService? emailService = null,
+        IUserService? userService = null)
     {
         _purchaseOrderRepository = purchaseOrderRepository;
         _purchaseRequestRepository = purchaseRequestRepository;
@@ -53,6 +55,7 @@ public class PurchaseOrderService : IPurchaseOrderService
         _unitOfWork = unitOfWork;
         _notificationHubService = notificationHubService;
         _emailService = emailService;
+        _userService = userService;
     }
 
     // =========================================================================
@@ -889,6 +892,40 @@ public class PurchaseOrderService : IPurchaseOrderService
 
         var now = DateTime.UtcNow;
 
+        // Lấy thông tin tài khoản người gửi thực tế từ bảng Users trong Database (không hardcode hay dùng dữ liệu mẫu)
+        string? senderDisplayName = null;
+        string? dbSenderEmail = null;
+        if (purchasingUserId > 0 && _userService != null)
+        {
+            try
+            {
+                var senderUser = await _userService.GetUserByIdAsync(purchasingUserId, cancellationToken);
+                dbSenderEmail = senderUser.Email?.Trim();
+                var senderFullName = senderUser.FullName?.Trim();
+                if (!string.IsNullOrWhiteSpace(senderFullName))
+                {
+                    var cleanFullName = System.Text.RegularExpressions.Regex
+                        .Replace(senderFullName, @"\s*\([^)]*\)\s*$", string.Empty)
+                        .Trim();
+                    var displayFullName = !string.IsNullOrWhiteSpace(cleanFullName) ? cleanFullName : senderFullName;
+                    senderDisplayName = $"{displayFullName} - Phòng Mua hàng Nguyên Khoa";
+                }
+                else if (!string.IsNullOrWhiteSpace(dbSenderEmail))
+                {
+                    senderDisplayName = $"{dbSenderEmail} - Phòng Mua hàng Nguyên Khoa";
+                }
+            }
+            catch
+            {
+                // Trường hợp không tra cứu được hồ sơ user, giữ tên hiển thị mặc định của Phòng Mua hàng
+            }
+        }
+
+        // Gắn Reply-To theo email người dùng nhập vào trên giao diện (nếu bỏ trống sẽ dùng chính email tài khoản trong DB)
+        var resolvedReplyToEmail = !string.IsNullOrWhiteSpace(request?.ReplyToEmail)
+            ? request.ReplyToEmail.Trim()
+            : dbSenderEmail;
+
         // Trường hợp người dùng chọn nhà cung cấp riêng cho từng loại vật liệu trong đơn
         if (request?.MaterialAssignments != null && request.MaterialAssignments.Count > 0)
         {
@@ -970,7 +1007,9 @@ public class PurchaseOrderService : IPurchaseOrderService
                         supplier.SupplierName,
                         po.PoCode,
                         htmlDoc,
-                        cancellationToken);
+                        cancellationToken,
+                        senderDisplayName,
+                        resolvedReplyToEmail);
                     anySentViaSmtp = anySentViaSmtp || sent;
                 }
 
@@ -1035,9 +1074,8 @@ public class PurchaseOrderService : IPurchaseOrderService
                 MessageCodes.Msg13ValidationError);
         }
 
-        var recipientEmail = !string.IsNullOrWhiteSpace(request?.RecipientEmail)
-            ? request.RecipientEmail.Trim()
-            : (targetSupplier.ContactEmail?.Trim() ?? string.Empty);
+        // Bắt buộc lấy email nhà cung cấp trực tiếp từ Database (cột contact_email của bảng Suppliers)
+        var recipientEmail = targetSupplier.ContactEmail?.Trim() ?? string.Empty;
 
         if (string.IsNullOrWhiteSpace(recipientEmail))
         {
@@ -1062,7 +1100,9 @@ public class PurchaseOrderService : IPurchaseOrderService
                 targetSupplier.SupplierName,
                 po.PoCode,
                 singleHtmlDoc,
-                cancellationToken);
+                cancellationToken,
+                senderDisplayName,
+                resolvedReplyToEmail);
         }
 
         await _bomRepository.AddAuditLogAsync(new AuditLog

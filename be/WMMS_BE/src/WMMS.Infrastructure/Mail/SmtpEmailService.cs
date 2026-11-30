@@ -93,22 +93,24 @@ public class SmtpEmailService : IEmailService
 
     /// <summary>
     /// SC-16 / UC-52: Gửi email Đơn đặt hàng nguyên vật liệu (kèm tệp đính kèm <c>Don_Dat_Hang_{PoCode}.doc</c>) cho Nhà cung cấp.
-    /// Nếu đã cấu hình <c>SmtpSettings:Host</c> trong <c>appsettings.json</c> sẽ gửi trực tiếp qua SMTP;
-    /// nếu chưa cấu hình SMTP sẽ ghi log và lưu bản xuất ra thư mục <c>wwwroot/uploads/purchase-orders/</c> để kiểm tra/tải về.
+    /// Sử dụng cổng SMTP chung trong <c>appsettings.json</c>, hiển thị tên kèm email tài khoản người gửi từ CSDL (<paramref name="senderDisplayName"/>)
+    /// và gắn <c>Reply-To</c> (<paramref name="replyToEmail"/>) để khi Nhà cung cấp phản hồi sẽ gửi thẳng về hộp thư người dùng.
     /// </summary>
     public async Task<bool> SendPurchaseOrderEmailAsync(
         string toEmail,
         string supplierName,
         string poCode,
         string htmlDocument,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? senderDisplayName = null,
+        string? replyToEmail = null)
     {
         var smtpSection = _configuration.GetSection("SmtpSettings");
         var host = smtpSection["Host"];
 
         _logger.LogInformation(
-            "[WMMS MAIL - SC-16 Đơn đặt hàng] Gửi tới: {Email} ({SupplierName}) | Mã đơn: {PoCode}",
-            toEmail, supplierName, poCode);
+            "[WMMS MAIL - SC-16 Đơn đặt hàng] Gửi tới: {Email} ({SupplierName}) | Mã đơn: {PoCode} | Người gửi: {SenderDisplay} | Reply-To: {ReplyTo}",
+            toEmail, supplierName, poCode, senderDisplayName ?? "Mặc định", replyToEmail ?? "Mặc định");
 
         var fullWordHtml = $"""
             <!DOCTYPE html>
@@ -137,14 +139,28 @@ public class SmtpEmailService : IEmailService
                 Credentials = new NetworkCredential(username, password)
             };
 
+            var displayName = !string.IsNullOrWhiteSpace(senderDisplayName)
+                ? senderDisplayName.Trim()
+                : "Công ty TNHH Nguyên Khoa Hà Nam - Phòng Mua hàng";
+
             using var mailMessage = new MailMessage
             {
-                From = new MailAddress(fromEmail, "Công ty TNHH Nguyên Khoa Hà Nam - Phòng Mua hàng"),
+                From = new MailAddress(fromEmail, displayName),
                 Subject = $"[ĐƠN ĐẶT HÀNG] Số {poCode} - Kính gửi {supplierName}",
                 IsBodyHtml = true,
                 Body = htmlDocument
             };
             mailMessage.To.Add(toEmail);
+
+            if (!string.IsNullOrWhiteSpace(replyToEmail) &&
+                MailAddress.TryCreate(replyToEmail.Trim(), out var replyAddress))
+            {
+                mailMessage.ReplyToList.Add(replyAddress);
+                if (!string.Equals(replyAddress.Address, toEmail.Trim(), StringComparison.OrdinalIgnoreCase))
+                {
+                    mailMessage.Bcc.Add(replyAddress);
+                }
+            }
 
             var docBytes = Encoding.UTF8.GetBytes(fullWordHtml);
             using var ms = new MemoryStream(docBytes);

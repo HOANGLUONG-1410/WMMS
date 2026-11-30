@@ -54,6 +54,7 @@ public interface IEmailService
 
     /// <summary>
     /// SC-16 / UC-52: Gửi email Đơn đặt hàng nguyên vật liệu (kèm tệp đính kèm biểu mẫu ĐƠN ĐẶT HÀNG) tới Nhà cung cấp.
+    /// Hỗ trợ hiển thị tên + email tài khoản người gửi từ CSDL (<paramref name="senderDisplayName"/>) và gắn địa chỉ phản hồi (<paramref name="replyToEmail"/>).
     /// Trả về <c>true</c> nếu đã gửi trực tiếp qua máy chủ SMTP, hoặc <c>false</c> nếu môi trường local ghi nhận bản xem trước.
     /// </summary>
     Task<bool> SendPurchaseOrderEmailAsync(
@@ -61,5 +62,7 @@ public interface IEmailService
         string supplierName,
         string poCode,
         string htmlDocument,
-        CancellationToken cancellationToken = default) => Task.FromResult(false);
+        CancellationToken cancellationToken = default,
+        string? senderDisplayName = null,
+        string? replyToEmail = null) => Task.FromResult(false);
 }
