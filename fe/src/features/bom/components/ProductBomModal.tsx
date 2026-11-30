@@ -54,6 +54,7 @@ export default function ProductBomModal({
   } = useOrderItemBom(isOpen ? orderItemId : 0);
 
   const excelInputRef = useRef<HTMLInputElement | null>(null);
+  const scrapSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const calculateDemandMutation = useCalculateDemand();
   const saveBomMutation = useSaveBomDraft();
   const approveBomMutation = useApproveBom();
@@ -101,6 +102,11 @@ export default function ProductBomModal({
   useEffect(() => {
     if (!isOpen || !lineItem) return;
     setToastBanner(null);
+    return () => {
+      if (scrapSaveTimerRef.current) {
+        clearTimeout(scrapSaveTimerRef.current);
+      }
+    };
   }, [isOpen, lineItem?.orderItemId]);
 
   useEffect(() => {
@@ -263,72 +269,20 @@ export default function ProductBomModal({
     }
   };
 
-  const handleScrapRateChange = async (valueStr: string) => {
-    const parsed = parseFloat(valueStr);
-    const nextRate = Number.isNaN(parsed) ? 0 : parsed;
-    setScrapRate(nextRate);
+  const persistBomDraft = async (
+    itemsToSave: BomDetailDto[],
+    rateToSave: number,
+    stagesToSave: RoutingStageDto[],
+    options?: {
+      silent?: boolean;
+      rethrow?: boolean;
+      successMessage?: string;
+    },
+  ): Promise<number | null> => {
+    if (isReadOnlyBom || itemsToSave.length === 0) return activeBomId;
+    if (rateToSave < 3 || rateToSave > 15) return activeBomId;
 
-    if (nextRate >= 3 && nextRate <= 15 && bomItems.length > 0) {
-      await syncCalculateDemandWithServer(nextRate, bomItems, lineItem.orderedQty);
-    }
-  };
-
-  const handleSelectVisualModel = (
-    model: VisualModelOption,
-    inheritedRouting?: RoutingStageDto[],
-    inheritedDetails?: BomDetailDto[],
-    inheritedScrapRate?: number,
-  ) => {
-    const nextRate = inheritedScrapRate || model.defaultScrapRate || 3.5;
-    setScrapRate(nextRate);
-    if (inheritedRouting && inheritedRouting.length > 0) {
-      setRoutingStages(inheritedRouting);
-    }
-    if (inheritedDetails && inheritedDetails.length > 0) {
-      setBomItems(inheritedDetails);
-      syncCalculateDemandWithServer(nextRate, inheritedDetails, lineItem.orderedQty);
-    }
-    setToastBanner({
-      type: "success",
-      text: `Đã kế thừa định mức BOM từ mẫu sản phẩm ${model.sku}. Nhấn "Lưu BOM nháp" để lưu.`,
-    });
-  };
-
-  const handleSaveMaterialItem = (item: BomDetailDto) => {
-    setBomItems((prev) => {
-      const exists = prev.some((x) => x.bomDetailId === item.bomDetailId);
-      const nextList = exists
-        ? prev.map((x) => (x.bomDetailId === item.bomDetailId ? item : x))
-        : [...prev, item];
-      syncCalculateDemandWithServer(scrapRate, nextList, lineItem.orderedQty);
-      return nextList;
-    });
-    setToastBanner({
-      type: "success",
-      text: editingMaterialItem
-        ? `Đã cập nhật định mức vật tư ${item.materialCode}.`
-        : `Đã thêm vật tư ${item.materialCode} vào bảng BOM.`,
-    });
-  };
-
-  const handleDeleteMaterialItem = (bomDetailId: number, materialCode: string) => {
-    setBomItems((prev) => prev.filter((x) => x.bomDetailId !== bomDetailId));
-    setToastBanner({
-      type: "info",
-      text: `Đã xóa dòng vật tư ${materialCode} khỏi bảng định mức.`,
-    });
-  };
-
-  const handleSaveDraftAndReconcile = async () => {
-    if (bomItems.length === 0) {
-      setToastBanner({
-        type: "error",
-        text: "Bảng BOM phải có ít nhất 1 nguyên vật liệu trước khi lưu (vui lòng thêm vật tư hoặc Nhập BOM Excel).",
-      });
-      return;
-    }
-
-    const detailsPayload = bomItems.map((item) => ({
+    const detailsPayload = itemsToSave.map((item) => ({
       materialId: item.materialId,
       netQtyPerUnit: item.netQtyPerUnit,
       subAssemblyName: item.subAssemblyName || null,
@@ -342,21 +296,23 @@ export default function ProductBomModal({
         createPayload: {
           orderItemId: lineItem.orderItemId,
           productId: lineItem.productId,
-          scrapRatePercent: scrapRate,
+          scrapRatePercent: rateToSave,
           details: detailsPayload,
-          customRoutingStages: routingStages,
+          customRoutingStages: stagesToSave,
         },
         updatePayload: {
-          scrapRatePercent: scrapRate,
+          scrapRatePercent: rateToSave,
           details: detailsPayload,
-          customRoutingStages: routingStages,
+          customRoutingStages: stagesToSave,
         },
       });
 
+      let savedId = activeBomId;
       if (res?.data) {
+        savedId = res.data.bomId;
         setActiveBomId(res.data.bomId);
         setBomItems(res.data.bomDetails || []);
-        setBomStatus(res.data.bomStatusText || "DRAFT");
+        setBomStatus(res.data.bomStatusText || String(res.data.bomStatus || "DRAFT"));
         setLastSaved(
           new Date().toLocaleTimeString("vi-VN", {
             hour: "2-digit",
@@ -368,12 +324,16 @@ export default function ProductBomModal({
       await refetchOrderItemBom();
       onSaved();
 
-      setToastBanner({
-        type: "success",
-        text:
-          res?.message ||
-          "Đã lưu BOM và đối soát tồn kho xuống cơ sở dữ liệu thành công!",
-      });
+      if (!options?.silent) {
+        setToastBanner({
+          type: "success",
+          text:
+            options?.successMessage ||
+            res?.message ||
+            "Đã tự động lưu bản nháp BOM xuống cơ sở dữ liệu!",
+        });
+      }
+      return savedId;
     } catch (err) {
       let msg = "Không thể lưu BOM xuống máy chủ. Vui lòng kiểm tra lại dữ liệu.";
       if (isAxiosError(err)) {
@@ -383,20 +343,123 @@ export default function ProductBomModal({
         type: "error",
         text: msg,
       });
+      if (options?.rethrow) {
+        throw err;
+      }
+      return null;
     }
   };
 
-  const handleApproveAndLockBom = async () => {
-    if (!activeBomId || activeBomId <= 0) {
+  const handleScrapRateChange = async (valueStr: string) => {
+    const parsed = parseFloat(valueStr);
+    const nextRate = Number.isNaN(parsed) ? 0 : parsed;
+    setScrapRate(nextRate);
+
+    if (scrapSaveTimerRef.current) {
+      clearTimeout(scrapSaveTimerRef.current);
+    }
+
+    if (nextRate >= 3 && nextRate <= 15 && bomItems.length > 0) {
+      await syncCalculateDemandWithServer(nextRate, bomItems, lineItem.orderedQty);
+      scrapSaveTimerRef.current = setTimeout(() => {
+        void persistBomDraft(bomItems, nextRate, routingStages, {
+          successMessage: `Đã tự động lưu tỷ lệ hao hụt ${nextRate}% xuống bản nháp.`,
+        });
+      }, 500);
+    }
+  };
+
+  const handleSelectVisualModel = async (
+    model: VisualModelOption,
+    inheritedRouting?: RoutingStageDto[],
+    inheritedDetails?: BomDetailDto[],
+    inheritedScrapRate?: number,
+  ) => {
+    const nextRate = inheritedScrapRate || model.defaultScrapRate || 3.5;
+    const nextStages =
+      inheritedRouting && inheritedRouting.length > 0 ? inheritedRouting : routingStages;
+    setScrapRate(nextRate);
+    if (inheritedRouting && inheritedRouting.length > 0) {
+      setRoutingStages(inheritedRouting);
+    }
+    if (inheritedDetails && inheritedDetails.length > 0) {
+      setBomItems(inheritedDetails);
+      await syncCalculateDemandWithServer(nextRate, inheritedDetails, lineItem.orderedQty);
+      await persistBomDraft(inheritedDetails, nextRate, nextStages, {
+        successMessage: `Đã kế thừa và tự động lưu định mức BOM từ mẫu ${model.sku}.`,
+      });
+    }
+  };
+
+  const handleSaveMaterialItem = async (item: BomDetailDto) => {
+    const exists = bomItems.some((x) => x.bomDetailId === item.bomDetailId);
+    const nextList = exists
+      ? bomItems.map((x) => (x.bomDetailId === item.bomDetailId ? item : x))
+      : [...bomItems, item];
+    setBomItems(nextList);
+    await syncCalculateDemandWithServer(scrapRate, nextList, lineItem.orderedQty);
+    await persistBomDraft(nextList, scrapRate, routingStages, {
+      successMessage: editingMaterialItem
+        ? `Đã cập nhật và tự động lưu định mức vật tư ${item.materialCode}.`
+        : `Đã thêm và tự động lưu vật tư ${item.materialCode} vào bản nháp BOM.`,
+    });
+  };
+
+  const handleDeleteMaterialItem = async (bomDetailId: number, materialCode: string) => {
+    const nextList = bomItems.filter((x) => x.bomDetailId !== bomDetailId);
+    setBomItems(nextList);
+    if (nextList.length > 0) {
+      await persistBomDraft(nextList, scrapRate, routingStages, {
+        successMessage: `Đã xóa vật tư ${materialCode} và tự động cập nhật bản nháp BOM.`,
+      });
+    } else {
+      setToastBanner({
+        type: "info",
+        text: `Đã xóa dòng vật tư ${materialCode} khỏi bảng định mức.`,
+      });
+    }
+  };
+
+  const handleSaveDraftAndReconcile = async () => {
+    if (bomItems.length === 0) {
       setToastBanner({
         type: "error",
-        text: "Vui lòng nhấn 'Lưu BOM nháp' trước khi Phê duyệt & Khóa.",
+        text: "Bảng BOM phải có ít nhất 1 nguyên vật liệu trước khi lưu (vui lòng thêm vật tư hoặc Nhập BOM Excel).",
+      });
+      return;
+    }
+
+    await persistBomDraft(bomItems, scrapRate, routingStages, {
+      successMessage: "Đã lưu BOM và đối soát tồn kho xuống cơ sở dữ liệu thành công!",
+    });
+  };
+
+  const handleApproveAndLockBom = async () => {
+    if (bomItems.length === 0) {
+      setToastBanner({
+        type: "error",
+        text: "Bảng BOM phải có ít nhất 1 nguyên vật liệu trước khi Phê duyệt & Khóa.",
       });
       return;
     }
 
     try {
-      const res = await approveBomMutation.mutateAsync(activeBomId);
+      // Luôn tự động lưu toàn bộ chỉnh sửa mới nhất xuống DB trước khi Phê duyệt & Khóa BOM
+      const savedBomId = await persistBomDraft(bomItems, scrapRate, routingStages, {
+        silent: true,
+        rethrow: true,
+      });
+
+      const targetBomId = savedBomId || activeBomId;
+      if (!targetBomId || targetBomId <= 0) {
+        setToastBanner({
+          type: "error",
+          text: "Không thể lưu bản nháp BOM trước khi Phê duyệt & Khóa.",
+        });
+        return;
+      }
+
+      const res = await approveBomMutation.mutateAsync(targetBomId);
       if (res?.data) {
         setBomStatus(res.data.bomStatusText || "READY_FOR_PRODUCTION");
         setLastSaved(
@@ -412,7 +475,7 @@ export default function ProductBomModal({
         type: "success",
         text:
           res?.message ||
-          `Đã phê duyệt và khóa BOM #${activeBomId} sang trạng thái Sẵn sàng sản xuất!`,
+          `Đã tự động lưu thay đổi, phê duyệt và khóa BOM #${targetBomId} sang trạng thái Sẵn sàng sản xuất!`,
       });
     } catch (err) {
       let msg = "Phê duyệt BOM thất bại.";
@@ -495,9 +558,8 @@ export default function ProductBomModal({
     setInlineStagingRows(null);
     setInlineStagingMeta(null);
     await syncCalculateDemandWithServer(scrapRate, mappedDetails, lineItem.orderedQty);
-    setToastBanner({
-      type: "success",
-      text: `${sourceInfo} Vui lòng kiểm tra lại và nhấn "${activeBomId ? "Lưu bản nháp & Đối chiếu" : "Lưu BOM nháp mới"}" để lưu.`,
+    await persistBomDraft(mappedDetails, scrapRate, routingStages, {
+      successMessage: `${sourceInfo} Đã tự động lưu vào bản nháp BOM.`,
     });
   };
 
