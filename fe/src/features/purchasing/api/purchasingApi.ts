@@ -82,6 +82,7 @@ export interface SendPoEmailRequestDto {
   supplierId?: number;
   materialAssignments?: SendPoMaterialAssignmentDto[];
   recipientEmail?: string;
+  replyToEmail?: string;
   deliveryAddress?: string;
   paymentMethodNote?: string;
 }
