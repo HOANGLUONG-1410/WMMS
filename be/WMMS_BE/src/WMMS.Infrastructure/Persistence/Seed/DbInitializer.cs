@@ -210,17 +210,17 @@ public static class DbInitializer
             await context.SaveChangesAsync();
         }
 
-        // 5. Seed 6 Suppliers (theo WMMS_DB_Test_Iteration1.sql)
+        // 5. Seed 6 Suppliers (để trống ContactEmail để bắt buộc cấu hình email trong DB trước khi gửi PO)
         if (!await context.Suppliers.AnyAsync())
         {
             var suppliers = new List<Supplier>
             {
-                new() { SupplierCode = "SUP-WOOD-LAMVIET", SupplierName = "Công ty CP Chế biến Gỗ Lâm Việt", SupplyCategory = "LUMBER", ContactEmail = "sales@lamvietwood.vn", Phone = "02743789123", LeadTimeDays = 10, Status = "ACTIVE", CreatedAt = now, UpdatedAt = now },
-                new() { SupplierCode = "SUP-WOOD-TAVICO", SupplierName = "Công ty CP Gỗ Tây Ngô Tavico Timber", SupplyCategory = "LUMBER", ContactEmail = "info@tavicowood.com", Phone = "02838992233", LeadTimeDays = 14, Status = "ACTIVE", CreatedAt = now, UpdatedAt = now },
-                new() { SupplierCode = "SUP-HARDWARE-HAFELE", SupplierName = "Công ty TNHH Hafele Việt Nam", SupplyCategory = "HARDWARE", ContactEmail = "support.vn@hafele.com", Phone = "02839113111", LeadTimeDays = 5, Status = "ACTIVE", CreatedAt = now, UpdatedAt = now },
-                new() { SupplierCode = "SUP-HARDWARE-BLUM", SupplierName = "Công ty TNHH Phụ kiện Mộc Blum", SupplyCategory = "HARDWARE", ContactEmail = "sales@blum.vn", Phone = "02838224455", LeadTimeDays = 7, Status = "ACTIVE", CreatedAt = now, UpdatedAt = now },
-                new() { SupplierCode = "SUP-PAINT-OSEVEN", SupplierName = "Công ty Cổ phần Sơn Oseven PU", SupplyCategory = "FINISH_PAINT", ContactEmail = "kinhdoanh@osevenpaint.com", Phone = "02837651234", LeadTimeDays = 3, Status = "ACTIVE", CreatedAt = now, UpdatedAt = now },
-                new() { SupplierCode = "SUP-PACK-THANGLONG", SupplierName = "Bao bì & Thùng Carton Thăng Long", SupplyCategory = "PACKAGING", ContactEmail = "sales@thanglongbox.com.vn", Phone = "02438556677", LeadTimeDays = 4, Status = "ACTIVE", CreatedAt = now, UpdatedAt = now }
+                new() { SupplierCode = "SUP-WOOD-LAMVIET", SupplierName = "Công ty CP Chế biến Gỗ Lâm Việt", SupplyCategory = "LUMBER", ContactEmail = null, Phone = "02743789123", LeadTimeDays = 10, Status = "ACTIVE", CreatedAt = now, UpdatedAt = now },
+                new() { SupplierCode = "SUP-WOOD-TAVICO", SupplierName = "Công ty CP Gỗ Tây Ngô Tavico Timber", SupplyCategory = "LUMBER", ContactEmail = null, Phone = "02838992233", LeadTimeDays = 14, Status = "ACTIVE", CreatedAt = now, UpdatedAt = now },
+                new() { SupplierCode = "SUP-HARDWARE-HAFELE", SupplierName = "Công ty TNHH Hafele Việt Nam", SupplyCategory = "HARDWARE", ContactEmail = null, Phone = "02839113111", LeadTimeDays = 5, Status = "ACTIVE", CreatedAt = now, UpdatedAt = now },
+                new() { SupplierCode = "SUP-HARDWARE-BLUM", SupplierName = "Công ty TNHH Phụ kiện Mộc Blum", SupplyCategory = "HARDWARE", ContactEmail = null, Phone = "02838224455", LeadTimeDays = 7, Status = "ACTIVE", CreatedAt = now, UpdatedAt = now },
+                new() { SupplierCode = "SUP-PAINT-OSEVEN", SupplierName = "Công ty Cổ phần Sơn Oseven PU", SupplyCategory = "FINISH_PAINT", ContactEmail = null, Phone = "02837651234", LeadTimeDays = 3, Status = "ACTIVE", CreatedAt = now, UpdatedAt = now },
+                new() { SupplierCode = "SUP-PACK-THANGLONG", SupplierName = "Bao bì & Thùng Carton Thăng Long", SupplyCategory = "PACKAGING", ContactEmail = null, Phone = "02438556677", LeadTimeDays = 4, Status = "ACTIVE", CreatedAt = now, UpdatedAt = now }
             };
             await context.Suppliers.AddRangeAsync(suppliers);
             await context.SaveChangesAsync();

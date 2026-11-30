@@ -149,7 +149,14 @@ export default function InventoryReconciliationPage() {
               : Promise.resolve([] as MaterialOrderAllocationDto[]),
           ]);
           setMrpData(mrp);
-          setSpaceAllocations(Array.isArray(allocs) ? allocs : []);
+          const rawAllocs = Array.isArray(allocs) ? allocs : [];
+          // Chỉ giữ lại các bản ghi đang thực sự giữ chỗ hoặc đã xuất kho, bỏ qua bản ghi đã RELEASED/CANCELLED
+          const activeAllocs = rawAllocs.filter((a) => {
+            const st = String(a.allocationStatus || "").toUpperCase();
+            if (st === "RELEASED" || st === "CANCELLED") return false;
+            return (Number(a.reservedQty) || 0) > 0 || (Number(a.issuedQty) || 0) > 0;
+          });
+          setSpaceAllocations(activeAllocs);
         } catch (mrpErr) {
           let msg = `Không thể phân tích nhu cầu vật tư MRP cho Không gian "${spaceKey}".`;
           if (mrpErr instanceof ApiError) {
@@ -316,7 +323,11 @@ export default function InventoryReconciliationPage() {
       }
     }
 
-    const hasAnyAllocation = totalReserved > 0 || spaceAllocations.length > 0;
+    const hasAnyAllocation =
+      totalReserved > 0 ||
+      spaceAllocations.some(
+        (a) => (Number(a.reservedQty) || 0) > 0 || (Number(a.issuedQty) || 0) > 0,
+      );
     const isFullyReserved =
       hasAnyAllocation && (list.length === 0 || totalAllocatableNow === 0);
 
