@@ -28,6 +28,9 @@ public class BomDto
     /// <summary>Số lượng dòng vật tư bị thiếu trong kho cần đưa vào đề xuất mua sắm PR.</summary>
     public int ShortageMaterialsCount => BomDetails.Count(d => d.IsShortage);
 
+    /// <summary>Cờ báo hiệu dòng đơn hàng đang có Phiếu yêu cầu mua hàng (PR) ở trạng thái hoạt động (chưa bị từ chối), khóa chỉnh sửa/duyệt lại BOM.</summary>
+    public bool HasActivePurchaseRequest { get; set; }
+
     public List<BomDetailDto> BomDetails { get; set; } = new();
     public List<RoutingStageDto> RoutingStages { get; set; } = new();
 }

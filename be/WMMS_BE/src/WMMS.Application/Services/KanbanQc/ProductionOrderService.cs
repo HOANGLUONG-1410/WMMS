@@ -152,9 +152,10 @@ public class ProductionOrderService : IProductionOrderService
                 "BOM_NOT_CONFIGURED");
         }
 
-        // Kiểm tra trạng thái BOM: Chỉ cho phép phát hành khi BOM đã được phê duyệt (READY_FOR_PRODUCTION / APPROVED)
+        // Kiểm tra trạng thái BOM: Chỉ cho phép phát hành khi BOM đã được phê duyệt (READY_FOR_PRODUCTION / APPROVED / WAITING_FOR_MATERIALS để khởi tạo lô LOCKED chờ xuất kho hoặc xin Overdrive)
         bool isBomReady = bomHeader.BomStatus == BomStatusEnum.READY_FOR_PRODUCTION ||
-                          bomHeader.BomStatus == BomStatusEnum.APPROVED;
+                          bomHeader.BomStatus == BomStatusEnum.APPROVED ||
+                          bomHeader.BomStatus == BomStatusEnum.WAITING_FOR_MATERIALS;
 
         if (!isBomReady)
         {
