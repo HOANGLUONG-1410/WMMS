@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using WMMS.Application.Interfaces.Repositories;
 using WMMS.Domain.Entities.CatalogBom;
@@ -74,48 +75,6 @@ public class BomRepository : IBomRepository
         return await _context.BomHeaders.AnyAsync(b => b.OrderItemId == orderItemId);
     }
 
-    /// <summary>
-    /// Kiểm tra dòng đơn hàng có Phiếu yêu cầu mua hàng (PR) đang xử lý (chưa bị từ chối) hay không.
-    /// </summary>
-    public async Task<bool> HasActivePurchaseRequestForOrderItemAsync(long orderItemId)
-    {
-        var activePrJsons = await _context.PurchaseRequestItems
-            .AsNoTracking()
-            .Where(i => i.PurchaseRequest.PrStatus != PrStatusEnum.REJECTED && i.SourceOrderIdsJson != null)
-            .Select(i => i.SourceOrderIdsJson!)
-            .ToListAsync();
-
-        foreach (var json in activePrJsons)
-        {
-            try
-            {
-                using var doc = JsonDocument.Parse(json);
-                if (doc.RootElement.ValueKind != JsonValueKind.Array) continue;
-
-                foreach (var el in doc.RootElement.EnumerateArray())
-                {
-                    if (el.ValueKind != JsonValueKind.Object) continue;
-                    foreach (var prop in el.EnumerateObject())
-                    {
-                        if (prop.Name.Equals("OrderItemId", StringComparison.OrdinalIgnoreCase) &&
-                            prop.Value.ValueKind == JsonValueKind.Number &&
-                            prop.Value.TryGetInt64(out var parsedId) &&
-                            parsedId == orderItemId)
-                        {
-                            return true;
-                        }
-                    }
-                }
-            }
-            catch (JsonException)
-            {
-                // Bỏ qua bản ghi JSON không hợp lệ
-            }
-        }
-
-        return false;
-    }
-
     public async Task AddAsync(BomHeader bom)
     {
         await _context.BomHeaders.AddAsync(bom);
@@ -161,5 +120,59 @@ public class BomRepository : IBomRepository
             query = query.Where(a => a.ActionType == actionType);
         }
         return await query.ToListAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// Kiểm tra dòng sản phẩm đơn hàng (OrderItemId) có đang thuộc Phiếu yêu cầu mua hàng (PR) đang mở nào
+    /// (<c>PENDING_APPROVAL</c>, <c>APPROVED</c>, <c>PO_ISSUED</c>) hay không (loại trừ PR đã bị <c>REJECTED</c>).
+    /// </summary>
+    public async Task<bool> HasActivePurchaseRequestForOrderItemAsync(long orderItemId)
+    {
+        var openPrSourceJsons = await _context.PurchaseRequestItems
+            .AsNoTracking()
+            .Where(pri =>
+                pri.SourceOrderIdsJson != null &&
+                (pri.PurchaseRequest.PrStatus == PrStatusEnum.PENDING_APPROVAL ||
+                 pri.PurchaseRequest.PrStatus == PrStatusEnum.APPROVED ||
+                 pri.PurchaseRequest.PrStatus == PrStatusEnum.PO_ISSUED))
+            .Select(pri => pri.SourceOrderIdsJson)
+            .ToListAsync();
+
+        return openPrSourceJsons.Any(json => SourceOrderJsonMatchesOrderItemId(json, orderItemId));
+    }
+
+    /// <summary>
+    /// Kiểm tra xem chuỗi JSON nguồn đơn hàng trong dòng PR có chứa chính xác OrderItemId mục tiêu hay không.
+    /// </summary>
+    private static bool SourceOrderJsonMatchesOrderItemId(string? json, long targetOrderItemId)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return false;
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var elem in doc.RootElement.EnumerateArray())
+                {
+                    if (elem.ValueKind != JsonValueKind.Object) continue;
+                    foreach (var prop in elem.EnumerateObject())
+                    {
+                        if (prop.Name.Equals("OrderItemId", StringComparison.OrdinalIgnoreCase) &&
+                            prop.Value.ValueKind == JsonValueKind.Number &&
+                            prop.Value.TryGetInt64(out var parsedId) &&
+                            parsedId == targetOrderItemId)
+                        {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        catch
+        {
+            var pattern = $@"""OrderItemId""\s*:\s*{targetOrderItemId}(?!\d)";
+            return Regex.IsMatch(json, pattern, RegexOptions.IgnoreCase);
+        }
+        return false;
     }
 }

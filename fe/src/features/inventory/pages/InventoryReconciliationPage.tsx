@@ -272,6 +272,10 @@ export default function InventoryReconciliationPage() {
       (sum, m) => sum + (Number(m.allocatableNowQty) || 0),
       0,
     );
+    const totalNetShortage = list.reduce(
+      (sum, m) => sum + (Number(m.netShortageQty) || 0),
+      0,
+    );
 
     // Tính lượng giữ chỗ trực tiếp từ bảng phân bổ (material_allocations) của Space
     const totalDirectReserved = spaceAllocations.reduce((sum, a) => {
@@ -283,59 +287,103 @@ export default function InventoryReconciliationPage() {
 
     const totalReserved = Math.max(totalMrpReserved, totalDirectReserved);
 
-    let isBlocked = false;
-    let blockReason = "";
-
-    // 1. Kiểm tra điều kiện chặn từ BOM itemBreakdowns
-    for (const m of list) {
-      for (const bd of m.itemBreakdowns || []) {
-        if ((bd.issuedQty || 0) > 0) {
-          isBlocked = true;
-          blockReason =
-            "Không thể hủy giữ chỗ vì vật tư đã được xuất kho cấp phát thực tế (Issued).";
-          break;
-        }
-        if (bd.orderItemStatus === "IN_PROD" || bd.orderItemStatus === "DONE") {
-          isBlocked = true;
-          blockReason =
-            "Không thể hủy giữ chỗ vì sản phẩm trong đơn đã chuyển sang sản xuất (In Production / Done).";
-          break;
-        }
-      }
-      if (isBlocked) break;
-    }
-
-    // 2. Kiểm tra điều kiện chặn từ spaceAllocations trực tiếp
-    if (!isBlocked && spaceAllocations.length > 0) {
-      for (const a of spaceAllocations) {
-        if ((Number(a.issuedQty) || 0) > 0) {
-          isBlocked = true;
-          blockReason =
-            "Không thể hủy giữ chỗ vì vật tư đã được xuất kho cấp phát thực tế (Issued).";
-          break;
-        }
-        if (a.allocationStatus === "IN_PROD" || a.allocationStatus === "DONE") {
-          isBlocked = true;
-          blockReason =
-            "Không thể hủy giữ chỗ vì sản phẩm trong đơn đã chuyển sang sản xuất (In Production / Done).";
-          break;
-        }
-      }
-    }
-
     const hasAnyAllocation =
       totalReserved > 0 ||
       spaceAllocations.some(
         (a) => (Number(a.reservedQty) || 0) > 0 || (Number(a.issuedQty) || 0) > 0,
       );
+
+    // Tính tổng vật tư đang giữ chỗ CÓ THỂ HỦY (chỉ tính các sản phẩm CHƯA xuất kho và CHƯA vào sản xuất / hoàn thành)
+    const hasItemBreakdowns = list.some((m) => (m.itemBreakdowns?.length || 0) > 0);
+    const releasableFromBreakdowns = list.reduce((sum, m) => {
+      const matReleasable = (m.itemBreakdowns || []).reduce((s, bd) => {
+        const issued = Number(bd.issuedQty) || 0;
+        const reserved = Number(bd.reservedQty) || 0;
+        if (
+          issued <= 0 &&
+          reserved > 0 &&
+          bd.orderItemStatus !== "IN_PROD" &&
+          bd.orderItemStatus !== "DONE"
+        ) {
+          return s + reserved;
+        }
+        return s;
+      }, 0);
+      return sum + matReleasable;
+    }, 0);
+
+    const releasableFromSpaceAllocations = spaceAllocations.reduce((sum, a) => {
+      const issued = Number(a.issuedQty) || 0;
+      const reserved = Number(a.reservedQty) || 0;
+      if (
+        issued <= 0 &&
+        reserved > 0 &&
+        a.allocationStatus !== "IN_PROD" &&
+        a.allocationStatus !== "DONE" &&
+        a.allocationStatus !== "ISSUED_TO_SHOP"
+      ) {
+        return sum + reserved;
+      }
+      return sum;
+    }, 0);
+
+    const releasableReservedQty = hasItemBreakdowns
+      ? releasableFromBreakdowns
+      : releasableFromSpaceAllocations;
+
+    let detectedBlockReason = "";
+    for (const m of list) {
+      for (const bd of m.itemBreakdowns || []) {
+        if ((bd.issuedQty || 0) > 0) {
+          detectedBlockReason =
+            "Không thể hủy giữ chỗ vì toàn bộ vật tư đã giữ chỗ đều đã xuất kho cấp phát thực tế (Issued).";
+          break;
+        }
+        if (bd.orderItemStatus === "IN_PROD" || bd.orderItemStatus === "DONE") {
+          detectedBlockReason =
+            "Không thể hủy giữ chỗ vì toàn bộ sản phẩm đã giữ chỗ đều đã chuyển sang sản xuất (In Production / Done).";
+          break;
+        }
+      }
+      if (detectedBlockReason) break;
+    }
+
+    if (!detectedBlockReason && spaceAllocations.length > 0) {
+      for (const a of spaceAllocations) {
+        if ((Number(a.issuedQty) || 0) > 0) {
+          detectedBlockReason =
+            "Không thể hủy giữ chỗ vì toàn bộ vật tư đã giữ chỗ đều đã xuất kho cấp phát thực tế (Issued).";
+          break;
+        }
+        if (a.allocationStatus === "IN_PROD" || a.allocationStatus === "DONE") {
+          detectedBlockReason =
+            "Không thể hủy giữ chỗ vì toàn bộ sản phẩm đã giữ chỗ đều đã chuyển sang sản xuất (In Production / Done).";
+          break;
+        }
+      }
+    }
+
+    // Chỉ chặn nút Hủy giữ chỗ khi Space không còn bất kỳ dòng giữ chỗ nào của sản phẩm chưa sản xuất
+    const isBlocked = hasAnyAllocation && releasableReservedQty <= 0;
+    const blockReason = isBlocked
+      ? detectedBlockReason ||
+        "Không thể hủy giữ chỗ vì toàn bộ vật tư đã phân bổ đều thuộc sản phẩm đã xuất kho hoặc đã vào sản xuất/hoàn thành."
+      : "";
+
     const isFullyReserved =
       hasAnyAllocation && (list.length === 0 || totalAllocatableNow === 0);
+    const canExecuteAllocation =
+      list.length > 0 &&
+      (!hasAnyAllocation || totalAllocatableNow > 0 || totalNetShortage > 0);
 
     return {
       totalReserved,
+      releasableReservedQty,
       totalAllocatableNow,
+      totalNetShortage,
       hasAnyAllocation,
       isFullyReserved,
+      canExecuteAllocation,
       isBlocked,
       blockReason,
     };
@@ -810,9 +858,8 @@ export default function InventoryReconciliationPage() {
                 {isReallocatingEtd ? "Đang xử lý ETD..." : "Tái phân bổ theo ETD (FIFO)"}
               </button>
 
-              {/* Nút Thực thi Khóa giữ chỗ (Primary xanh) HOẶC Hủy giữ chỗ (Danger đỏ) */}
-              {spaceAllocationSummary.hasAnyAllocation ? (
-                // Nút HỦY GIỮ CHỖ (Danger)
+              {/* Nút Hủy giữ chỗ (Danger đỏ) — hiện khi Space đã có phần vật tư được giữ chỗ */}
+              {spaceAllocationSummary.hasAnyAllocation && (
                 <button
                   type="button"
                   onClick={handleReleaseAllocations}
@@ -825,7 +872,7 @@ export default function InventoryReconciliationPage() {
                   title={
                     spaceAllocationSummary.isBlocked
                       ? spaceAllocationSummary.blockReason
-                      : "Hủy toàn bộ vật tư đang giữ chỗ của đơn hàng và hoàn trả lại vào kho khả dụng"
+                      : "Hủy phần vật tư đang giữ chỗ của các sản phẩm chưa vào sản xuất và hoàn trả lại vào kho khả dụng"
                   }
                   className={`px-4 py-2 text-white text-xs font-bold rounded-lg shadow-sm transition flex items-center gap-2 ${
                     spaceAllocationSummary.isBlocked
@@ -858,8 +905,11 @@ export default function InventoryReconciliationPage() {
                     </>
                   )}
                 </button>
-              ) : (
-                // Nút THỰC THI KHÓA GIỮ CHỖ (Primary xanh)
+              )}
+
+              {/* Nút Thực thi Khóa giữ chỗ & Gom PR (Primary xanh) — hiện khi chưa giữ chỗ hoặc vẫn còn nhu cầu khóa thêm / gom PR */}
+              {(!spaceAllocationSummary.hasAnyAllocation ||
+                spaceAllocationSummary.canExecuteAllocation) && (
                 <button
                   type="button"
                   onClick={handleExecuteAutoAllocation}

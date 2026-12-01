@@ -337,6 +337,17 @@ export default function OrderSpaceDetailPage() {
     };
   };
 
+  const totalOrderedUnits =
+    spaceDetail?.totalOrderedUnits ?? fallbackSpace?.totalOrderedUnits ?? 0;
+  const totalReleasedUnits = lineItems.reduce(
+    (sum, item) => sum + getItemStats(item).initialReleasedQty,
+    0,
+  );
+  const floorProgressPct = Math.max(
+    0,
+    Math.min(100, Number(spaceDetail?.floorProgressPct ?? 0)),
+  );
+
   return (
     <>
       <HeaderTopLeft>
@@ -461,60 +472,77 @@ export default function OrderSpaceDetailPage() {
           </div>
         </div>
 
-        {/* 4 KPI Cards (Ẩn đối với vai trò SALES) */}
+        {/* 2 KPI Summary Cards (Ẩn đối với vai trò SALES) */}
         {activeRole !== 'SALES' && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-            <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-xs">
-              <div className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                TỔNG SỐ SẢN PHẨM
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+            <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-xs flex items-center justify-between gap-4">
+              <div className="min-w-0">
+                <div className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                  TỔNG SỐ SẢN PHẨM
+                </div>
+                <div className="text-2xl font-extrabold text-slate-900 mt-1.5">
+                  {totalOrderedUnits.toLocaleString('vi-VN')} cái
+                </div>
+                <div className="text-xs text-slate-500 mt-1">
+                  Tổng số sản phẩm cần sản xuất trong đơn
+                </div>
               </div>
-              <div className="text-2xl font-extrabold text-slate-900 mt-2">
-                {spaceDetail?.totalOrderedUnits ?? fallbackSpace?.totalOrderedUnits ?? 0} cái
-              </div>
-              <div className="text-xs text-slate-500 mt-1">
-                Tổng số sản phẩm cần sản xuất trong đơn
+
+              <div className="flex flex-col items-end gap-2.5 shrink-0">
+                <div className="w-10 h-10 rounded-lg bg-blue-50 text-blue-600 border border-blue-100 flex items-center justify-center">
+                  <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth={1.8} viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
+                  </svg>
+                </div>
+                <div className="flex flex-wrap items-center justify-end gap-1.5 text-xs">
+                  <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-semibold border border-slate-200">
+                    {lineItems.length} mẫu SP
+                  </span>
+                  <span className="px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 font-semibold border border-blue-200">
+                    Đã phát hành: {totalReleasedUnits.toLocaleString('vi-VN')}/
+                    {totalOrderedUnits.toLocaleString('vi-VN')}
+                  </span>
+                </div>
               </div>
             </div>
 
-            <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-xs">
-              <div className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                TRẠNG THÁI BOM
+            <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-xs flex flex-col justify-between gap-3">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <div className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                    TIẾN ĐỘ XƯỞNG
+                  </div>
+                  <div className="text-2xl font-extrabold text-slate-900 mt-1.5">
+                    {floorProgressPct}%
+                  </div>
+                </div>
+                <span
+                  className={`inline-flex items-center px-2.5 py-0.5 text-xs font-bold rounded-full border ${
+                    floorProgressPct >= 100
+                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                      : floorProgressPct > 0
+                        ? 'bg-blue-50 text-blue-700 border-blue-200'
+                        : 'bg-slate-100 text-slate-600 border-slate-200'
+                  }`}
+                >
+                  {floorProgressPct >= 100
+                    ? 'Hoàn tất'
+                    : floorProgressPct > 0
+                      ? 'Đang sản xuất'
+                      : 'Chưa bắt đầu'}
+                </span>
               </div>
-              <div
-                className={`text-2xl font-extrabold mt-2 ${
-                  spaceDetail?.bomStatusTitle === 'Sẵn sàng' ||
-                  (spaceDetail?.bomStatusTitle || '').includes('Sẵn sàng')
-                    ? 'text-emerald-600'
-                    : 'text-amber-600'
-                }`}
-              >
-                {spaceDetail?.bomStatusTitle || 'Đang kiểm tra'}
-              </div>
-              <div className="text-xs text-slate-500 mt-1">
-                {spaceDetail?.bomStatusSubtitle || 'Cập nhật từ định mức sản phẩm'}
-              </div>
-            </div>
 
-            <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-xs">
-              <div className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                PHÂN BỔ VẬT TƯ
+              <div className="w-full h-2 rounded-full bg-slate-100 overflow-hidden">
+                <div
+                  className={`h-full rounded-full transition-all duration-300 ${
+                    floorProgressPct >= 100 ? 'bg-emerald-500' : 'bg-blue-600'
+                  }`}
+                  style={{ width: `${floorProgressPct}%` }}
+                />
               </div>
-              <div className="text-2xl font-extrabold text-slate-900 mt-2">
-                {spaceDetail?.materialAllocationTitle || 'Chưa phân bổ'}
-              </div>
-              <div className="text-xs text-slate-500 mt-1">
-                {spaceDetail?.materialAllocationSubtitle || 'Theo dõi giữ chỗ tồn kho'}
-              </div>
-            </div>
 
-            <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-xs">
-              <div className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                TIẾN ĐỘ XƯỞNG
-              </div>
-              <div className="text-2xl font-extrabold text-slate-900 mt-2">
-                {spaceDetail?.floorProgressPct ?? 0}%
-              </div>
-              <div className="text-xs text-slate-500 mt-1">
+              <div className="text-xs text-slate-500">
                 {spaceDetail?.floorProgressSubtitle || 'Tiến độ sản xuất tại xưởng'}
               </div>
             </div>

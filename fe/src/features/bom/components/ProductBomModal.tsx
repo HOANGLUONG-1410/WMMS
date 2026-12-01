@@ -1366,7 +1366,7 @@ export default function ProductBomModal({
                 {saveBomMutation.isPending
                   ? "Đang lưu..."
                   : activeBomId
-                    ? "Lưu bản nháp & Đối chiếu"
+                    ? "Lưu bản nháp"
                     : "Lưu BOM nháp mới"}
               </button>
             )}
@@ -1378,7 +1378,7 @@ export default function ProductBomModal({
                 disabled={approveBomMutation.isPending}
                 className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold rounded-lg shadow-xs transition disabled:opacity-50 cursor-pointer"
               >
-                {approveBomMutation.isPending ? "Đang duyệt..." : "Duyệt & Khóa BOM"}
+                {approveBomMutation.isPending ? "Đang duyệt..." : "Duyệt BOM"}
               </button>
             )}
           </div>

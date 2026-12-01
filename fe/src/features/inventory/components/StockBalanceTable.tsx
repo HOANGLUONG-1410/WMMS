@@ -101,7 +101,7 @@ export default function StockBalanceTable({
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <h2 className="text-base font-bold text-slate-900">
-              Tồn kho vật tư theo thời gian thực
+              Tồn kho vật tư
             </h2>
             {isFetching && !isLoading && (
               <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-blue-50 text-blue-600 border border-blue-200">
@@ -204,7 +204,7 @@ export default function StockBalanceTable({
                 1. Tổng tồn vật lý
               </th>
               <th className="py-3.5 px-4 bg-amber-50/90 text-amber-900 font-bold">
-                2. Tồn đã phân bổ (Giữ chỗ)
+                2. Đã phân bổ (Giữ chỗ)
               </th>
               <th className="py-3.5 px-4 bg-emerald-50/90 text-emerald-900 font-bold">
                 3. Tồn khả dụng (Tự do)
@@ -221,7 +221,7 @@ export default function StockBalanceTable({
                 <td colSpan={9} className="py-12 text-center text-slate-400">
                   <div className="inline-block w-6 h-6 border-2 border-blue-600 border-t-transparent rounded-full animate-spin mb-2" />
                   <p className="text-sm font-medium text-slate-500">
-                    Đang tải tồn kho 3 cấp...
+                    Đang tải dữ liệu tồn kho...
                   </p>
                 </td>
               </tr>
@@ -343,7 +343,7 @@ export default function StockBalanceTable({
                           className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-semibold text-xs transition cursor-pointer"
                           title="Bấm để tra cứu chi tiết các đơn hàng đang giữ chỗ từ cơ sở dữ liệu"
                         >
-                          <span>🔒 Đang giữ: {formatQuantityWithUnit(item.allocatedQty, item.unitOfMeasure)}</span>
+                          <span>Đang giữ: {formatQuantityWithUnit(item.allocatedQty, item.unitOfMeasure)}</span>
                           <span className="text-[11px] text-amber-700 underline font-bold">Chi tiết →</span>
                         </button>
                       ) : (

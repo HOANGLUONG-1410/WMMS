@@ -16,7 +16,7 @@ namespace WMMS.Application.Services.InventoryPr;
 /// Dịch vụ Quản lý Phiếu Yêu cầu Mua hàng gộp (PR) &amp; Luồng phê duyệt của Chủ xưởng (SC-15).
 /// Phục vụ các use case:
 /// - UC-45 Xem danh sách PR, UC-46 Xem chi tiết PR (SCR-18).
-/// - UC-47 Phê duyệt PR, UC-48 Từ chối PR.
+/// - UC-47 Phê duyệt PR, UC-48 Từ chối PR (khi từ chối sẽ tự động hoàn trả giữ chỗ vật tư của các dòng hàng chưa vào sản xuất và đưa BOM về trạng thái bản nháp để duyệt lại).
 /// Tuân thủ quy tắc:
 /// - BR-PUR-02: Chỉ Chủ xưởng (OWNER) được phê duyệt/từ chối; Purchasing chỉ thấy PR đã duyệt và không được phát hành PO trên PR chưa duyệt.
 /// - GBR-05: Mọi quyết định ghi nhật ký kiểm toán bất biến (<c>audit_logs</c>) kèm trạng thái trước/sau.
@@ -31,17 +31,26 @@ public class PurchaseRequestService : IPurchaseRequestService
     private readonly IBomRepository _bomRepository;
     private readonly IUnitOfWork _unitOfWork;
     private readonly INotificationHubService? _notificationHubService;
+    private readonly IMaterialAllocationRepository? _materialAllocationRepository;
+    private readonly IMaterialStockRepository? _materialStockRepository;
+    private readonly IOrderItemRepository? _orderItemRepository;
 
     public PurchaseRequestService(
         IPurchaseRequestRepository purchaseRequestRepository,
         IBomRepository bomRepository,
         IUnitOfWork unitOfWork,
-        INotificationHubService? notificationHubService = null)
+        INotificationHubService? notificationHubService = null,
+        IMaterialAllocationRepository? materialAllocationRepository = null,
+        IMaterialStockRepository? materialStockRepository = null,
+        IOrderItemRepository? orderItemRepository = null)
     {
         _purchaseRequestRepository = purchaseRequestRepository;
         _bomRepository = bomRepository;
         _unitOfWork = unitOfWork;
         _notificationHubService = notificationHubService;
+        _materialAllocationRepository = materialAllocationRepository;
+        _materialStockRepository = materialStockRepository;
+        _orderItemRepository = orderItemRepository;
     }
 
     /// <inheritdoc />
@@ -147,7 +156,10 @@ public class PurchaseRequestService : IPurchaseRequestService
         return decided;
     }
 
-    /// <inheritdoc />
+    /// <summary>
+    /// UC-48: Từ chối phiếu yêu cầu mua hàng kèm lý do bắt buộc, đồng thời tự động giải phóng phần giữ chỗ vật tư cũ
+    /// và chuyển BOM của các sản phẩm bị ảnh hưởng (chưa vào sản xuất và không còn PR mở khác) về <c>DRAFT</c> để duyệt lại.
+    /// </summary>
     public async Task<PurchaseRequestDetailDto> RejectPurchaseRequestAsync(
         long prId,
         RejectPurchaseRequestDto request,
@@ -234,6 +246,80 @@ public class PurchaseRequestService : IPurchaseRequestService
                     MessageCodes.Msg08DuplicateConflict);
             }
 
+            var releasedOrderItemIds = new List<long>();
+            int releasedAllocationLinesCount = 0;
+
+            if (newStatus == PrStatusEnum.REJECTED &&
+                _materialAllocationRepository != null &&
+                _materialStockRepository != null &&
+                _orderItemRepository != null)
+            {
+                var affectedOrderItemIds = pr.Items
+                    .SelectMany(i => ParseSourceOrders(i.SourceOrderIdsJson))
+                    .Where(s => s.OrderItemId.HasValue && s.OrderItemId.Value > 0)
+                    .Select(s => s.OrderItemId!.Value)
+                    .Distinct()
+                    .ToList();
+
+                foreach (var orderItemId in affectedOrderItemIds)
+                {
+                    var orderItem = await _orderItemRepository.GetByIdAsync(orderItemId);
+                    if (orderItem == null || orderItem.Status is OrderItemStatusEnum.IN_PROD or OrderItemStatusEnum.DONE)
+                    {
+                        continue;
+                    }
+
+                    // Nếu dòng hàng vẫn đang nằm trong một phiếu PR mở khác thì giữ nguyên trạng thái để tránh sai lệch với PR đó
+                    if (await _bomRepository.HasActivePurchaseRequestForOrderItemAsync(orderItemId))
+                    {
+                        continue;
+                    }
+
+                    var itemAllocations = await _materialAllocationRepository.GetByOrderItemIdAsync(orderItemId, cancellationToken);
+                    var releasable = itemAllocations
+                        .Where(a => a.AllocationStatus == AllocationStatusEnum.RESERVED && a.ReservedQty > 0m && a.IssuedQty <= 0m)
+                        .ToList();
+
+                    if (releasable.Count > 0)
+                    {
+                        var stockMap = await _materialStockRepository.GetByMaterialIdsAsync(
+                            releasable.Select(a => a.MaterialId).Distinct(),
+                            cancellationToken);
+
+                        foreach (var alloc in releasable)
+                        {
+                            var qtyToRelease = alloc.ReservedQty;
+                            if (stockMap.TryGetValue(alloc.MaterialId, out var stock))
+                            {
+                                stock.ReleaseAllocation(qtyToRelease);
+                                await _materialStockRepository.UpdateAsync(stock);
+                            }
+
+                            alloc.ReservedQty = 0m;
+                            alloc.AllocationStatus = AllocationStatusEnum.RELEASED;
+                            await _materialAllocationRepository.UpdateAsync(alloc);
+                            releasedAllocationLinesCount++;
+                        }
+                    }
+
+                    var bom = await _bomRepository.GetByOrderItemIdAsync(orderItemId);
+                    if (bom != null && bom.BomStatus != BomStatusEnum.DRAFT)
+                    {
+                        bom.BomStatus = BomStatusEnum.DRAFT;
+                        bom.UpdatedAt = now;
+                        await _bomRepository.UpdateAsync(bom);
+                    }
+
+                    if (orderItem.Status != OrderItemStatusEnum.BOM_DRAFT)
+                    {
+                        orderItem.Status = OrderItemStatusEnum.BOM_DRAFT;
+                        await _orderItemRepository.UpdateAsync(orderItem);
+                    }
+
+                    releasedOrderItemIds.Add(orderItemId);
+                }
+            }
+
             await _bomRepository.AddAuditLogAsync(new AuditLog
             {
                 UserId = ownerUserId,
@@ -241,14 +327,25 @@ public class PurchaseRequestService : IPurchaseRequestService
                 EntityName = "PurchaseRequest",
                 EntityId = pr.PrCode,
                 BeforeState = JsonSerializer.Serialize(new { PrStatus = previousStatus.ToString() }),
-                AfterState = JsonSerializer.Serialize(new
-                {
-                    PrStatus = newStatus.ToString(),
-                    ReviewedBy = ownerUserId,
-                    ReviewedAt = now,
-                    RejectionReason = rejectionReason,
-                    ItemsCount = pr.Items.Count
-                }),
+                AfterState = newStatus == PrStatusEnum.REJECTED
+                    ? JsonSerializer.Serialize(new
+                    {
+                        PrStatus = newStatus.ToString(),
+                        ReviewedBy = ownerUserId,
+                        ReviewedAt = now,
+                        RejectionReason = rejectionReason,
+                        ItemsCount = pr.Items.Count,
+                        ResetOrderItemIds = releasedOrderItemIds,
+                        ReleasedAllocationsCount = releasedAllocationLinesCount
+                    })
+                    : JsonSerializer.Serialize(new
+                    {
+                        PrStatus = newStatus.ToString(),
+                        ReviewedBy = ownerUserId,
+                        ReviewedAt = now,
+                        RejectionReason = rejectionReason,
+                        ItemsCount = pr.Items.Count
+                    }),
                 Reason = reasonForAudit,
                 IpAddress = ipAddress,
                 CreatedAt = now
@@ -379,13 +476,13 @@ public class PurchaseRequestService : IPurchaseRequestService
 
                 result.Add(new PurchaseRequestSourceOrderDto
                 {
-                    OrderId = GetLong(el, "OrderId"),
-                    PoNumber = GetString(el, "PoNumber"),
-                    SpaceKey = GetString(el, "SpaceKey"),
-                    OrderItemId = GetLong(el, "OrderItemId"),
-                    ProductSku = GetString(el, "ProductSku"),
-                    EtdDate = GetString(el, "EtdDate"),
-                    ShortageQty = GetDecimal(el, "ShortageQty") ?? 0m
+                    OrderId = GetLong(el, "OrderId") ?? GetLong(el, "orderId"),
+                    PoNumber = GetString(el, "PoNumber") ?? GetString(el, "poNumber"),
+                    SpaceKey = GetString(el, "SpaceKey") ?? GetString(el, "spaceKey"),
+                    OrderItemId = GetLong(el, "OrderItemId") ?? GetLong(el, "orderItemId"),
+                    ProductSku = GetString(el, "ProductSku") ?? GetString(el, "productSku"),
+                    EtdDate = GetString(el, "EtdDate") ?? GetString(el, "etdDate"),
+                    ShortageQty = GetDecimal(el, "ShortageQty") ?? GetDecimal(el, "shortageQty") ?? 0m
                 });
             }
         }

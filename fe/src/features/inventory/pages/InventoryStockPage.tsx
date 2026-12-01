@@ -164,9 +164,6 @@ export default function InventoryStockPage() {
             <h1 className="text-xl md:text-2xl font-extrabold text-slate-900 tracking-tight">
               Kho vật tư
             </h1>
-            <p className="text-sm text-slate-500 mt-1">
-              Tách bạch chặt chẽ giữa tồn vật lý, tồn đã giữ chỗ (phân bổ) và tồn khả dụng để tránh tính trùng.
-            </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
@@ -226,7 +223,7 @@ export default function InventoryStockPage() {
           <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-xs">
             <div className="flex items-center justify-between">
               <div className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                TỔNG MÃ TỒN VẬT LÝ
+                TỔNG SỐ MÃ VẬT TƯ
               </div>
               <span className="p-2 rounded-lg bg-blue-50 text-blue-600">
                 <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
@@ -235,7 +232,7 @@ export default function InventoryStockPage() {
               </span>
             </div>
             <div className="text-2xl font-extrabold text-slate-900 mt-2">
-              {totalSkuCount} SKU
+              {totalSkuCount}
             </div>
             <div className="text-xs text-slate-500 mt-1">
               Hàng thực tế trên kệ kho
@@ -246,7 +243,7 @@ export default function InventoryStockPage() {
           <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-xs">
             <div className="flex items-center justify-between">
               <div className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                TỔNG TỒN ĐÃ PHÂN BỔ
+                SỐ MÃ VẬT TƯ ĐÃ PHÂN BỔ
               </div>
               <span className="p-2 rounded-lg bg-amber-50 text-amber-600">
                 <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
@@ -259,7 +256,7 @@ export default function InventoryStockPage() {
               {allocatedItemsCount} mã đang giữ chỗ
             </div>
             <div className="text-xs text-slate-500 mt-1">
-              Chỉ giữ chỗ cho các đơn đang thực hiện
+              Giữ chỗ cho các đơn đang thực hiện
             </div>
           </div>
 
@@ -267,7 +264,7 @@ export default function InventoryStockPage() {
           <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-xs">
             <div className="flex items-center justify-between">
               <div className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                DƯỚI MỨC TỒN AN TOÀN
+                DƯỚI MỨC AN TOÀN
               </div>
               <span className="p-2 rounded-lg bg-rose-50 text-rose-600">
                 <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
@@ -278,10 +275,7 @@ export default function InventoryStockPage() {
               </span>
             </div>
             <div className="text-2xl font-extrabold text-rose-600 mt-2">
-              {belowSafetyCount} mã
-            </div>
-            <div className="text-xs text-slate-500 mt-1">
-              Được đưa vào gom mua hàng theo ngày
+              {belowSafetyCount} mã vật tư
             </div>
           </div>
         </div>
