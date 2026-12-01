@@ -1,5 +1,6 @@
 using System.Text.Json;
 using AutoMapper;
+using WMMS.Application.Common.Helpers;
 using WMMS.Application.DTOs.BomRouting;
 using WMMS.Application.DTOs.KanbanQc;
 using WMMS.Application.Interfaces.External;
@@ -290,13 +291,7 @@ public class BomRoutingService : IBomRoutingService
     {
         await ValidateScrapRateAsync(request.ScrapRatePercent);
 
-        var materialIds = request.Items.Select(i => i.MaterialId).Distinct().ToList();
-        var materials = new Dictionary<long, Material>();
-        foreach (var id in materialIds)
-        {
-            var mat = await _materialRepository.GetByIdAsync(id);
-            if (mat != null) materials[id] = mat;
-        }
+        var materials = await LoadMaterialMapAsync(request.Items.Select(i => i.MaterialId));
 
         var results = new List<CalculateDemandItemResultDto>();
         foreach (var item in request.Items)
@@ -304,8 +299,8 @@ public class BomRoutingService : IBomRoutingService
             materials.TryGetValue(item.MaterialId, out var mat);
 
             // [1] Tính Tổng nhu cầu vật tư (BR-002): (Định mức 1 SP * Số lượng đặt) * (1 + Tỷ lệ hao hụt %)
-            // Ví dụ: (0.025 M3 * 300 cái) * (1 + 3.5%) = 7.7625 M3
-            var grossDemand = CalculateGrossDemand(item.NetQtyPerUnit, request.OrderedQty, request.ScrapRatePercent);
+            // Đơn vị đếm rời rạc (PCS, cái, chiếc, cặp...) tự động làm tròn lên số nguyên.
+            var grossDemand = CalculateGrossDemand(item.NetQtyPerUnit, request.OrderedQty, request.ScrapRatePercent, mat?.UnitOfMeasure);
 
             // [2] QT-03: Lấy Tồn kho khả dụng (AvailableStock = Tồn thực tế - Đã giữ chỗ cho đơn khác)
             // Ví dụ: Khả dụng = 9,651,529.1781 M3
@@ -385,10 +380,12 @@ public class BomRoutingService : IBomRoutingService
             await _unitOfWork.SaveChangesAsync();
 
             // Create Bom Details
+            var materialMap = await LoadMaterialMapAsync(request.Details.Select(d => d.MaterialId));
             var details = new List<BomDetail>();
             foreach (var d in request.Details)
             {
-                var grossDemand = CalculateGrossDemand(d.NetQtyPerUnit, orderItem.OrderedQty, request.ScrapRatePercent);
+                materialMap.TryGetValue(d.MaterialId, out var mat);
+                var grossDemand = CalculateGrossDemand(d.NetQtyPerUnit, orderItem.OrderedQty, request.ScrapRatePercent, mat?.UnitOfMeasure);
                 details.Add(new BomDetail
                 {
                     BomId = bomHeader.BomId,
@@ -510,10 +507,12 @@ public class BomRoutingService : IBomRoutingService
                 await _bomRepository.RemoveDetailsAsync(bomHeader.BomDetails.ToList());
             }
 
+            var materialMap = await LoadMaterialMapAsync(request.Details.Select(d => d.MaterialId));
             var newDetails = new List<BomDetail>();
             foreach (var d in request.Details)
             {
-                var grossDemand = CalculateGrossDemand(d.NetQtyPerUnit, orderedQty, request.ScrapRatePercent);
+                materialMap.TryGetValue(d.MaterialId, out var mat);
+                var grossDemand = CalculateGrossDemand(d.NetQtyPerUnit, orderedQty, request.ScrapRatePercent, mat?.UnitOfMeasure);
                 newDetails.Add(new BomDetail
                 {
                     BomId = bomHeader.BomId,
@@ -895,15 +894,29 @@ public class BomRoutingService : IBomRoutingService
         }
     }
 
+    private async Task<Dictionary<long, Material>> LoadMaterialMapAsync(IEnumerable<long> materialIds)
+    {
+        var map = new Dictionary<long, Material>();
+        foreach (var id in materialIds.Distinct())
+        {
+            var mat = await _materialRepository.GetByIdAsync(id);
+            if (mat != null)
+            {
+                map[id] = mat;
+            }
+        }
+        return map;
+    }
+
     /// <summary>
     /// BR-002: Công thức tính Tổng nhu cầu vật tư có tính hao hụt tự nhiên (gỗ 3% - 15%).
-    /// Công thức: GrossTotalDemand = (NetQtyPerUnit * OrderedQty) * (1 + ScrapRatePercent / 100)
-    /// Ví dụ: (0.025 M3 * 300 cái) * (1 + 3.5%) = 7.7625 M3
+    /// Công thức: GrossTotalDemand = (NetQtyPerUnit * OrderedQty) * (1 + ScrapRatePercent / 100).
+    /// Với đơn vị đếm rời rạc (PCS, cái, chiếc, cặp...), kết quả được làm tròn lên số nguyên gần nhất.
     /// </summary>
-    private static decimal CalculateGrossDemand(decimal netQtyPerUnit, int orderedQty, decimal scrapRatePercent)
+    private static decimal CalculateGrossDemand(decimal netQtyPerUnit, int orderedQty, decimal scrapRatePercent, string? unitOfMeasure = null)
     {
         var total = (netQtyPerUnit * orderedQty) * (1m + (scrapRatePercent / 100m));
-        return Math.Round(total, 4);
+        return UomConversionHelper.RoundQuantityByUom(total, unitOfMeasure);
     }
 
     private static List<RoutingStageDto> EnrichWorkstationAndQualityGate(List<RoutingStageDto> stages)

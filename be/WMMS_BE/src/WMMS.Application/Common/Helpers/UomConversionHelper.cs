@@ -162,4 +162,51 @@ public static class UomConversionHelper
 
         return Math.Round(piecesPerUnit, 4);
     }
+
+    private static readonly HashSet<string> DiscreteUnits = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "PCS", "PC", "PIECE", "PIECES",
+        "CÁI", "CAI", "CHIẾC", "CHIEC",
+        "CẶP", "CAP", "PAIR", "PAIRS",
+        "BỘ", "BO", "SET", "SETS",
+        "THÙNG", "THUNG", "BOX", "CARTON",
+        "TẤM", "TAM", "SHEET", "SHEETS",
+        "THANH", "BAR", "UNIT", "UNITS",
+        "EA", "EACH", "CHAI", "CAN", "LON",
+        "CUỘN", "CUON", "ROLL"
+    };
+
+    /// <summary>
+    /// Xác định đơn vị tính đếm rời rạc (cái, chiếc, cặp, bộ, PCS...) bắt buộc làm tròn lên số nguyên.
+    /// Các đơn vị đo lường liên tục (m³, lít, m², kg, m...) giữ 4 chữ số thập phân.
+    /// </summary>
+    public static bool IsDiscreteUnit(string? unitOfMeasure)
+    {
+        if (string.IsNullOrWhiteSpace(unitOfMeasure))
+        {
+            return false;
+        }
+
+        return DiscreteUnits.Contains(unitOfMeasure.Trim());
+    }
+
+    /// <summary>
+    /// Chuẩn hóa làm tròn số lượng vật tư theo Đơn vị tính (UOM):
+    /// - Đơn vị đếm rời rạc (PCS, cái, chiếc, cặp, bộ...): làm tròn lên số nguyên (<c>Math.Ceiling</c>, ví dụ 124.1 -&gt; 125).
+    /// - Đơn vị thể tích/diện tích/khối lượng (M3, LITER, M2, KG...): làm tròn 4 chữ số thập phân.
+    /// </summary>
+    public static decimal RoundQuantityByUom(decimal quantity, string? unitOfMeasure)
+    {
+        if (quantity <= 0m)
+        {
+            return 0m;
+        }
+
+        if (IsDiscreteUnit(unitOfMeasure))
+        {
+            return Math.Ceiling(Math.Round(quantity, 6));
+        }
+
+        return Math.Round(quantity, 4);
+    }
 }

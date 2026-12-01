@@ -1,4 +1,5 @@
 using System.Text.Json;
+using WMMS.Application.Common.Helpers;
 using WMMS.Application.DTOs.InventoryPr;
 using WMMS.Application.Interfaces.Repositories;
 using WMMS.Application.Interfaces.Services;
@@ -1906,12 +1907,14 @@ public class MrpAllocationService : IMrpAllocationService
 
             var stillNeededForTarget = Math.Max(0m, Math.Round(totalGrossDemand - alreadyReservedForTarget, 4));
             var allocatableNow = Math.Min(stillNeededForTarget, available);
-            var netShortage = Math.Max(0m, Math.Round(stillNeededForTarget - allocatableNow, 4));
+            var netShortage = UomConversionHelper.RoundQuantityByUom(
+                Math.Max(0m, stillNeededForTarget - allocatableNow),
+                mat.UnitOfMeasure);
 
             var projectedRemainingAvailable = Math.Max(0m, Math.Round(available - allocatableNow, 4));
             var safetyDeficit = Math.Max(0m, Math.Round(mat.SafetyStockQty - projectedRemainingAvailable, 4));
             var suggestedPrOrderQty = netShortage > 0m
-                ? Math.Round(netShortage + safetyDeficit, 4)
+                ? UomConversionHelper.RoundQuantityByUom(netShortage + safetyDeficit, mat.UnitOfMeasure)
                 : 0m;
 
             var (supplyStatus, supplyStatusLabel) =
@@ -2065,11 +2068,13 @@ public class MrpAllocationService : IMrpAllocationService
 
     /// <summary>
     /// Tính trực tiếp nhu cầu vật tư gộp (có hao hụt BOM) cho một số lượng sản phẩm cụ thể (dùng cho cấp bù phế phẩm ScrappedQty, không lấy nhầm GrossTotalDemand của cả đơn).
+    /// Tự động làm tròn lên số nguyên đối với vật tư đếm rời rạc (PCS, cái, chiếc, cặp...).
     /// </summary>
     private static decimal CalculateDemandForQuantity(BomDetail detail, int quantity, decimal scrapRatePercent)
     {
         if (quantity <= 0) return 0m;
-        return Math.Round((detail.NetQtyPerUnit * quantity) * (1m + (scrapRatePercent / 100m)), 4);
+        var total = (detail.NetQtyPerUnit * quantity) * (1m + (scrapRatePercent / 100m));
+        return UomConversionHelper.RoundQuantityByUom(total, detail.Material?.UnitOfMeasure);
     }
 
     private static MaterialOrderAllocationDto MapAllocationDto(MaterialAllocation a, OrderItem item)
