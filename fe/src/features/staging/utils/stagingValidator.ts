@@ -2,8 +2,9 @@
  * Các hàm tiện ích kiểm tra định dạng dữ liệu trên bảng Safe Excel PO Staging Grid (UC-30, UC-32, BR-ORD-02)
  */
 
+import { parseDdMmYyyyToIso } from '../../../lib/dateFormat';
+
 const DIMENSION_REGEX = /^\s*(\d+(?:\.\d+)?)\s*[xX*×]\s*(\d+(?:\.\d+)?)\s*[xX*×]\s*(\d+(?:\.\d+)?)\s*(?:mm|cm)?\s*$/;
-const ISO_DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 
 export interface StagingRowData {
   rowNumber?: number;
@@ -51,13 +52,14 @@ export function validateStagingRowClient<T extends StagingRowData>(row: T) {
   }
 
   const etdStr = String(row.targetEtd || '').trim();
-  const parsedDate = new Date(etdStr);
-  if (!ISO_DATE_REGEX.test(etdStr) || Number.isNaN(parsedDate.getTime())) {
-    cellErrors.push({ fieldName: 'targetEtd', errorMessage: 'Ngày ETD không hợp lệ (YYYY-MM-DD)' });
+  const normalizedIso = parseDdMmYyyyToIso(etdStr.includes('T') ? etdStr.split('T')[0] : etdStr);
+  if (!normalizedIso) {
+    cellErrors.push({ fieldName: 'targetEtd', errorMessage: 'Ngày ETD không hợp lệ (dd/mm/yyyy)' });
   }
 
   return {
     ...row,
+    ...(normalizedIso ? { targetEtd: normalizedIso } : {}),
     cellErrors,
     isRowValid: cellErrors.length === 0
   };

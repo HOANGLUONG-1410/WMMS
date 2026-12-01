@@ -1,4 +1,5 @@
 import { useState } from "react";
+import DateInputDdMmYyyy from "../../../components/ui/DateInputDdMmYyyy";
 import { useAuditLogs } from "../hooks/useAuditLogs";
 import { auditLogsApi } from "../api/auditLogsApi";
 import type { AuditLogDto } from "../types";
@@ -232,11 +233,10 @@ export default function SystemAuditLogPage() {
               <option value="APPROVE_CONSOLIDATED_PR">Duyệt PR gộp</option>
             </select>
 
-            <input
-              type="date"
+            <DateInputDdMmYyyy
               value={selectedDate}
-              onChange={(e) => handleDateChange(e.target.value)}
-              aria-label="Lọc theo ngày"
+              onChange={(val) => handleDateChange(val)}
+              ariaLabel="Lọc theo ngày"
               className="px-3.5 py-2 text-sm bg-white border border-slate-300 rounded-lg text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-600"
             />
 

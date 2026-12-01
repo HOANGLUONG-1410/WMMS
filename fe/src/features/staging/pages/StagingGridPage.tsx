@@ -1,19 +1,29 @@
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { TransformWrapper, TransformComponent } from 'react-zoom-pan-pinch';
 import { HeaderTopLeft } from '../../../components/layout/WmmsAppShell';
+import DateInputDdMmYyyy from '../../../components/ui/DateInputDdMmYyyy';
 import { useWmms } from '../../auth/hooks/WmmsContext';
 import { orderIntakeApi } from '../../../services/wmmsApi';
-import { INITIAL_STAGING_GRID_ROWS } from '../../../constants/wmmsConstants';
 import { hasCellError, validateStagingRowClient } from '../utils/stagingValidator';
 
-interface ColumnVisibility {
-  finishColor: boolean;
-  fscRequired: boolean;
-  technicalDrawing: boolean;
-}
+const createEmptyStagingRow = (rowNumber = 1) => ({
+  rowNumber,
+  productSku: '',
+  productDescription: '',
+  dimensionsMm: '',
+  finishColor: '',
+  orderQty: '',
+  targetEtd: '',
+  fscRequired: false,
+  technicalDrawingName: '',
+  productImageUrl: null,
+  technicalDrawingUrl: null,
+  cellErrors: [] as Array<{ fieldName: string; errorMessage: string }>,
+  isRowValid: false,
+});
 
 interface CustomerOption {
   customerId: number;
@@ -43,6 +53,7 @@ const getRowImageUrl = (row: any): string | null => {
 
 export default function StagingGridPage() {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const { setOrderSpaces, setCurrentSpaceKey, appendAuditLog } = useWmms();
 
@@ -76,25 +87,17 @@ export default function StagingGridPage() {
   const [isHoveringDropzone, setIsHoveringDropzone] = useState(false);
 
   // Thông tin đơn hàng (PO Header)
-  const [poNumber, setPoNumber] = useState('PO-2026-OCT-880515');
+  const [poNumber, setPoNumber] = useState('');
   const [selectedCustomerId, setSelectedCustomerId] = useState<number | ''>('');
-  const [customerName, setCustomerName] = useState('Target Home US');
-  const [customerCountry, setCustomerCountry] = useState('USA');
+  const [customerName, setCustomerName] = useState('');
+  const [customerCountry, setCustomerCountry] = useState('');
+  const [isCustomerDropdownOpen, setIsCustomerDropdownOpen] = useState(false);
+  const customerDropdownRef = useRef<HTMLDivElement>(null);
   const [uploadedFileName, setUploadedFileName] = useState('');
   const [sheetName, setSheetName] = useState('');
 
-  // Tùy biến hiển thị cột (Column Visibility)
-  const [showColumnDropdown, setShowColumnDropdown] = useState(false);
-  const [visibleColumns, setVisibleColumns] = useState<ColumnVisibility>({
-    finishColor: true,
-    fscRequired: true,
-    technicalDrawing: true,
-  });
-
-  // Danh sách dòng dữ liệu trên bảng Staging
-  const [rows, setRows] = useState<any[]>(() =>
-    INITIAL_STAGING_GRID_ROWS.map((r) => validateStagingRowClient(r))
-  );
+  // Danh sách dòng dữ liệu trên bảng Staging (mặc định 1 dòng trống)
+  const [rows, setRows] = useState<any[]>(() => [createEmptyStagingRow(1)]);
 
   const [bannerAlert, setBannerAlert] = useState<{
     type: 'error' | 'success' | 'info';
@@ -114,14 +117,34 @@ export default function StagingGridPage() {
 
   const customerList: CustomerOption[] = (customersRes?.data as CustomerOption[]) || [];
 
-  // Tự động gán khách hàng mặc định khi danh sách tải xong
+  // Nếu người dùng đã nhập tên khách hàng trùng khít với danh sách vừa tải về thì tự gắn ID
   useEffect(() => {
-    if (customerList.length > 0 && selectedCustomerId === '') {
-      setSelectedCustomerId(customerList[0].customerId);
-      setCustomerName(customerList[0].companyName);
-      setCustomerCountry(customerList[0].country || 'USA');
+    const trimmed = customerName.trim().toLowerCase();
+    if (!trimmed || customerList.length === 0) return;
+    const exact = customerList.find(
+      (c) => c.companyName.trim().toLowerCase() === trimmed,
+    );
+    if (exact && selectedCustomerId !== exact.customerId) {
+      setSelectedCustomerId(exact.customerId);
+      if (!customerCountry.trim() && exact.country) {
+        setCustomerCountry(exact.country);
+      }
     }
-  }, [customerList, selectedCustomerId]);
+  }, [customerList, customerName, selectedCustomerId, customerCountry]);
+
+  // Đóng dropdown gợi ý khách hàng khi click ra ngoài
+  useEffect(() => {
+    const handleClickOutside = (e: MouseEvent) => {
+      if (
+        customerDropdownRef.current &&
+        !customerDropdownRef.current.contains(e.target as Node)
+      ) {
+        setIsCustomerDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
 
   // Lắng nghe sự kiện kéo file trên toàn cửa sổ (Window Drag & Drop)
   useEffect(() => {
@@ -170,14 +193,49 @@ export default function StagingGridPage() {
     };
   }, []);
 
-  const handleCustomerChange = (customerIdVal: string) => {
-    const idNum = Number(customerIdVal);
-    setSelectedCustomerId(idNum);
-    const found = customerList.find((c) => c.customerId === idNum);
-    if (found) {
-      setCustomerName(found.companyName);
-      setCustomerCountry(found.country || '');
+  const filteredCustomers = useMemo(() => {
+    const kw = customerName.trim().toLowerCase();
+    if (!kw) return customerList;
+    return customerList.filter(
+      (c) =>
+        c.companyName.toLowerCase().includes(kw) ||
+        c.customerCode.toLowerCase().includes(kw) ||
+        (c.country || '').toLowerCase().includes(kw),
+    );
+  }, [customerList, customerName]);
+
+  const isNewCustomer = Boolean(customerName.trim()) && selectedCustomerId === '';
+
+  const handleCustomerInputChange = (val: string) => {
+    setCustomerName(val);
+    setIsCustomerDropdownOpen(true);
+
+    const trimmed = val.trim().toLowerCase();
+    if (!trimmed) {
+      setSelectedCustomerId('');
+      return;
     }
+
+    const exactMatch = customerList.find(
+      (c) =>
+        c.companyName.trim().toLowerCase() === trimmed ||
+        c.customerCode.trim().toLowerCase() === trimmed,
+    );
+    if (exactMatch) {
+      setSelectedCustomerId(exactMatch.customerId);
+      if (exactMatch.country) {
+        setCustomerCountry(exactMatch.country);
+      }
+    } else {
+      setSelectedCustomerId('');
+    }
+  };
+
+  const handleSelectCustomerOption = (c: CustomerOption) => {
+    setCustomerName(c.companyName);
+    setSelectedCustomerId(c.customerId);
+    setCustomerCountry(c.country || '');
+    setIsCustomerDropdownOpen(false);
   };
 
   // Tính tổng số ô lỗi đỏ trên toàn bộ lưới (BR-ORD-02)
@@ -185,7 +243,8 @@ export default function StagingGridPage() {
     (sum, r) => sum + (r.cellErrors?.length || 0),
     0
   );
-  const canConfirmOrder = rows.length > 0 && totalErrorCells === 0;
+  const canConfirmOrder =
+    rows.length > 0 && totalErrorCells === 0 && rows.every((r) => Boolean(r.isRowValid));
 
   /** Cập nhật giá trị ô khi người dùng gõ sửa inline */
   const handleCellChange = (rowIndex: number, field: string, value: any) => {
@@ -198,23 +257,9 @@ export default function StagingGridPage() {
     );
   };
 
-  /** Thêm một dòng mới vào bảng */
+  /** Thêm một dòng trống mới vào bảng */
   const handleAddRow = () => {
-    const nextNum = rows.length + 1;
-    const newRow = validateStagingRowClient({
-      rowNumber: nextNum,
-      productSku: `SKU-PROD-0${nextNum}`,
-      productDescription: 'Ghế ăn gỗ nguyên khối',
-      dimensionsMm: '450 x 520 x 850',
-      finishColor: 'Nhuộm màu óc chó',
-      orderQty: 100,
-      targetEtd: new Date(Date.now() + 30 * 86400000).toISOString().split('T')[0],
-      fscRequired: true,
-      technicalDrawingName: '',
-      productImageUrl: null,
-      technicalDrawingUrl: null,
-    });
-    setRows((prev) => [...prev, newRow]);
+    setRows((prev) => [...prev, createEmptyStagingRow(prev.length + 1)]);
   };
 
   /** Xóa một dòng cụ thể theo index */
@@ -314,7 +359,25 @@ export default function StagingGridPage() {
         setRows(data.rows.map((r: any) => validateStagingRowClient(r)));
         setSheetName(data.sheetName || 'Trang tính');
         if (data.poNumber) setPoNumber(data.poNumber);
-        if (data.customerName) setCustomerName(data.customerName);
+        if (data.customerId || data.customerName) {
+          const detectedName = String(data.customerName || '').trim();
+          const matchedCustomer = customerList.find(
+            (c) =>
+              (data.customerId && c.customerId === Number(data.customerId)) ||
+              (detectedName &&
+                c.companyName.trim().toLowerCase() === detectedName.toLowerCase()),
+          );
+          if (matchedCustomer) {
+            setSelectedCustomerId(matchedCustomer.customerId);
+            setCustomerName(matchedCustomer.companyName);
+            if (matchedCustomer.country) {
+              setCustomerCountry(matchedCustomer.country);
+            }
+          } else if (detectedName) {
+            setSelectedCustomerId('');
+            setCustomerName(detectedName);
+          }
+        }
 
         setBannerAlert({
           type: data.canConfirm ? 'success' : 'error',
@@ -438,6 +501,11 @@ export default function StagingGridPage() {
   const handleConfirmAndCreateOrderSpace = async () => {
     if (!canConfirmOrder) return;
 
+    if (!customerName.trim()) {
+      toast.error('Vui lòng nhập hoặc chọn Khách hàng!');
+      return;
+    }
+
     if (!poNumber.trim()) {
       toast.error('Vui lòng nhập Mã PO (Purchase Order Number)!');
       return;
@@ -451,9 +519,9 @@ export default function StagingGridPage() {
     try {
       const apiRes = await orderIntakeApi.confirmSalesOrder({
         poNumber: poNumber.trim(),
-        customerId: selectedCustomerId || null,
-        customerName: customerName.trim() || 'Khách hàng trực tiếp',
-        customerCountry: customerCountry.trim() || 'Vietnam',
+        customerId: selectedCustomerId ? Number(selectedCustomerId) : null,
+        customerName: customerName.trim(),
+        customerCountry: customerCountry.trim() || 'USA',
         targetEtd: finalRows[0]?.targetEtd || new Date().toISOString(),
         rows: finalRows,
       });
@@ -499,6 +567,10 @@ export default function StagingGridPage() {
       );
 
       setCurrentSpaceKey(spaceKey);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['sales-orders'] }),
+        queryClient.invalidateQueries({ queryKey: ['customers'] }),
+      ]);
       toast.success(`Khởi tạo Không gian đơn hàng ${spaceKey} thành công!`);
       navigate(`/orders/spaces/${spaceKey}`);
     } catch (err: any) {
@@ -534,7 +606,7 @@ export default function StagingGridPage() {
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div>
             <h1 className="text-xl md:text-2xl font-extrabold text-slate-900 tracking-tight">
-              Thêm đơn hàng mới
+              Đơn hàng mới
             </h1>
           </div>
 
@@ -569,7 +641,9 @@ export default function StagingGridPage() {
                   ? 'Đang khởi tạo Order Space...'
                   : canConfirmOrder
                   ? 'Xác nhận & Tạo Order Space'
-                  : `Còn ${totalErrorCells} lỗi định dạng cần sửa`}
+                  : totalErrorCells > 0
+                  ? `Còn ${totalErrorCells} lỗi định dạng cần sửa`
+                  : 'Nhập dữ liệu hoặc tải file Excel'}
               </span>
             </button>
           </div>
@@ -578,30 +652,94 @@ export default function StagingGridPage() {
         {/* Customer & PO Metadata Card */}
         <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-xs">
           <div className="grid grid-cols-1 md:grid-cols-4 gap-5">
-            <div>
-              <label className="block text-sm font-medium text-slate-700 mb-1.5">
-                Khách hàng
-              </label>
-              {customerList.length > 0 ? (
-                <select
-                  value={selectedCustomerId}
-                  onChange={(e) => handleCustomerChange(e.target.value)}
-                  className="w-full px-3.5 py-2 text-sm rounded-lg border border-slate-300 bg-white text-slate-800 font-medium focus:outline-none focus:ring-2 focus:ring-blue-600"
-                >
-                  {customerList.map((c) => (
-                    <option key={c.customerId} value={c.customerId}>
-                      {c.companyName} ({c.country || 'N/A'})
-                    </option>
-                  ))}
-                </select>
-              ) : (
+            <div ref={customerDropdownRef} className="relative">
+              <div className="flex items-center justify-between h-5 mb-1.5">
+                <label className="block text-sm font-medium text-slate-700">
+                  Khách hàng <span className="text-rose-500">*</span>
+                </label>
+                {isNewCustomer && (
+                  <span className="px-2 py-0.5 text-[11px] leading-none font-bold rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                    Khách mới
+                  </span>
+                )}
+              </div>
+              <div className="relative flex items-center">
                 <input
                   type="text"
                   value={customerName}
-                  onChange={(e) => setCustomerName(e.target.value)}
-                  placeholder="Target Home US"
-                  className="w-full px-3.5 py-2 text-sm rounded-lg border border-slate-300 bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  onFocus={() => setIsCustomerDropdownOpen(true)}
+                  onChange={(e) => handleCustomerInputChange(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') setIsCustomerDropdownOpen(false);
+                  }}
+                  placeholder="Chọn hoặc nhập tên khách hàng mới..."
+                  className="w-full pl-3.5 pr-9 py-2 text-sm rounded-lg border border-slate-300 bg-white text-slate-800 font-medium focus:outline-none focus:ring-2 focus:ring-blue-600"
                 />
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  onClick={() => setIsCustomerDropdownOpen((prev) => !prev)}
+                  aria-label="Mở danh sách khách hàng gợi ý"
+                  className="absolute inset-y-0 right-1 my-1 w-7 flex items-center justify-center rounded-md text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition-colors cursor-pointer"
+                >
+                  <svg
+                    className="w-3.5 h-3.5 block shrink-0 transition-transform duration-150"
+                    style={{
+                      transform: isCustomerDropdownOpen ? 'rotate(180deg)' : 'rotate(0deg)',
+                    }}
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth={2}
+                    viewBox="0 0 24 24"
+                  >
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M6 9l6 6 6-6" />
+                  </svg>
+                </button>
+              </div>
+
+              {isCustomerDropdownOpen && (
+                <div className="absolute z-30 mt-1 w-full max-h-60 overflow-y-auto rounded-lg border border-slate-200 bg-white shadow-lg divide-y divide-slate-100">
+                  {filteredCustomers.length > 0 ? (
+                    filteredCustomers.map((c) => {
+                      const isSelected = selectedCustomerId === c.customerId;
+                      return (
+                        <button
+                          key={c.customerId}
+                          type="button"
+                          onClick={() => handleSelectCustomerOption(c)}
+                          className={`w-full px-3.5 py-2.5 text-left text-sm flex items-center justify-between gap-2 transition cursor-pointer ${
+                            isSelected
+                              ? 'bg-blue-50 text-blue-700 font-semibold'
+                              : 'hover:bg-slate-50 text-slate-800'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="truncate">{c.companyName}</div>
+                            <div className="text-[11px] text-slate-400 font-mono truncate">
+                              {c.customerCode}
+                            </div>
+                          </div>
+                          <span className="text-xs text-slate-500 shrink-0">
+                            {c.country || 'N/A'}
+                          </span>
+                        </button>
+                      );
+                    })
+                  ) : !customerName.trim() ? (
+                    <div className="px-3.5 py-3 text-xs text-slate-500">
+                      Chưa có khách hàng trong danh mục. Hãy nhập tên để tạo mới.
+                    </div>
+                  ) : null}
+
+                  {isNewCustomer && (
+                    <div className="px-3.5 py-2.5 bg-emerald-50/60 text-xs text-emerald-800 flex items-start gap-2">
+                      <span className="font-bold shrink-0">+</span>
+                      <span>
+                        Khách hàng mới <strong>&ldquo;{customerName.trim()}&rdquo;</strong> sẽ được tự động tạo khi xác nhận đơn hàng.
+                      </span>
+                    </div>
+                  )}
+                </div>
               )}
             </div>
 
@@ -774,62 +912,7 @@ export default function StagingGridPage() {
               </span>
             </div>
 
-            <div className="flex items-center gap-2.5 relative">
-              <div className="relative">
-                <button
-                  type="button"
-                  onClick={() => setShowColumnDropdown(!showColumnDropdown)}
-                  className="px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 flex items-center gap-1.5 cursor-pointer"
-                >
-                  <span>Ẩn/Hiện cột</span>
-                  <span className="text-[10px]">▼</span>
-                </button>
-
-                {showColumnDropdown && (
-                  <div className="absolute right-0 mt-1 w-48 bg-white border border-slate-200 rounded-lg shadow-lg py-2 z-20 text-sm">
-                    <div className="px-3 py-1 text-xs font-bold text-slate-400 uppercase tracking-wider">
-                      Cột tùy chọn
-                    </div>
-                    <label className="flex items-center gap-2 px-3 py-1.5 hover:bg-slate-50 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={visibleColumns.finishColor}
-                        onChange={(e) =>
-                          setVisibleColumns({ ...visibleColumns, finishColor: e.target.checked })
-                        }
-                        className="rounded text-blue-600"
-                      />
-                      <span>Hoàn thiện / Màu</span>
-                    </label>
-                    <label className="flex items-center gap-2 px-3 py-1.5 hover:bg-slate-50 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={visibleColumns.fscRequired}
-                        onChange={(e) =>
-                          setVisibleColumns({ ...visibleColumns, fscRequired: e.target.checked })
-                        }
-                        className="rounded text-blue-600"
-                      />
-                      <span>Tiêu chuẩn FSC</span>
-                    </label>
-                    <label className="flex items-center gap-2 px-3 py-1.5 hover:bg-slate-50 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={visibleColumns.technicalDrawing}
-                        onChange={(e) =>
-                          setVisibleColumns({
-                            ...visibleColumns,
-                            technicalDrawing: e.target.checked,
-                          })
-                        }
-                        className="rounded text-blue-600"
-                      />
-                      <span>Bản vẽ kỹ thuật</span>
-                    </label>
-                  </div>
-                )}
-              </div>
-
+            <div className="flex items-center gap-2.5">
               <button
                 type="button"
                 onClick={handleAddRow}
@@ -848,20 +931,14 @@ export default function StagingGridPage() {
               <thead>
                 <tr className="border-b border-slate-200 text-xs font-bold uppercase tracking-wider text-slate-500 bg-[#F8FAFC]">
                   <th className="py-3.5 px-3 w-10 text-center">#</th>
-                  <th className="py-3.5 px-3 w-44">Mã SKU nội bộ *</th>
-                  <th className="py-3.5 px-3 min-w-[200px]">Mô tả sản phẩm *</th>
-                  <th className="py-3.5 px-3 w-48">Kích thước (mm) *</th>
-                  {visibleColumns.finishColor && (
-                    <th className="py-3.5 px-3 w-40">Hoàn thiện / Màu</th>
-                  )}
-                  <th className="py-3.5 px-3 w-32">Số lượng đặt *</th>
-                  <th className="py-3.5 px-3 w-40">ETD mục tiêu *</th>
-                  {visibleColumns.fscRequired && (
-                    <th className="py-3.5 px-3 w-32">Tiêu chuẩn FSC</th>
-                  )}
-                  {visibleColumns.technicalDrawing && (
-                    <th className="py-3.5 px-4 min-w-[160px]">Bản vẽ kỹ thuật</th>
-                  )}
+                  <th className="py-3.5 px-3 w-44">Mã SKU <span className="text-rose-500">*</span></th>
+                  <th className="py-3.5 px-3 min-w-[200px]">Mô tả sản phẩm <span className="text-rose-500">*</span></th>
+                  <th className="py-3.5 px-3 w-48">Kích thước (mm) <span className="text-rose-500">*</span></th>
+                  <th className="py-3.5 px-3 w-40">Quy cách hoàn thiện <span className="text-rose-500">*</span></th>
+                  <th className="py-3.5 px-3 w-32">Số lượng <span className="text-rose-500">*</span></th>
+                  <th className="py-3.5 px-3 w-40">ETD mục tiêu <span className="text-rose-500">*</span></th>
+                  <th className="py-3.5 px-3 w-32">FSC</th>
+                  <th className="py-3.5 px-4 min-w-[160px]">Minh họa</th>
                   <th className="py-3.5 px-3 w-14 text-center">Xóa</th>
                 </tr>
               </thead>
@@ -917,21 +994,19 @@ export default function StagingGridPage() {
                       />
                     </td>
 
-                    {visibleColumns.finishColor && (
-                      <td className="py-2.5 px-3">
-                        <input
-                          type="text"
-                          value={row.finishColor || ''}
-                          placeholder="Màu sơn / Hoàn thiện"
-                          onChange={(e) => handleCellChange(idx, 'finishColor', e.target.value)}
-                          className={`w-full px-3 py-1.5 text-sm rounded-lg border focus:outline-none focus:ring-2 focus:ring-blue-600 ${
-                            hasCellError(row, 'finishColor')
-                              ? 'bg-rose-50 border-rose-500 text-rose-800 font-semibold'
-                              : 'bg-white border-slate-300 text-slate-800'
-                          }`}
-                        />
-                      </td>
-                    )}
+                    <td className="py-2.5 px-3">
+                      <input
+                        type="text"
+                        value={row.finishColor || ''}
+                        placeholder="Màu sơn / Hoàn thiện"
+                        onChange={(e) => handleCellChange(idx, 'finishColor', e.target.value)}
+                        className={`w-full px-3 py-1.5 text-sm rounded-lg border focus:outline-none focus:ring-2 focus:ring-blue-600 ${
+                          hasCellError(row, 'finishColor')
+                            ? 'bg-rose-50 border-rose-500 text-rose-800 font-semibold'
+                            : 'bg-white border-slate-300 text-slate-800'
+                        }`}
+                      />
+                    </td>
 
                     <td className="py-2.5 px-3">
                       <input
@@ -948,10 +1023,10 @@ export default function StagingGridPage() {
                     </td>
 
                     <td className="py-2.5 px-3">
-                      <input
-                        type="date"
+                      <DateInputDdMmYyyy
+                        allowRawInvalid
                         value={row.targetEtd ? String(row.targetEtd).split('T')[0] : ''}
-                        onChange={(e) => handleCellChange(idx, 'targetEtd', e.target.value)}
+                        onChange={(val) => handleCellChange(idx, 'targetEtd', val)}
                         className={`w-full px-3 py-1.5 text-sm rounded-lg border focus:outline-none focus:ring-2 focus:ring-blue-600 ${
                           hasCellError(row, 'targetEtd')
                             ? 'bg-rose-50 border-rose-500 text-rose-800 font-semibold'
@@ -960,23 +1035,20 @@ export default function StagingGridPage() {
                       />
                     </td>
 
-                    {visibleColumns.fscRequired && (
-                      <td className="py-2.5 px-3">
-                        <select
-                          value={row.fscRequired ? 'true' : 'false'}
-                          onChange={(e) =>
-                            handleCellChange(idx, 'fscRequired', e.target.value === 'true')
-                          }
-                          className="w-full px-2.5 py-1.5 text-sm rounded-lg border border-slate-300 bg-white font-medium focus:outline-none focus:ring-2 focus:ring-blue-600"
-                        >
-                          <option value="true">FSC 100%</option>
-                          <option value="false">Không</option>
-                        </select>
-                      </td>
-                    )}
+                    <td className="py-2.5 px-3">
+                      <select
+                        value={row.fscRequired ? 'true' : 'false'}
+                        onChange={(e) =>
+                          handleCellChange(idx, 'fscRequired', e.target.value === 'true')
+                        }
+                        className="w-full px-2.5 py-1.5 text-sm rounded-lg border border-slate-300 bg-white font-medium focus:outline-none focus:ring-2 focus:ring-blue-600"
+                      >
+                        <option value="true">FSC 100%</option>
+                        <option value="false">Không</option>
+                      </select>
+                    </td>
 
-                    {visibleColumns.technicalDrawing && (
-                      <td className="py-2.5 px-3 min-w-[200px]">
+                    <td className="py-2.5 px-3 min-w-[200px]">
                         {(() => {
                           const imgUrl = getRowImageUrl(row);
                           const drawingTitle = row.technicalDrawingName || 'Ảnh bản vẽ';
@@ -1051,7 +1123,6 @@ export default function StagingGridPage() {
                           );
                         })()}
                       </td>
-                    )}
 
                     <td className="py-2.5 px-3 text-center">
                       <button

@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import DateInputDdMmYyyy from "../../../components/ui/DateInputDdMmYyyy";
+import { formatDateDdMmYyyy } from "../../../lib/dateFormat";
 import {
   purchasingApi,
   type ActiveSupplierOptionDto,
@@ -417,14 +419,13 @@ export default function GeneratePoModal({
                               <label className="text-xs font-semibold text-slate-600 whitespace-nowrap">
                                 Ngày sớm nhất NCC giao được:
                               </label>
-                              <input
-                                type="date"
+                              <DateInputDdMmYyyy
                                 min={todayStr}
                                 value={itemEta}
-                                onChange={(e) =>
+                                onChange={(val) =>
                                   handleEtaChangeForItem(
                                     item.prItemId,
-                                    e.target.value,
+                                    val,
                                   )
                                 }
                                 className={`px-2.5 py-1.5 text-xs rounded-lg focus:outline-none text-slate-900 ${
@@ -436,7 +437,7 @@ export default function GeneratePoModal({
                             </div>
                             {isLaterThanDeadline && (
                               <p className="text-[11px] font-bold text-rose-600 text-right">
-                                Phải sớm hơn hạn chót giao hàng chung ({deadlineEtaDate})
+                                Phải sớm hơn hạn chót giao hàng chung ({formatDateDdMmYyyy(deadlineEtaDate)})
                               </p>
                             )}
                           </div>
@@ -475,7 +476,7 @@ export default function GeneratePoModal({
                             {it.remainingQty} {it.unitOfMeasure}
                           </strong>{" "}
                           <span className="text-slate-500">
-                            (Giao: {etaByItem[it.prItemId] || defaultEta})
+                            (Giao: {formatDateDdMmYyyy(etaByItem[it.prItemId] || defaultEta)})
                           </span>
                         </li>
                       ))}
@@ -496,12 +497,11 @@ export default function GeneratePoModal({
                 Ngày sớm nhất từng nhà phân phối giao được phải luôn sớm hơn mốc hạn chót này.
               </p>
             </div>
-            <input
-              type="date"
+            <DateInputDdMmYyyy
               min={todayStr}
               value={deadlineEtaDate}
-              onChange={(e) => {
-                setDeadlineEtaDate(e.target.value);
+              onChange={(val) => {
+                setDeadlineEtaDate(val);
                 setErrorMsg("");
               }}
               className="w-full sm:w-52 px-3.5 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 font-semibold text-slate-900 shrink-0"

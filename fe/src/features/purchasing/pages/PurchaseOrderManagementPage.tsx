@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useSession } from "../../auth/store/SessionContext";
 import { ROLES } from "../../../constants/roles";
+import { formatDateDdMmYyyy } from "../../../lib/dateFormat";
 import {
   useApprovedRequisitions,
   useCancelPurchaseOrder,
@@ -116,8 +117,9 @@ export default function PurchaseOrderManagementPage() {
   /** Hiển thị ngày kèm đếm ngược (Còn X ngày xanh dương / Trễ X ngày đỏ / Đã nhận đen đậm). */
   const renderDateWithCountdown = (dateStr: string, isCompleted: boolean) => {
     if (!dateStr) return <span className="text-slate-400">—</span>;
+    const formatted = formatDateDdMmYyyy(dateStr);
     if (isCompleted) {
-      return <span className="font-bold text-slate-900">{dateStr}</span>;
+      return <span className="font-bold text-slate-900">{formatted}</span>;
     }
 
     const todayStr = new Date().toISOString().slice(0, 10);
@@ -125,23 +127,23 @@ export default function PurchaseOrderManagementPage() {
     const todayMs = new Date(`${todayStr}T00:00:00Z`).getTime();
 
     if (Number.isNaN(targetMs)) {
-      return <span className="font-bold text-slate-900">{dateStr}</span>;
+      return <span className="font-bold text-slate-900">{formatted}</span>;
     }
 
     const diffDays = Math.round((targetMs - todayMs) / 86400000);
     if (diffDays < 0) {
       return (
         <span className="font-bold text-rose-600">
-          {dateStr} (Trễ {Math.abs(diffDays)} ngày)
+          {formatted} (Trễ {Math.abs(diffDays)} ngày)
         </span>
       );
     }
     if (diffDays === 0) {
-      return <span className="font-bold text-blue-600">{dateStr} (Giao hôm nay)</span>;
+      return <span className="font-bold text-blue-600">{formatted} (Giao hôm nay)</span>;
     }
     return (
       <span className="font-bold text-blue-600">
-        {dateStr} (Còn {diffDays} ngày)
+        {formatted} (Còn {diffDays} ngày)
       </span>
     );
   };
@@ -311,7 +313,9 @@ export default function PurchaseOrderManagementPage() {
                         <td className="py-3.5 px-3 text-slate-800 min-w-[210px] max-w-[260px] leading-snug">
                           {po.orderItemsSummary}
                         </td>
-                        <td className="py-3.5 px-3 text-slate-600 whitespace-nowrap">{po.issueDate}</td>
+                        <td className="py-3.5 px-3 text-slate-600 whitespace-nowrap">
+                          {formatDateDdMmYyyy(po.issueDate) || "—"}
+                        </td>
                         {/* Cột Ngày giao dự kiến (theo từng nguyên vật liệu) */}
                         <td className="py-3.5 px-3 min-w-[200px] max-w-[280px] leading-snug">
                           {isCancelled ? (
@@ -352,11 +356,11 @@ export default function PurchaseOrderManagementPage() {
                                   : "text-blue-600"
                               }`}
                             >
-                              {po.promisedEtaDate} ({po.etaDaysLabel})
+                              {formatDateDdMmYyyy(po.promisedEtaDate)} ({po.etaDaysLabel})
                             </span>
                           ) : (
                             <span className="font-bold text-slate-900">
-                              {po.promisedEtaDate}
+                              {formatDateDdMmYyyy(po.promisedEtaDate) || "—"}
                             </span>
                           )}
                         </td>

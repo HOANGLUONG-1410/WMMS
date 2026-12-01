@@ -12,6 +12,7 @@ export default function LoginPage() {
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [authMessage, setAuthMessage] = useState<FeedbackMessage | null>(null);
+  const [rememberMe, setRememberMe] = useState(false);
   const [showForgotModal, setShowForgotModal] = useState(false);
 
   const loginMutation = useLogin();
@@ -31,6 +32,7 @@ export default function LoginPage() {
       {
         usernameOrEmail: identifier.trim(),
         password,
+        rememberMe,
       },
       {
         onError: (err: unknown) => {
@@ -112,6 +114,22 @@ export default function LoginPage() {
               placeholder="••••••••"
               className="w-full px-3.5 py-2.5 text-sm text-slate-800 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
             />
+          </div>
+
+          <div className="flex items-center">
+            <input
+              id="remember-me-checkbox"
+              type="checkbox"
+              checked={rememberMe}
+              onChange={(e) => setRememberMe(e.target.checked)}
+              className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-600 cursor-pointer"
+            />
+            <label
+              htmlFor="remember-me-checkbox"
+              className="ml-2 block text-sm text-slate-600 cursor-pointer"
+            >
+              Ghi nhớ đăng nhập
+            </label>
           </div>
 
           <div className="pt-2">

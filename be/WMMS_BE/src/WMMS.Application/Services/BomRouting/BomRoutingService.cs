@@ -580,12 +580,15 @@ public class BomRoutingService : IBomRoutingService
                 "BOM_WAITING_MATERIALS");
         }
 
-        // QT-03: Kiểm tra xem tồn kho khả dụng (AvailableStock) có đáp ứng đủ toàn bộ dòng BOM không
-        var hasShortage = bomHeader.BomDetails.Any(d =>
-        {
-            var avail = d.Material?.MaterialStock?.AvailableQty ?? 0m;
-            return d.GrossTotalDemand > avail;
-        });
+        // QT-03: Kiểm tra tổng nhu cầu gộp theo từng vật tư so với tồn kho khả dụng (AvailableQty)
+        var hasShortage = bomHeader.BomDetails
+            .GroupBy(d => d.MaterialId)
+            .Any(g =>
+            {
+                var totalDemandForMaterial = g.Sum(x => x.GrossTotalDemand);
+                var avail = g.First().Material?.MaterialStock?.AvailableQty ?? 0m;
+                return totalDemandForMaterial > avail;
+            });
 
         await _unitOfWork.BeginTransactionAsync();
         try
@@ -593,14 +596,19 @@ public class BomRoutingService : IBomRoutingService
             var now = DateTime.UtcNow;
             var previousStatus = bomHeader.BomStatus.ToString();
 
-            // Giữ tương thích với test/luồng chốt BOM sang READY_FOR_PRODUCTION đồng thời ghi rõ trạng thái đối chiếu kho trong AuditLog
-            bomHeader.BomStatus = BomStatusEnum.READY_FOR_PRODUCTION;
+            // Nếu thiếu ít nhất 1 vật tư so với tồn kho khả dụng -> chuyển WAITING_FOR_MATERIALS / WAITING_MAT để MRP & mua hàng xử lý;
+            // nếu đủ 100% -> chuyển READY_FOR_PRODUCTION / READY_PROD.
+            bomHeader.BomStatus = hasShortage
+                ? BomStatusEnum.WAITING_FOR_MATERIALS
+                : BomStatusEnum.READY_FOR_PRODUCTION;
             bomHeader.UpdatedAt = now;
             await _bomRepository.UpdateAsync(bomHeader);
 
             if (orderItem != null)
             {
-                orderItem.Status = OrderItemStatusEnum.READY_PROD;
+                orderItem.Status = hasShortage
+                    ? OrderItemStatusEnum.WAITING_MAT
+                    : OrderItemStatusEnum.READY_PROD;
                 await _orderItemRepository.UpdateAsync(orderItem);
             }
 
@@ -618,7 +626,7 @@ public class BomRoutingService : IBomRoutingService
                     HasMaterialShortage = hasShortage
                 }),
                 Reason = hasShortage
-                    ? $"Phê duyệt định mức BOM #{bomId} kèm đánh dấu thiếu hụt vật tư để đưa vào danh sách tổng hợp yêu cầu mua hàng."
+                    ? $"Chốt định mức BOM #{bomId} sang trạng thái Chưa đủ nguyên liệu (WAITING_FOR_MATERIALS) do thiếu tồn kho khả dụng, chuyển sang đối chiếu kho & lập yêu cầu mua hàng."
                     : $"Chốt khóa và phê duyệt định mức BOM #{bomId} sẵn sàng sản xuất (đủ tồn kho vật tư khả dụng).",
                 CreatedAt = now
             });

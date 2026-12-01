@@ -12,10 +12,12 @@ export function useLogin() {
     mutationFn: ({
       usernameOrEmail,
       password,
+      rememberMe = false,
     }: {
       usernameOrEmail: string;
       password: string;
-    }) => login(usernameOrEmail, password),
+      rememberMe?: boolean;
+    }) => login(usernameOrEmail, password, rememberMe),
     meta: {
       // Bỏ qua toast pop-up toàn cục khi login thất bại (lỗi hiển thị trực tiếp trên form)
       skipGlobalErrorToast: true,

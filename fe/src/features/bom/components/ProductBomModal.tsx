@@ -87,6 +87,9 @@ export default function ProductBomModal({
 
   const isLockedForProduction =
     bomStatus === "READY_FOR_PRODUCTION" || bomStatus === "LOCKED";
+  const isWaitingForMaterials =
+    bomStatus === "WAITING_FOR_MATERIALS" || bomStatus === "WAITING_MAT";
+  const isBomLocked = isLockedForProduction || isWaitingForMaterials;
 
   useEffect(() => {
     if (!isOpen || !lineItem) return;
@@ -378,8 +381,9 @@ export default function ProductBomModal({
 
     try {
       const res = await approveBomMutation.mutateAsync(activeBomId);
+      const nextStatus = res?.data?.bomStatusText || "READY_FOR_PRODUCTION";
       if (res?.data) {
-        setBomStatus(res.data.bomStatusText || "READY_FOR_PRODUCTION");
+        setBomStatus(nextStatus);
         setLastSaved(
           new Date().toLocaleTimeString("vi-VN", {
             hour: "2-digit",
@@ -390,10 +394,12 @@ export default function ProductBomModal({
       await refetchOrderItemBom();
       onSaved();
       setToastBanner({
-        type: "success",
+        type: nextStatus === "WAITING_FOR_MATERIALS" ? "info" : "success",
         text:
           res?.message ||
-          `Đã phê duyệt và khóa BOM #${activeBomId} sang trạng thái Sẵn sàng sản xuất!`,
+          (nextStatus === "WAITING_FOR_MATERIALS"
+            ? `Đã chốt BOM #${activeBomId} nhưng tồn kho chưa đủ nguyên vật liệu. Vui lòng sang Đối chiếu tồn kho & Khóa vật tư để lập yêu cầu mua hàng.`
+            : `Đã phê duyệt và khóa BOM #${activeBomId} sang trạng thái Sẵn sàng sản xuất!`),
       });
     } catch (err) {
       let msg = "Phê duyệt BOM thất bại.";
@@ -630,18 +636,22 @@ export default function ProductBomModal({
                 className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 text-xs font-bold uppercase rounded-full border ${
                   isLockedForProduction
                     ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                    : bomStatus === "NOT_CREATED"
-                      ? "bg-slate-100 text-slate-700 border-slate-200"
-                      : "bg-amber-50 text-amber-800 border-amber-200"
+                    : isWaitingForMaterials
+                      ? "bg-rose-50 text-rose-700 border-rose-200"
+                      : bomStatus === "NOT_CREATED"
+                        ? "bg-slate-100 text-slate-700 border-slate-200"
+                        : "bg-amber-50 text-amber-800 border-amber-200"
                 }`}
               >
                 <span
                   className={`w-1.5 h-1.5 rounded-full ${
                     isLockedForProduction
                       ? "bg-emerald-500"
-                      : bomStatus === "NOT_CREATED"
-                        ? "bg-slate-500"
-                        : "bg-amber-500"
+                      : isWaitingForMaterials
+                        ? "bg-rose-500"
+                        : bomStatus === "NOT_CREATED"
+                          ? "bg-slate-500"
+                          : "bg-amber-500"
                   }`}
                 />
                 {activeBomId ? `BOM #${activeBomId} • ` : ""}
@@ -709,6 +719,12 @@ export default function ProductBomModal({
             </div>
           )}
 
+          {isWaitingForMaterials && (
+            <div className="px-4 py-3 rounded-lg border border-rose-200 bg-rose-50 text-rose-800 text-sm font-medium">
+              Định mức BOM đã được chốt nhưng tồn kho hiện tại <strong>chưa đủ nguyên vật liệu</strong>. Vui lòng chuyển sang bước <strong>Đối chiếu tồn kho &amp; Khóa vật tư</strong> để giữ chỗ phần có sẵn và lập yêu cầu mua hàng bổ sung.
+            </div>
+          )}
+
           {/* Scrap Rate & Action Toolbar */}
           <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
             <div className="flex flex-wrap items-center gap-3">
@@ -725,9 +741,10 @@ export default function ProductBomModal({
                   step="0.1"
                   min="3"
                   max="15"
+                  disabled={isBomLocked}
                   value={scrapRate}
                   onChange={(e) => handleScrapRateChange(e.target.value)}
-                  className="w-20 px-3 py-1.5 text-sm font-bold text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600 text-center"
+                  className="w-20 px-3 py-1.5 text-sm font-bold text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600 text-center disabled:bg-slate-100 disabled:text-slate-500"
                 />
                 <span className="text-sm font-semibold text-slate-500">%</span>
               </div>
@@ -736,42 +753,44 @@ export default function ProductBomModal({
               </code>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2.5">
-              <input
-                ref={excelInputRef}
-                type="file"
-                accept=".xlsx,.xls"
-                onChange={handleExcelFileChange}
-                className="hidden"
-              />
-              <button
-                type="button"
-                onClick={() => excelInputRef.current?.click()}
-                disabled={previewStagingMutation.isPending}
-                className="px-3.5 py-2 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-xs font-semibold rounded-lg transition disabled:opacity-60 cursor-pointer"
-              >
-                {previewStagingMutation.isPending
-                  ? "Đang đọc file Excel..."
-                  : "Nhập từ file Excel"}
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowVisualCatalogModal(true)}
-                className="px-3.5 py-2 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-xs font-semibold rounded-lg transition cursor-pointer"
-              >
-                Kế thừa từ danh mục
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setEditingMaterialItem(null);
-                  setShowMaterialModal(true);
-                }}
-                className="px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-lg shadow-2xs transition cursor-pointer"
-              >
-                + Thêm vật tư
-              </button>
-            </div>
+            {!isBomLocked && (
+              <div className="flex flex-wrap items-center gap-2.5">
+                <input
+                  ref={excelInputRef}
+                  type="file"
+                  accept=".xlsx,.xls"
+                  onChange={handleExcelFileChange}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={() => excelInputRef.current?.click()}
+                  disabled={previewStagingMutation.isPending}
+                  className="px-3.5 py-2 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-xs font-semibold rounded-lg transition disabled:opacity-60 cursor-pointer"
+                >
+                  {previewStagingMutation.isPending
+                    ? "Đang đọc file Excel..."
+                    : "Nhập từ file Excel"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowVisualCatalogModal(true)}
+                  className="px-3.5 py-2 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-xs font-semibold rounded-lg transition cursor-pointer"
+                >
+                  Kế thừa từ danh mục
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingMaterialItem(null);
+                    setShowMaterialModal(true);
+                  }}
+                  className="px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-lg shadow-2xs transition cursor-pointer"
+                >
+                  + Thêm vật tư
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Bảng kiểm tra & sửa lỗi Excel inline (chỉ hiện khi file Excel có dòng lỗi) */}
@@ -1005,7 +1024,7 @@ export default function ProductBomModal({
                 <thead>
                   <tr className="border-b border-slate-200 text-xs font-bold uppercase tracking-wider text-slate-500 bg-[#F8FAFC]">
                     <th className="py-3 px-4 min-w-[230px]">Nguyên vật liệu</th>
-                    <th className="py-3 px-4 min-w-[230px]">Chi tiết &amp; Kích thước phôi</th>
+                    <th className="py-3 px-4 min-w-[300px]">Chi tiết &amp; Kích thước phôi</th>
                     <th className="py-3 px-3 min-w-[120px]">Định mức / SP</th>
                     <th className="py-3 px-4 min-w-[250px]">Tổng nhu cầu &amp; Tồn kho</th>
                     <th className="py-3 px-4 text-right min-w-[110px]">Thao tác</th>
@@ -1044,16 +1063,35 @@ export default function ProductBomModal({
                         scrapRate,
                       );
 
-                      // Tách tên chi tiết & ghi chú phụ nếu note đang theo mẫu "[Cụm] Chi tiết: tên (kích thước) - ghi chú"
+                      // Tách cụm BTP, tên chi tiết, kích thước phôi & ghi chú để trình bày rõ ràng theo từng dòng
+                      let resolvedSubAssembly: string | null = item.subAssemblyName?.trim() || null;
                       let parsedPartName: string | null = null;
-                      let cleanNote: string | null = item.notes || null;
-                      if (item.notes && item.componentDimensionSpec) {
-                        const match = item.notes.match(
-                          /^\[[^\]]+\]\s*Chi tiết:\s*([^(]+)\([^)]*\)\s*(?:-\s*(.+))?$/i,
+                      let resolvedDimSpec: string | null = item.componentDimensionSpec?.trim() || null;
+                      let cleanNote: string | null = item.notes?.trim() || null;
+
+                      if (cleanNote) {
+                        const workshopMatch = cleanNote.match(
+                          /^\[([^\]]+)\]\s*Chi tiết:\s*(.+?)\s*\(((?:[^()]+|\([^()]*\))*)\)\s*(?:-\s*(.+))?$/i,
                         );
-                        if (match) {
-                          parsedPartName = match[1]?.trim() || null;
-                          cleanNote = match[2]?.trim() || null;
+                        if (workshopMatch) {
+                          resolvedSubAssembly = resolvedSubAssembly || workshopMatch[1]?.trim() || null;
+                          parsedPartName = workshopMatch[2]?.trim() || null;
+                          resolvedDimSpec = resolvedDimSpec || workshopMatch[3]?.trim() || null;
+                          cleanNote = workshopMatch[4]?.trim() || null;
+                        } else {
+                          const bracketMatch = cleanNote.match(/^\[([^\]]+)\]\s*(.+)$/);
+                          if (bracketMatch) {
+                            resolvedSubAssembly = resolvedSubAssembly || bracketMatch[1]?.trim() || null;
+                            const restText = bracketMatch[2]?.trim() || "";
+                            if (resolvedDimSpec && restText === resolvedDimSpec) {
+                              cleanNote = null;
+                            } else if (!resolvedDimSpec && /\d+\s*[xX×*]\s*\d+/.test(restText)) {
+                              resolvedDimSpec = restText;
+                              cleanNote = null;
+                            } else {
+                              cleanNote = restText || null;
+                            }
+                          }
                         }
                       }
 
@@ -1088,41 +1126,40 @@ export default function ProductBomModal({
                           </td>
 
                           {/* 2. Chi tiết & Kích thước phôi */}
-                          <td className="py-3.5 px-4">
-                            {item.subAssemblyName ||
+                          <td className="py-3.5 px-4 max-w-[440px]">
+                            {resolvedSubAssembly ||
                             parsedPartName ||
-                            item.componentDimensionSpec ||
+                            resolvedDimSpec ||
                             cleanNote ? (
-                              <div className="space-y-1.5">
-                                {(item.subAssemblyName || parsedPartName) && (
-                                  <div className="flex flex-wrap items-center gap-1.5">
-                                    {item.subAssemblyName && (
-                                      <span className="px-2 py-0.5 text-xs font-semibold rounded bg-amber-50 text-amber-800 border border-amber-200">
-                                        {item.subAssemblyName}
-                                      </span>
-                                    )}
-                                    {parsedPartName && (
-                                      <span className="text-xs font-bold text-slate-800">
-                                        {parsedPartName}
-                                      </span>
-                                    )}
+                              <div className="space-y-1.5 leading-snug">
+                                {resolvedSubAssembly && (
+                                  <div>
+                                    <span className="inline-block px-2.5 py-0.5 text-xs font-bold rounded-md bg-amber-50 text-amber-800 border border-amber-200">
+                                      {resolvedSubAssembly}
+                                    </span>
                                   </div>
                                 )}
-                                {item.componentDimensionSpec && (
+                                {parsedPartName && (
+                                  <div className="text-sm font-bold text-slate-900">
+                                    Chi tiết: {parsedPartName}
+                                  </div>
+                                )}
+                                {resolvedDimSpec && (
                                   <div>
-                                    <span className="inline-block font-mono text-xs font-semibold text-blue-700 bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
-                                      {item.componentDimensionSpec}
+                                    <span className="inline-block font-mono text-[13px] font-semibold text-blue-700 bg-blue-50 px-2.5 py-1 rounded-md border border-blue-200">
+                                      {resolvedDimSpec}
                                     </span>
                                   </div>
                                 )}
                                 {cleanNote && (
-                                  <div className="text-xs text-slate-500">
-                                    Ghi chú: {cleanNote}
+                                  <div className="text-sm text-slate-800 leading-relaxed whitespace-pre-line break-words">
+                                    <span className="font-bold text-slate-900">Ghi chú:</span>{" "}
+                                    <span className="font-medium">{cleanNote}</span>
                                   </div>
                                 )}
                               </div>
                             ) : (
-                              <span className="text-xs text-slate-400 italic">—</span>
+                              <span className="text-sm text-slate-400 italic">—</span>
                             )}
                           </td>
 
@@ -1168,30 +1205,34 @@ export default function ProductBomModal({
 
                           {/* 5. Thao tác */}
                           <td className="py-3.5 px-4 text-right whitespace-nowrap">
-                            <div className="inline-flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setEditingMaterialItem(item);
-                                  setShowMaterialModal(true);
-                                }}
-                                className="px-2.5 py-1 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs font-semibold rounded-lg transition cursor-pointer"
-                              >
-                                Sửa
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  handleDeleteMaterialItem(
-                                    item.bomDetailId,
-                                    item.materialCode,
-                                  )
-                                }
-                                className="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold rounded-lg transition cursor-pointer"
-                              >
-                                Xóa
-                              </button>
-                            </div>
+                            {isBomLocked ? (
+                              <span className="text-xs text-slate-400 italic">Đã khóa</span>
+                            ) : (
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingMaterialItem(item);
+                                    setShowMaterialModal(true);
+                                  }}
+                                  className="px-2.5 py-1 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs font-semibold rounded-lg transition cursor-pointer"
+                                >
+                                  Sửa
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleDeleteMaterialItem(
+                                      item.bomDetailId,
+                                      item.materialCode,
+                                    )
+                                  }
+                                  className="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold rounded-lg transition cursor-pointer"
+                                >
+                                  Xóa
+                                </button>
+                              </div>
+                            )}
                           </td>
                         </tr>
                       );
@@ -1225,20 +1266,22 @@ export default function ProductBomModal({
               </button>
             )}
 
-            <button
-              type="button"
-              onClick={handleSaveDraftAndReconcile}
-              disabled={saveBomMutation.isPending}
-              className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-lg shadow-xs transition disabled:opacity-50 cursor-pointer"
-            >
-              {saveBomMutation.isPending
-                ? "Đang lưu..."
-                : activeBomId
-                  ? "Lưu bản nháp & Đối chiếu"
-                  : "Lưu BOM nháp mới"}
-            </button>
+            {!isBomLocked && (
+              <button
+                type="button"
+                onClick={handleSaveDraftAndReconcile}
+                disabled={saveBomMutation.isPending}
+                className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-lg shadow-xs transition disabled:opacity-50 cursor-pointer"
+              >
+                {saveBomMutation.isPending
+                  ? "Đang lưu..."
+                  : activeBomId
+                    ? "Lưu bản nháp"
+                    : "Lưu BOM nháp mới"}
+              </button>
+            )}
 
-            {activeBomId && !isLockedForProduction && (
+            {activeBomId && !isBomLocked && (
               <button
                 type="button"
                 onClick={handleApproveAndLockBom}

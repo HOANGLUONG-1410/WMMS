@@ -2546,8 +2546,9 @@ export default function ProductionProcessPage() {
             </div>
           </div>
         )}
+      </div>
 
-        {/* MODAL 1: THIẾT LẬP CHIA LÔ & PHÁT HÀNH LỆNH SẢN XUẤT */}
+      {/* MODAL 1: THIẾT LẬP CHIA LÔ & PHÁT HÀNH LỆNH SẢN XUẤT */}
         {isGenerateModalOpen && currentLineItem && (
           <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4 overflow-y-auto">
             <div className="bg-white rounded-2xl max-w-2xl w-full p-6 shadow-2xl space-y-4 my-8">
@@ -2732,47 +2733,50 @@ export default function ProductionProcessPage() {
                   </div>
                 </div>
 
-                {/* Tùy chọn Overdrive */}
-                <div className="p-4 rounded-xl border border-amber-200 bg-amber-50/60 space-y-2.5">
-                  <label className="flex items-start gap-2.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={allowOverdriveInput}
-                      onChange={(e) => setAllowOverdriveInput(e.target.checked)}
-                      className="mt-0.5 w-4 h-4 rounded border-amber-400 text-amber-600"
-                    />
-                    <div className="text-xs">
-                      <span className="font-bold text-amber-900">
-                        Kích hoạt chế độ Chạy trước (Overdrive) để mở khóa sản
-                        xuất ngay
-                      </span>
-                      <p className="text-slate-600 mt-0.5">
-                        {prerequisiteState.isMaterialIssuedToShop
-                          ? "Vật tư đã xuất kho đầy đủ, không cần bật Overdrive."
-                          : "Do chưa xác nhận Xuất kho vật tư ra xưởng, nếu KHÔNG tích chọn mục này, các lô tạo ra sẽ ở trạng thái TẠM KHÓA (LOCKED) cho đến khi mở khóa."}
-                      </p>
-                    </div>
-                  </label>
-
-                  {allowOverdriveInput && (
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">
-                        Lý do giải trình kỹ thuật (bắt buộc):
-                      </label>
-                      <textarea
-                        rows={2}
-                        maxLength={500}
-                        value={overdriveJustificationInput}
-                        onChange={(e) =>
-                          setOverdriveJustificationInput(e.target.value)
-                        }
-                        className="w-full px-3 py-2 border border-amber-300 bg-white rounded-lg text-xs"
-                        placeholder="Nhập lý do chạy trước (tối đa 500 ký tự)..."
-                        required
+                {/* Tùy chọn Overdrive (chỉ hiện khi chưa đủ điều kiện BOM/Xuất kho) */}
+                {(!prerequisiteState.isBomApproved ||
+                  !prerequisiteState.isMaterialIssuedToShop) && (
+                  <div className="p-4 rounded-xl border border-amber-200 bg-amber-50/60 space-y-2.5">
+                    <label className="flex items-start gap-2.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={allowOverdriveInput}
+                        onChange={(e) => setAllowOverdriveInput(e.target.checked)}
+                        className="mt-0.5 w-4 h-4 rounded border-amber-400 text-amber-600"
                       />
-                    </div>
-                  )}
-                </div>
+                      <div className="text-xs">
+                        <span className="font-bold text-amber-900">
+                          Kích hoạt chế độ Chạy trước (Overdrive) để mở khóa sản
+                          xuất ngay
+                        </span>
+                        <p className="text-slate-600 mt-0.5">
+                          Do chưa xác nhận Xuất kho vật tư ra xưởng, nếu KHÔNG
+                          tích chọn mục này, các lô tạo ra sẽ ở trạng thái TẠM
+                          KHÓA (LOCKED) cho đến khi mở khóa.
+                        </p>
+                      </div>
+                    </label>
+
+                    {allowOverdriveInput && (
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">
+                          Lý do giải trình kỹ thuật (bắt buộc):
+                        </label>
+                        <textarea
+                          rows={2}
+                          maxLength={500}
+                          value={overdriveJustificationInput}
+                          onChange={(e) =>
+                            setOverdriveJustificationInput(e.target.value)
+                          }
+                          className="w-full px-3 py-2 border border-amber-300 bg-white rounded-lg text-xs"
+                          placeholder="Nhập lý do chạy trước (tối đa 500 ký tự)..."
+                          required
+                        />
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 <div className="p-3 bg-rose-50 border border-rose-200 rounded-lg text-xs text-rose-800">
                   <strong>Lưu ý quan trọng:</strong> Lệnh sản xuất sau khi phát
@@ -3835,7 +3839,6 @@ export default function ProductionProcessPage() {
             </div>
           </div>
         )}
-      </div>
     </>
   );
 }

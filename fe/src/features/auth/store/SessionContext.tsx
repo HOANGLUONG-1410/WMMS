@@ -26,7 +26,11 @@ export interface LoginResult {
 interface SessionValue {
   currentUser: SessionUser | null;
   isInitializing: boolean;
-  login: (identifier: string, password: string) => Promise<LoginResult>;
+  login: (
+    identifier: string,
+    password: string,
+    rememberMe?: boolean,
+  ) => Promise<LoginResult>;
   logout: () => Promise<void>;
   switchActiveRole: (role: RoleCode) => void;
 }
@@ -140,8 +144,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  const login = useCallback(async (identifier: string, password: string) => {
-    const res = await authApi.login(identifier, password, true);
+  const login = useCallback(
+    async (identifier: string, password: string, rememberMe = false) => {
+      const res = await authApi.login(identifier, password, rememberMe);
     const { accessToken, user } = res.data;
 
     const roles: string[] = user?.roles ?? [];

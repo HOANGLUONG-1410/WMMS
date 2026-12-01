@@ -162,7 +162,7 @@ export default function InventoryStockPage() {
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div>
             <h1 className="text-xl md:text-2xl font-extrabold text-slate-900 tracking-tight">
-              Tồn kho vật tư 3 cấp
+              Kho vật tư
             </h1>
             <p className="text-sm text-slate-500 mt-1">
               Tách bạch chặt chẽ giữa tồn vật lý, tồn đã giữ chỗ (phân bổ) và tồn khả dụng để tránh tính trùng.

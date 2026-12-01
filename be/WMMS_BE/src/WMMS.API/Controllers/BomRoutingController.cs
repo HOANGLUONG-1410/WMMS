@@ -210,7 +210,8 @@ public class BomRoutingController : ControllerBase
     }
 
     /// <summary>
-    /// QT-02 &amp; SC-10: Phê duyệt / Chốt khóa BOM từ trạng thái DRAFT sang READY_FOR_PRODUCTION và ghi Audit Log (GBR-05).
+    /// QT-02, QT-03 &amp; SC-10: Phê duyệt / Chốt khóa BOM từ trạng thái DRAFT sang READY_FOR_PRODUCTION (nếu đủ tồn kho khả dụng)
+    /// hoặc WAITING_FOR_MATERIALS (nếu thiếu vật tư) và ghi Audit Log (GBR-05).
     /// </summary>
     [HttpPatch("{bomId:long}/approve")]
     [Authorize(Roles = BomWriteRoles)]
@@ -218,7 +219,10 @@ public class BomRoutingController : ControllerBase
     {
         long currentUserId = GetCurrentUserId();
         var result = await _bomRoutingService.ApproveBomAsync(bomId, currentUserId);
-        return Ok(ApiResponse<BomDto>.Ok(result, "Đã chốt và phê duyệt định mức BOM sẵn sàng cho sản xuất."));
+        var message = result.BomStatus == Domain.Enums.BomStatusEnum.WAITING_FOR_MATERIALS
+            ? "Đã chốt định mức BOM nhưng tồn kho chưa đủ nguyên vật liệu (Chưa đủ nguyên liệu). Vui lòng sang Đối chiếu tồn kho để giữ chỗ và lập yêu cầu mua hàng."
+            : "Đã chốt và phê duyệt định mức BOM sẵn sàng cho sản xuất.";
+        return Ok(ApiResponse<BomDto>.Ok(result, message));
     }
 
     /// <summary>
