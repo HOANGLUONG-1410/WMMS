@@ -1,4 +1,5 @@
 import { Fragment, useState, type FormEvent } from "react";
+import DateInputDdMmYyyy from "../../../components/ui/DateInputDdMmYyyy";
 import { DEFAULT_INVENTORY_STOCKS } from "../data/defaultInventoryData";
 import type {
   InventoryLedgerFilterDto,
@@ -222,11 +223,10 @@ export default function StockLedgerTable({
             <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1.5">
               Từ ngày
             </label>
-            <input
-              type="date"
+            <DateInputDdMmYyyy
               value={filter.startDate || ""}
-              onChange={(e) =>
-                onChangeFilter({ ...filter, startDate: e.target.value || undefined, page: 1 })
+              onChange={(val) =>
+                onChangeFilter({ ...filter, startDate: val || undefined, page: 1 })
               }
               className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 shadow-2xs"
             />
@@ -238,11 +238,10 @@ export default function StockLedgerTable({
               <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1.5">
                 Đến ngày
               </label>
-              <input
-                type="date"
+              <DateInputDdMmYyyy
                 value={filter.endDate || ""}
-                onChange={(e) =>
-                  onChangeFilter({ ...filter, endDate: e.target.value || undefined, page: 1 })
+                onChange={(val) =>
+                  onChangeFilter({ ...filter, endDate: val || undefined, page: 1 })
                 }
                 className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 shadow-2xs"
               />

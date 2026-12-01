@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import DateInputDdMmYyyy from "../../../components/ui/DateInputDdMmYyyy";
 import { useUpdatePoEta } from "../hooks/usePurchaseOrders";
 import type { SupplierPurchaseOrderDto } from "../types";
 
@@ -99,12 +100,11 @@ export default function UpdateEtaModal({
             <label className="block text-sm font-semibold text-slate-700 mb-1.5">
               Ngày giao dự kiến mới
             </label>
-            <input
-              type="date"
+            <DateInputDdMmYyyy
               min={todayStr}
               value={promisedEtaDate}
-              onChange={(e) => {
-                setPromisedEtaDate(e.target.value);
+              onChange={(val) => {
+                setPromisedEtaDate(val);
                 setErrorMsg("");
               }}
               className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"

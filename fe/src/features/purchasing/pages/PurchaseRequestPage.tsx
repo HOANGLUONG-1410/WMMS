@@ -3,6 +3,8 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { useSession } from "../../auth/store/SessionContext";
 import { ROLES } from "../../../constants/roles";
 import { prStatusLabel } from "../../../lib/statusLabels";
+import { formatDateDdMmYyyy } from "../../../lib/dateFormat";
+import DateInputDdMmYyyy from "../../../components/ui/DateInputDdMmYyyy";
 import { usePurchaseRequests } from "../hooks/usePurchaseRequests";
 import { prStatusBadgeClass } from "../types";
 import PrDetailModal from "../components/PrDetailModal";
@@ -11,11 +13,7 @@ const STATUS_OPTIONS = ["PENDING_APPROVAL", "APPROVED", "REJECTED", "PO_ISSUED"]
 // Nhân viên Thu mua chỉ được xem PR đã duyệt (backend ép quy tắc này).
 const PURCHASING_STATUS_OPTIONS = ["APPROVED", "PO_ISSUED"];
 
-const fmtDate = (v?: string | null) => {
-  if (!v) return "—";
-  const d = new Date(v);
-  return Number.isNaN(d.getTime()) ? v : d.toLocaleDateString("vi-VN");
-};
+const fmtDate = (v?: string | null) => formatDateDdMmYyyy(v) || "—";
 
 export default function PurchaseRequestPage() {
   const navigate = useNavigate();
@@ -158,11 +156,10 @@ export default function PurchaseRequestPage() {
             </div>
             <div>
               <label className="block text-xs font-semibold text-slate-500 mb-1">Từ ngày</label>
-              <input
-                type="date"
+              <DateInputDdMmYyyy
                 value={fromDate}
-                onChange={(e) => {
-                  setFromDate(e.target.value);
+                onChange={(val) => {
+                  setFromDate(val);
                   setPageNumber(1);
                 }}
                 className="px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
@@ -170,11 +167,10 @@ export default function PurchaseRequestPage() {
             </div>
             <div>
               <label className="block text-xs font-semibold text-slate-500 mb-1">Đến ngày</label>
-              <input
-                type="date"
+              <DateInputDdMmYyyy
                 value={toDate}
-                onChange={(e) => {
-                  setToDate(e.target.value);
+                onChange={(val) => {
+                  setToDate(val);
                   setPageNumber(1);
                 }}
                 className="px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"

@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using WMMS.Application.Interfaces.Repositories;
 using WMMS.Domain.Entities.CatalogBom;
@@ -71,6 +72,48 @@ public class BomRepository : IBomRepository
     public async Task<bool> HasBomForOrderItemAsync(long orderItemId)
     {
         return await _context.BomHeaders.AnyAsync(b => b.OrderItemId == orderItemId);
+    }
+
+    /// <summary>
+    /// Kiểm tra dòng đơn hàng có Phiếu yêu cầu mua hàng (PR) đang xử lý (chưa bị từ chối) hay không.
+    /// </summary>
+    public async Task<bool> HasActivePurchaseRequestForOrderItemAsync(long orderItemId)
+    {
+        var activePrJsons = await _context.PurchaseRequestItems
+            .AsNoTracking()
+            .Where(i => i.PurchaseRequest.PrStatus != PrStatusEnum.REJECTED && i.SourceOrderIdsJson != null)
+            .Select(i => i.SourceOrderIdsJson!)
+            .ToListAsync();
+
+        foreach (var json in activePrJsons)
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(json);
+                if (doc.RootElement.ValueKind != JsonValueKind.Array) continue;
+
+                foreach (var el in doc.RootElement.EnumerateArray())
+                {
+                    if (el.ValueKind != JsonValueKind.Object) continue;
+                    foreach (var prop in el.EnumerateObject())
+                    {
+                        if (prop.Name.Equals("OrderItemId", StringComparison.OrdinalIgnoreCase) &&
+                            prop.Value.ValueKind == JsonValueKind.Number &&
+                            prop.Value.TryGetInt64(out var parsedId) &&
+                            parsedId == orderItemId)
+                        {
+                            return true;
+                        }
+                    }
+                }
+            }
+            catch (JsonException)
+            {
+                // Bỏ qua bản ghi JSON không hợp lệ
+            }
+        }
+
+        return false;
     }
 
     public async Task AddAsync(BomHeader bom)

@@ -30,6 +30,7 @@ const ORDER_LIFECYCLE: Record<string, string> = {
 };
 
 const BOM_STATUS: Record<string, string> = {
+  NOT_CREATED: "Chưa tạo BOM",
   PENDING_BOM: "Chờ thiết lập định mức",
   BOM_DRAFT: "Bản nháp định mức",
   DRAFT: "Bản nháp định mức",

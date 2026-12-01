@@ -235,8 +235,8 @@ export default function BomBuilderPage() {
             </div>
             <h1 className="text-xl md:text-2xl font-extrabold text-slate-900 tracking-tight mt-2">
               {selectedItem
-                ? `Lập BOM & Quy trình SX: ${selectedItem.productSku}`
-                : "Lập BOM & Quy trình sản xuất"}
+                ? `BOM & Quy trình SX: ${selectedItem.productSku}`
+                : "BOM & Quy trình sản xuất"}
             </h1>
           </div>
 

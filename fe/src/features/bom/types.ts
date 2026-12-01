@@ -47,6 +47,7 @@ export interface BomDto {
   updatedAt?: string | null;
   hasMaterialShortage?: boolean;
   shortageMaterialsCount?: number;
+  hasActivePurchaseRequest?: boolean;
   bomDetails: BomDetailDto[];
   routingStages: RoutingStageDto[];
 }

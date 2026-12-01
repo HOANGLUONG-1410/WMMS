@@ -54,6 +54,7 @@ export default function ProductBomModal({
   } = useOrderItemBom(isOpen ? orderItemId : 0);
 
   const excelInputRef = useRef<HTMLInputElement | null>(null);
+  const scrapSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const calculateDemandMutation = useCalculateDemand();
   const saveBomMutation = useSaveBomDraft();
   const approveBomMutation = useApproveBom();
@@ -95,12 +96,19 @@ export default function ProductBomModal({
     bomStatus === "LOCKED" ||
     lineItem?.itemStatus === "IN_PROD" ||
     lineItem?.itemStatus === "DONE";
-
-  const isReadOnlyBom = isLockedForProduction || !canEditBom;
+  const isWaitingForMaterials =
+    bomStatus === "WAITING_FOR_MATERIALS" || bomStatus === "WAITING_MAT";
+  const hasActivePurchaseRequest = Boolean(serverBom?.hasActivePurchaseRequest);
+  const isReadOnlyBom = isLockedForProduction || hasActivePurchaseRequest || !canEditBom;
 
   useEffect(() => {
     if (!isOpen || !lineItem) return;
     setToastBanner(null);
+    return () => {
+      if (scrapSaveTimerRef.current) {
+        clearTimeout(scrapSaveTimerRef.current);
+      }
+    };
   }, [isOpen, lineItem?.orderItemId]);
 
   useEffect(() => {
@@ -263,72 +271,20 @@ export default function ProductBomModal({
     }
   };
 
-  const handleScrapRateChange = async (valueStr: string) => {
-    const parsed = parseFloat(valueStr);
-    const nextRate = Number.isNaN(parsed) ? 0 : parsed;
-    setScrapRate(nextRate);
+  const persistBomDraft = async (
+    itemsToSave: BomDetailDto[],
+    rateToSave: number,
+    stagesToSave: RoutingStageDto[],
+    options?: {
+      silent?: boolean;
+      rethrow?: boolean;
+      successMessage?: string;
+    },
+  ): Promise<number | null> => {
+    if (isReadOnlyBom || itemsToSave.length === 0) return activeBomId;
+    if (rateToSave < 3 || rateToSave > 15) return activeBomId;
 
-    if (nextRate >= 3 && nextRate <= 15 && bomItems.length > 0) {
-      await syncCalculateDemandWithServer(nextRate, bomItems, lineItem.orderedQty);
-    }
-  };
-
-  const handleSelectVisualModel = (
-    model: VisualModelOption,
-    inheritedRouting?: RoutingStageDto[],
-    inheritedDetails?: BomDetailDto[],
-    inheritedScrapRate?: number,
-  ) => {
-    const nextRate = inheritedScrapRate || model.defaultScrapRate || 3.5;
-    setScrapRate(nextRate);
-    if (inheritedRouting && inheritedRouting.length > 0) {
-      setRoutingStages(inheritedRouting);
-    }
-    if (inheritedDetails && inheritedDetails.length > 0) {
-      setBomItems(inheritedDetails);
-      syncCalculateDemandWithServer(nextRate, inheritedDetails, lineItem.orderedQty);
-    }
-    setToastBanner({
-      type: "success",
-      text: `Đã kế thừa định mức BOM từ mẫu sản phẩm ${model.sku}. Nhấn "Lưu BOM nháp" để lưu.`,
-    });
-  };
-
-  const handleSaveMaterialItem = (item: BomDetailDto) => {
-    setBomItems((prev) => {
-      const exists = prev.some((x) => x.bomDetailId === item.bomDetailId);
-      const nextList = exists
-        ? prev.map((x) => (x.bomDetailId === item.bomDetailId ? item : x))
-        : [...prev, item];
-      syncCalculateDemandWithServer(scrapRate, nextList, lineItem.orderedQty);
-      return nextList;
-    });
-    setToastBanner({
-      type: "success",
-      text: editingMaterialItem
-        ? `Đã cập nhật định mức vật tư ${item.materialCode}.`
-        : `Đã thêm vật tư ${item.materialCode} vào bảng BOM.`,
-    });
-  };
-
-  const handleDeleteMaterialItem = (bomDetailId: number, materialCode: string) => {
-    setBomItems((prev) => prev.filter((x) => x.bomDetailId !== bomDetailId));
-    setToastBanner({
-      type: "info",
-      text: `Đã xóa dòng vật tư ${materialCode} khỏi bảng định mức.`,
-    });
-  };
-
-  const handleSaveDraftAndReconcile = async () => {
-    if (bomItems.length === 0) {
-      setToastBanner({
-        type: "error",
-        text: "Bảng BOM phải có ít nhất 1 nguyên vật liệu trước khi lưu (vui lòng thêm vật tư hoặc Nhập BOM Excel).",
-      });
-      return;
-    }
-
-    const detailsPayload = bomItems.map((item) => ({
+    const detailsPayload = itemsToSave.map((item) => ({
       materialId: item.materialId,
       netQtyPerUnit: item.netQtyPerUnit,
       subAssemblyName: item.subAssemblyName || null,
@@ -342,21 +298,23 @@ export default function ProductBomModal({
         createPayload: {
           orderItemId: lineItem.orderItemId,
           productId: lineItem.productId,
-          scrapRatePercent: scrapRate,
+          scrapRatePercent: rateToSave,
           details: detailsPayload,
-          customRoutingStages: routingStages,
+          customRoutingStages: stagesToSave,
         },
         updatePayload: {
-          scrapRatePercent: scrapRate,
+          scrapRatePercent: rateToSave,
           details: detailsPayload,
-          customRoutingStages: routingStages,
+          customRoutingStages: stagesToSave,
         },
       });
 
+      let savedId = activeBomId;
       if (res?.data) {
+        savedId = res.data.bomId;
         setActiveBomId(res.data.bomId);
         setBomItems(res.data.bomDetails || []);
-        setBomStatus(res.data.bomStatusText || "DRAFT");
+        setBomStatus(res.data.bomStatusText || String(res.data.bomStatus || "DRAFT"));
         setLastSaved(
           new Date().toLocaleTimeString("vi-VN", {
             hour: "2-digit",
@@ -368,12 +326,16 @@ export default function ProductBomModal({
       await refetchOrderItemBom();
       onSaved();
 
-      setToastBanner({
-        type: "success",
-        text:
-          res?.message ||
-          "Đã lưu BOM và đối soát tồn kho xuống cơ sở dữ liệu thành công!",
-      });
+      if (!options?.silent) {
+        setToastBanner({
+          type: "success",
+          text:
+            options?.successMessage ||
+            res?.message ||
+            "Đã tự động lưu bản nháp BOM xuống cơ sở dữ liệu!",
+        });
+      }
+      return savedId;
     } catch (err) {
       let msg = "Không thể lưu BOM xuống máy chủ. Vui lòng kiểm tra lại dữ liệu.";
       if (isAxiosError(err)) {
@@ -383,22 +345,126 @@ export default function ProductBomModal({
         type: "error",
         text: msg,
       });
+      if (options?.rethrow) {
+        throw err;
+      }
+      return null;
     }
   };
 
-  const handleApproveAndLockBom = async () => {
-    if (!activeBomId || activeBomId <= 0) {
+  const handleScrapRateChange = async (valueStr: string) => {
+    const parsed = parseFloat(valueStr);
+    const nextRate = Number.isNaN(parsed) ? 0 : parsed;
+    setScrapRate(nextRate);
+
+    if (scrapSaveTimerRef.current) {
+      clearTimeout(scrapSaveTimerRef.current);
+    }
+
+    if (nextRate >= 3 && nextRate <= 15 && bomItems.length > 0) {
+      await syncCalculateDemandWithServer(nextRate, bomItems, lineItem.orderedQty);
+      scrapSaveTimerRef.current = setTimeout(() => {
+        void persistBomDraft(bomItems, nextRate, routingStages, {
+          successMessage: `Đã tự động lưu tỷ lệ hao hụt ${nextRate}% xuống bản nháp.`,
+        });
+      }, 500);
+    }
+  };
+
+  const handleSelectVisualModel = async (
+    model: VisualModelOption,
+    inheritedRouting?: RoutingStageDto[],
+    inheritedDetails?: BomDetailDto[],
+    inheritedScrapRate?: number,
+  ) => {
+    const nextRate = inheritedScrapRate || model.defaultScrapRate || 3.5;
+    const nextStages =
+      inheritedRouting && inheritedRouting.length > 0 ? inheritedRouting : routingStages;
+    setScrapRate(nextRate);
+    if (inheritedRouting && inheritedRouting.length > 0) {
+      setRoutingStages(inheritedRouting);
+    }
+    if (inheritedDetails && inheritedDetails.length > 0) {
+      setBomItems(inheritedDetails);
+      await syncCalculateDemandWithServer(nextRate, inheritedDetails, lineItem.orderedQty);
+      await persistBomDraft(inheritedDetails, nextRate, nextStages, {
+        successMessage: `Đã kế thừa và tự động lưu định mức BOM từ mẫu ${model.sku}.`,
+      });
+    }
+  };
+
+  const handleSaveMaterialItem = async (item: BomDetailDto) => {
+    const exists = bomItems.some((x) => x.bomDetailId === item.bomDetailId);
+    const nextList = exists
+      ? bomItems.map((x) => (x.bomDetailId === item.bomDetailId ? item : x))
+      : [...bomItems, item];
+    setBomItems(nextList);
+    await syncCalculateDemandWithServer(scrapRate, nextList, lineItem.orderedQty);
+    await persistBomDraft(nextList, scrapRate, routingStages, {
+      successMessage: editingMaterialItem
+        ? `Đã cập nhật và tự động lưu định mức vật tư ${item.materialCode}.`
+        : `Đã thêm và tự động lưu vật tư ${item.materialCode} vào bản nháp BOM.`,
+    });
+  };
+
+  const handleDeleteMaterialItem = async (bomDetailId: number, materialCode: string) => {
+    const nextList = bomItems.filter((x) => x.bomDetailId !== bomDetailId);
+    setBomItems(nextList);
+    if (nextList.length > 0) {
+      await persistBomDraft(nextList, scrapRate, routingStages, {
+        successMessage: `Đã xóa vật tư ${materialCode} và tự động cập nhật bản nháp BOM.`,
+      });
+    } else {
+      setToastBanner({
+        type: "info",
+        text: `Đã xóa dòng vật tư ${materialCode} khỏi bảng định mức.`,
+      });
+    }
+  };
+
+  const handleSaveDraftAndReconcile = async () => {
+    if (bomItems.length === 0) {
       setToastBanner({
         type: "error",
-        text: "Vui lòng nhấn 'Lưu BOM nháp' trước khi Phê duyệt & Khóa.",
+        text: "Bảng BOM phải có ít nhất 1 nguyên vật liệu trước khi lưu (vui lòng thêm vật tư hoặc Nhập BOM Excel).",
+      });
+      return;
+    }
+
+    await persistBomDraft(bomItems, scrapRate, routingStages, {
+      successMessage: "Đã lưu BOM và đối soát tồn kho xuống cơ sở dữ liệu thành công!",
+    });
+  };
+
+  const handleApproveAndLockBom = async () => {
+    if (bomItems.length === 0) {
+      setToastBanner({
+        type: "error",
+        text: "Bảng BOM phải có ít nhất 1 nguyên vật liệu trước khi Phê duyệt & Khóa.",
       });
       return;
     }
 
     try {
-      const res = await approveBomMutation.mutateAsync(activeBomId);
+      // Luôn tự động lưu toàn bộ chỉnh sửa mới nhất xuống DB trước khi Phê duyệt & Khóa BOM
+      const savedBomId = await persistBomDraft(bomItems, scrapRate, routingStages, {
+        silent: true,
+        rethrow: true,
+      });
+
+      const targetBomId = savedBomId || activeBomId;
+      if (!targetBomId || targetBomId <= 0) {
+        setToastBanner({
+          type: "error",
+          text: "Không thể lưu bản nháp BOM trước khi Phê duyệt & Khóa.",
+        });
+        return;
+      }
+
+      const res = await approveBomMutation.mutateAsync(targetBomId);
+      const nextStatus = res?.data?.bomStatusText || "READY_FOR_PRODUCTION";
       if (res?.data) {
-        setBomStatus(res.data.bomStatusText || "READY_FOR_PRODUCTION");
+        setBomStatus(nextStatus);
         setLastSaved(
           new Date().toLocaleTimeString("vi-VN", {
             hour: "2-digit",
@@ -409,10 +475,12 @@ export default function ProductBomModal({
       await refetchOrderItemBom();
       onSaved();
       setToastBanner({
-        type: "success",
+        type: nextStatus === "WAITING_FOR_MATERIALS" ? "info" : "success",
         text:
           res?.message ||
-          `Đã phê duyệt và khóa BOM #${activeBomId} sang trạng thái Sẵn sàng sản xuất!`,
+          (nextStatus === "WAITING_FOR_MATERIALS"
+            ? `Đã tự động lưu và chốt BOM #${targetBomId} nhưng tồn kho chưa đủ nguyên vật liệu. Vui lòng sang Đối chiếu tồn kho & Khóa vật tư để lập yêu cầu mua hàng.`
+            : `Đã tự động lưu thay đổi, phê duyệt và khóa BOM #${targetBomId} sang trạng thái Sẵn sàng sản xuất!`),
       });
     } catch (err) {
       let msg = "Phê duyệt BOM thất bại.";
@@ -495,9 +563,8 @@ export default function ProductBomModal({
     setInlineStagingRows(null);
     setInlineStagingMeta(null);
     await syncCalculateDemandWithServer(scrapRate, mappedDetails, lineItem.orderedQty);
-    setToastBanner({
-      type: "success",
-      text: `${sourceInfo} Vui lòng kiểm tra lại và nhấn "${activeBomId ? "Lưu bản nháp & Đối chiếu" : "Lưu BOM nháp mới"}" để lưu.`,
+    await persistBomDraft(mappedDetails, scrapRate, routingStages, {
+      successMessage: `${sourceInfo} Đã tự động lưu vào bản nháp BOM.`,
     });
   };
 
@@ -649,18 +716,22 @@ export default function ProductBomModal({
                 className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 text-xs font-bold uppercase rounded-full border ${
                   isLockedForProduction
                     ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                    : bomStatus === "NOT_CREATED"
-                      ? "bg-slate-100 text-slate-700 border-slate-200"
-                      : "bg-amber-50 text-amber-800 border-amber-200"
+                    : isWaitingForMaterials
+                      ? "bg-rose-50 text-rose-700 border-rose-200"
+                      : bomStatus === "NOT_CREATED"
+                        ? "bg-slate-100 text-slate-700 border-slate-200"
+                        : "bg-amber-50 text-amber-800 border-amber-200"
                 }`}
               >
                 <span
                   className={`w-1.5 h-1.5 rounded-full ${
                     isLockedForProduction
                       ? "bg-emerald-500"
-                      : bomStatus === "NOT_CREATED"
-                        ? "bg-slate-500"
-                        : "bg-amber-500"
+                      : isWaitingForMaterials
+                        ? "bg-rose-500"
+                        : bomStatus === "NOT_CREATED"
+                          ? "bg-slate-500"
+                          : "bg-amber-500"
                   }`}
                 />
                 {activeBomId ? `BOM #${activeBomId} • ` : ""}
@@ -727,6 +798,16 @@ export default function ProductBomModal({
               </button>
             </div>
           )}
+
+          {hasActivePurchaseRequest ? (
+            <div className="px-4 py-3 rounded-lg border border-amber-300 bg-amber-50 text-amber-900 text-sm font-medium">
+              Định mức BOM hiện đang bị khóa chỉnh sửa do đã có <strong>Phiếu yêu cầu mua hàng (PR)</strong> đang chờ duyệt hoặc đang xử lý. Chỉ có thể sửa lại BOM sau khi phiếu PR bị từ chối.
+            </div>
+          ) : isWaitingForMaterials ? (
+            <div className="px-4 py-3 rounded-lg border border-rose-200 bg-rose-50 text-rose-800 text-sm font-medium">
+              Định mức BOM đã được chốt nhưng tồn kho hiện tại <strong>chưa đủ nguyên vật liệu</strong>. Vui lòng chuyển sang bước <strong>Đối chiếu tồn kho &amp; Khóa vật tư</strong> để giữ chỗ phần có sẵn và lập yêu cầu mua hàng bổ sung.
+            </div>
+          ) : null}
 
           {/* Scrap Rate & Action Toolbar */}
           <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
@@ -1027,7 +1108,7 @@ export default function ProductBomModal({
                 <thead>
                   <tr className="border-b border-slate-200 text-xs font-bold uppercase tracking-wider text-slate-500 bg-[#F8FAFC]">
                     <th className="py-3 px-4 min-w-[230px]">Nguyên vật liệu</th>
-                    <th className="py-3 px-4 min-w-[230px]">Chi tiết &amp; Kích thước phôi</th>
+                    <th className="py-3 px-4 min-w-[300px]">Chi tiết &amp; Kích thước phôi</th>
                     <th className="py-3 px-3 min-w-[120px]">Định mức / SP</th>
                     <th className="py-3 px-4 min-w-[250px]">Tổng nhu cầu &amp; Tồn kho</th>
                     <th className="py-3 px-4 text-right min-w-[110px]">Thao tác</th>
@@ -1066,16 +1147,35 @@ export default function ProductBomModal({
                         scrapRate,
                       );
 
-                      // Tách tên chi tiết & ghi chú phụ nếu note đang theo mẫu "[Cụm] Chi tiết: tên (kích thước) - ghi chú"
+                      // Tách cụm BTP, tên chi tiết, kích thước phôi & ghi chú để trình bày rõ ràng theo từng dòng
+                      let resolvedSubAssembly: string | null = item.subAssemblyName?.trim() || null;
                       let parsedPartName: string | null = null;
-                      let cleanNote: string | null = item.notes || null;
-                      if (item.notes && item.componentDimensionSpec) {
-                        const match = item.notes.match(
-                          /^\[[^\]]+\]\s*Chi tiết:\s*([^(]+)\([^)]*\)\s*(?:-\s*(.+))?$/i,
+                      let resolvedDimSpec: string | null = item.componentDimensionSpec?.trim() || null;
+                      let cleanNote: string | null = item.notes?.trim() || null;
+
+                      if (cleanNote) {
+                        const workshopMatch = cleanNote.match(
+                          /^\[([^\]]+)\]\s*Chi tiết:\s*(.+?)\s*\(((?:[^()]+|\([^()]*\))*)\)\s*(?:-\s*(.+))?$/i,
                         );
-                        if (match) {
-                          parsedPartName = match[1]?.trim() || null;
-                          cleanNote = match[2]?.trim() || null;
+                        if (workshopMatch) {
+                          resolvedSubAssembly = resolvedSubAssembly || workshopMatch[1]?.trim() || null;
+                          parsedPartName = workshopMatch[2]?.trim() || null;
+                          resolvedDimSpec = resolvedDimSpec || workshopMatch[3]?.trim() || null;
+                          cleanNote = workshopMatch[4]?.trim() || null;
+                        } else {
+                          const bracketMatch = cleanNote.match(/^\[([^\]]+)\]\s*(.+)$/);
+                          if (bracketMatch) {
+                            resolvedSubAssembly = resolvedSubAssembly || bracketMatch[1]?.trim() || null;
+                            const restText = bracketMatch[2]?.trim() || "";
+                            if (resolvedDimSpec && restText === resolvedDimSpec) {
+                              cleanNote = null;
+                            } else if (!resolvedDimSpec && /\d+\s*[xX×*]\s*\d+/.test(restText)) {
+                              resolvedDimSpec = restText;
+                              cleanNote = null;
+                            } else {
+                              cleanNote = restText || null;
+                            }
+                          }
                         }
                       }
 
@@ -1110,41 +1210,40 @@ export default function ProductBomModal({
                           </td>
 
                           {/* 2. Chi tiết & Kích thước phôi */}
-                          <td className="py-3.5 px-4">
-                            {item.subAssemblyName ||
+                          <td className="py-3.5 px-4 max-w-[440px]">
+                            {resolvedSubAssembly ||
                             parsedPartName ||
-                            item.componentDimensionSpec ||
+                            resolvedDimSpec ||
                             cleanNote ? (
-                              <div className="space-y-1.5">
-                                {(item.subAssemblyName || parsedPartName) && (
-                                  <div className="flex flex-wrap items-center gap-1.5">
-                                    {item.subAssemblyName && (
-                                      <span className="px-2 py-0.5 text-xs font-semibold rounded bg-amber-50 text-amber-800 border border-amber-200">
-                                        {item.subAssemblyName}
-                                      </span>
-                                    )}
-                                    {parsedPartName && (
-                                      <span className="text-xs font-bold text-slate-800">
-                                        {parsedPartName}
-                                      </span>
-                                    )}
+                              <div className="space-y-1.5 leading-snug">
+                                {resolvedSubAssembly && (
+                                  <div>
+                                    <span className="inline-block px-2.5 py-0.5 text-xs font-bold rounded-md bg-amber-50 text-amber-800 border border-amber-200">
+                                      {resolvedSubAssembly}
+                                    </span>
                                   </div>
                                 )}
-                                {item.componentDimensionSpec && (
+                                {parsedPartName && (
+                                  <div className="text-sm font-bold text-slate-900">
+                                    Chi tiết: {parsedPartName}
+                                  </div>
+                                )}
+                                {resolvedDimSpec && (
                                   <div>
-                                    <span className="inline-block font-mono text-xs font-semibold text-blue-700 bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
-                                      {item.componentDimensionSpec}
+                                    <span className="inline-block font-mono text-[13px] font-semibold text-blue-700 bg-blue-50 px-2.5 py-1 rounded-md border border-blue-200">
+                                      {resolvedDimSpec}
                                     </span>
                                   </div>
                                 )}
                                 {cleanNote && (
-                                  <div className="text-xs text-slate-500">
-                                    Ghi chú: {cleanNote}
+                                  <div className="text-sm text-slate-800 leading-relaxed whitespace-pre-line break-words">
+                                    <span className="font-bold text-slate-900">Ghi chú:</span>{" "}
+                                    <span className="font-medium">{cleanNote}</span>
                                   </div>
                                 )}
                               </div>
                             ) : (
-                              <span className="text-xs text-slate-400 italic">—</span>
+                              <span className="text-sm text-slate-400 italic">—</span>
                             )}
                           </td>
 
@@ -1192,7 +1291,11 @@ export default function ProductBomModal({
                           <td className="py-3.5 px-4 text-right whitespace-nowrap">
                             {isReadOnlyBom ? (
                               <span className="inline-flex items-center px-2.5 py-1 text-xs font-semibold text-slate-500 bg-slate-100 border border-slate-200 rounded-md">
-                                {isLockedForProduction ? "Đã khóa BOM" : "Chỉ xem"}
+                                {hasActivePurchaseRequest
+                                  ? "Đã khóa (Đang có PR)"
+                                  : isLockedForProduction
+                                    ? "Đã khóa BOM"
+                                    : "Chỉ xem"}
                               </span>
                             ) : (
                               <div className="inline-flex items-center gap-1.5">

@@ -9,6 +9,7 @@ import { resolveBackendAssetUrl } from '../../../constants/env';
 import { useWmms } from '../../auth/hooks/WmmsContext';
 import { useSession } from '../../auth/store/SessionContext';
 import { bomStatusLabel, lifecycleStatusLabel } from '../../../lib/statusLabels';
+import { formatDateDdMmYyyy } from '../../../lib/dateFormat';
 import { productionApi } from '../../production/api/productionApi';
 import { useOrderSpaceDetail } from '../hooks/useOrderSpaceDetail';
 import type { OrderSpaceLineItemForBom } from '../../bom/types';
@@ -395,9 +396,7 @@ export default function OrderSpaceDetailPage() {
               <span>
                 Ngày tiếp nhận:{' '}
                 <strong className="text-slate-900">
-                  {spaceDetail?.orderDate
-                    ? new Date(spaceDetail.orderDate).toLocaleDateString('vi-VN')
-                    : '—'}
+                  {formatDateDdMmYyyy(spaceDetail?.orderDate || fallbackSpace?.orderDate) || '—'}
                 </strong>
               </span>
               <span className="text-slate-300">|</span>
@@ -411,9 +410,7 @@ export default function OrderSpaceDetailPage() {
                       : 'text-slate-900'
                   }
                 >
-                  {spaceDetail?.etdDate
-                    ? new Date(spaceDetail.etdDate).toLocaleDateString('vi-VN')
-                    : fallbackSpace?.etdDate || '—'}{' '}
+                  {formatDateDdMmYyyy(spaceDetail?.etdDate || fallbackSpace?.etdDate) || '—'}{' '}
                   ({spaceDetail?.daysRemaining ?? fallbackSpace?.daysRemaining ?? 0} ngày)
                 </strong>
               </span>
@@ -469,13 +466,13 @@ export default function OrderSpaceDetailPage() {
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
             <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-xs">
               <div className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                TỔNG SỐ LƯỢNG ĐẶT
+                TỔNG SỐ SẢN PHẨM
               </div>
               <div className="text-2xl font-extrabold text-slate-900 mt-2">
                 {spaceDetail?.totalOrderedUnits ?? fallbackSpace?.totalOrderedUnits ?? 0} cái
               </div>
               <div className="text-xs text-slate-500 mt-1">
-                {spaceDetail?.totalOrderedSubtitle || `${lineItems.length} dòng sản phẩm`}
+                Tổng số sản phẩm cần sản xuất trong đơn
               </div>
             </div>
 
@@ -515,7 +512,7 @@ export default function OrderSpaceDetailPage() {
                 TIẾN ĐỘ XƯỞNG
               </div>
               <div className="text-2xl font-extrabold text-slate-900 mt-2">
-                Hoàn thành {spaceDetail?.floorProgressPct ?? 0}%
+                {spaceDetail?.floorProgressPct ?? 0}%
               </div>
               <div className="text-xs text-slate-500 mt-1">
                 {spaceDetail?.floorProgressSubtitle || 'Tiến độ sản xuất tại xưởng'}

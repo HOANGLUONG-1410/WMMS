@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { isAxiosError } from "axios";
+import DateInputDdMmYyyy from "../../../components/ui/DateInputDdMmYyyy";
 import { ROLES } from "../../../constants/roles";
 import { useSession } from "../../auth/store/SessionContext";
 import {
@@ -211,10 +212,9 @@ export default function AnalyticsReportsPage() {
           <label className="block text-xs font-bold text-slate-600 mb-1">
             Từ ngày
           </label>
-          <input
-            type="date"
+          <DateInputDdMmYyyy
             value={fromDate}
-            onChange={(e) => setFromDate(e.target.value)}
+            onChange={(val) => setFromDate(val)}
             className="px-3 py-1.5 border border-slate-300 rounded-lg text-sm"
           />
         </div>
@@ -222,10 +222,9 @@ export default function AnalyticsReportsPage() {
           <label className="block text-xs font-bold text-slate-600 mb-1">
             Đến ngày
           </label>
-          <input
-            type="date"
+          <DateInputDdMmYyyy
             value={toDate}
-            onChange={(e) => setToDate(e.target.value)}
+            onChange={(val) => setToDate(val)}
             className="px-3 py-1.5 border border-slate-300 rounded-lg text-sm"
           />
         </div>
