@@ -511,7 +511,7 @@ export default function WmmsSidebar({
             heading: "BÁO CÁO & TỒN KHO",
             items: [
               { icon: Icons.reports, label: "Báo cáo sản xuất & KCS", path: "/analytics/reports" },
-              { icon: Icons.inventory, label: "Tồn kho vật tư 3 cấp", path: "/inventory/stock" },
+              { icon: Icons.inventory, label: "Kho vật tư", path: "/inventory/stock" },
               { icon: Icons.audit, label: "Yêu cầu mua hàng", path: "/purchasing/requisitions" },
             ],
           },
@@ -540,7 +540,7 @@ export default function WmmsSidebar({
           {
             heading: "TỒN KHO & MUA HÀNG",
             items: [
-              { icon: Icons.inventory, label: "Tồn kho vật tư 3 cấp", path: "/inventory/stock" },
+              { icon: Icons.inventory, label: "Kho vật tư", path: "/inventory/stock" },
               { icon: Icons.purchasing, label: "Đơn đặt hàng", path: "/purchasing/orders" },
               { icon: Icons.audit, label: "Yêu cầu mua hàng", path: "/purchasing/requisitions" },
             ],
@@ -599,9 +599,9 @@ export default function WmmsSidebar({
             ],
           },
           {
-            heading: "KHO & TỒN KHO",
+            heading: "KHO",
             items: [
-              { icon: Icons.inventory, label: "Tồn kho vật tư 3 cấp", path: "/inventory/stock" },
+              { icon: Icons.inventory, label: "Kho vật tư", path: "/inventory/stock" },
             ],
           },
         ];
@@ -611,7 +611,7 @@ export default function WmmsSidebar({
           {
             heading: "NGHIỆP VỤ KHO",
             items: [
-              { icon: Icons.inventory, label: "Tồn kho vật tư 3 cấp", path: "/inventory/stock" },
+              { icon: Icons.inventory, label: "Kho vật tư", path: "/inventory/stock" },
               { icon: Icons.orders, label: "Nhập kho & xác nhận", path: "/warehouse/receipts" },
               { icon: Icons.space, label: "Xuất kho & bàn giao", path: "/warehouse/issues" },
             ],

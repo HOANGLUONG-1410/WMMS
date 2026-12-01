@@ -371,19 +371,26 @@ public class MrpAllocationService : IMrpAllocationService
             .Where(a => a.AllocationStatus == AllocationStatusEnum.RESERVED && a.ReservedQty > 0m)
             .ToList();
 
-        if (activeReserved.Count == 0)
+        // Chỉ giải phóng các dòng giữ chỗ thuộc sản phẩm CHƯA xuất kho và CHƯA vào sản xuất (IN_PROD/DONE),
+        // bỏ qua các sản phẩm đã hoàn thành hoặc đang chạy xưởng để không làm khóa chết nút hủy giữ chỗ của cả Space.
+        var releasableReserved = activeReserved
+            .Where(a =>
+                a.IssuedQty <= 0m &&
+                (a.OrderItem == null || a.OrderItem.Status is not (OrderItemStatusEnum.IN_PROD or OrderItemStatusEnum.DONE)))
+            .ToList();
+
+        if (releasableReserved.Count == 0)
         {
+            if (activeReserved.Count > 0)
+            {
+                throw AppException.Conflict(
+                    "Không thể giải phóng vật tư giữ chỗ vì các sản phẩm đang giữ chỗ đều đã xuất kho hoặc đã vào sản xuất/hoàn thành.",
+                    MessageCodes.Msg08DuplicateConflict);
+            }
             return new List<MaterialOrderAllocationDto>();
         }
 
-        if (activeReserved.Any(a => a.OrderItem != null && a.OrderItem.Status is OrderItemStatusEnum.IN_PROD or OrderItemStatusEnum.DONE))
-        {
-            throw AppException.Conflict(
-                "Không thể giải phóng vật tư giữ chỗ vì đơn hàng đã vào sản xuất hoặc đã hoàn thành.",
-                MessageCodes.Msg08DuplicateConflict);
-        }
-
-        var materialIds = activeReserved.Select(a => a.MaterialId).Distinct().ToList();
+        var materialIds = releasableReserved.Select(a => a.MaterialId).Distinct().ToList();
         var stockMap = await _materialStockRepository.GetByMaterialIdsAsync(materialIds, cancellationToken);
         var now = DateTime.UtcNow;
         var releasedDtos = new List<MaterialOrderAllocationDto>();
@@ -392,7 +399,7 @@ public class MrpAllocationService : IMrpAllocationService
         try
         {
             var affectedOrderItems = new HashSet<OrderItem>();
-            foreach (var alloc in activeReserved)
+            foreach (var alloc in releasableReserved)
             {
                 var qtyToRelease = alloc.ReservedQty;
                 if (stockMap.TryGetValue(alloc.MaterialId, out var stock))

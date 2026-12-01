@@ -40,7 +40,11 @@ export function useApprovePr() {
   return useMutation({
     mutationFn: ({ id, notes }: { id: number; notes?: string }) =>
       purchaseRequestApi.approve(id, notes),
-    onSettled: () => qc.invalidateQueries({ queryKey: [KEY] }),
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: [KEY] });
+      qc.invalidateQueries({ queryKey: ["bom"] });
+      qc.invalidateQueries({ queryKey: ["order-space-detail"] });
+    },
   });
 }
 
@@ -50,6 +54,10 @@ export function useRejectPr() {
   return useMutation({
     mutationFn: ({ id, reason }: { id: number; reason: string }) =>
       purchaseRequestApi.reject(id, reason),
-    onSettled: () => qc.invalidateQueries({ queryKey: [KEY] }),
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: [KEY] });
+      qc.invalidateQueries({ queryKey: ["bom"] });
+      qc.invalidateQueries({ queryKey: ["order-space-detail"] });
+    },
   });
 }

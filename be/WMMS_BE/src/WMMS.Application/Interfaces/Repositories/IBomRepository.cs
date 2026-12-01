@@ -20,7 +20,11 @@ public interface IBomRepository
     /// <summary>BR-001: Kiểm tra dòng đơn hàng đã có BOM chưa để tránh tạo trùng lặp.</summary>
     Task<bool> HasBomForOrderItemAsync(long orderItemId);
 
-    /// <summary>Kiểm tra dòng đơn hàng có Phiếu yêu cầu mua hàng (PR) đang mở (PENDING_APPROVAL/APPROVED/ORDERED) hay không.</summary>
+    /// <summary>
+    /// Kiểm tra dòng sản phẩm đơn hàng (OrderItemId) có đang nằm trong bất kỳ Phiếu yêu cầu mua hàng (PR) đang mở nào
+    /// (<c>PENDING_APPROVAL</c>, <c>APPROVED</c>, <c>PO_ISSUED</c>) hay không (loại trừ PR đã bị <c>REJECTED</c>).
+    /// Dùng để khóa chỉnh sửa/duyệt lại BOM sau khi đã gửi yêu cầu mua hàng và tự động mở lại nếu PR bị từ chối.
+    /// </summary>
     Task<bool> HasActivePurchaseRequestForOrderItemAsync(long orderItemId);
 
     /// <summary>Thêm mới bản ghi đầu phiếu BOM (BomHeader).</summary>
