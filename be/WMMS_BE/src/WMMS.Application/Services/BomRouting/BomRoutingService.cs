@@ -230,7 +230,7 @@ public class BomRoutingService : IBomRoutingService
             var domainStages = orderedStages.Select(s => new RoutingStage
             {
                 StageSequence = s.StageSequence,
-                StageName = s.StageName.Trim(),
+                StageName = NormalizeStageName(s.StageSequence, s.StageName),
                 IsHoldPoint = s.IsHoldPoint
             }).ToList();
 
@@ -398,16 +398,22 @@ public class BomRoutingService : IBomRoutingService
 
             await _bomRepository.AddDetailsAsync(details);
 
-            // Handle Custom Dynamic Routing (QT-02: cho phép custom thứ tự công đoạn + IsHoldPoint)
+            // Handle Custom Dynamic Routing (QT-02 / UC-37):
+            // Chỉ khởi tạo RoutingTemplate từ payload BOM khi sản phẩm CHƯA có quy trình động active trong DB.
+            // Nếu sản phẩm đã có quy trình động (đã được cấu hình qua PUT /api/v1/bom/routing/{productId}), tuyệt đối không ghi đè bằng state cũ từ màn BOM.
             if (request.CustomRoutingStages != null && request.CustomRoutingStages.Any())
             {
-                var stages = request.CustomRoutingStages.Select(s => new RoutingStage
+                var existingRouting = await _routingRepository.GetActiveRoutingByProductIdAsync(request.ProductId);
+                if (existingRouting == null || !existingRouting.RoutingStages.Any())
                 {
-                    StageSequence = s.StageSequence,
-                    StageName = s.StageName,
-                    IsHoldPoint = s.IsHoldPoint
-                });
-                await _routingRepository.SaveCustomRoutingAsync(request.ProductId, stages);
+                    var stages = request.CustomRoutingStages.Select(s => new RoutingStage
+                    {
+                        StageSequence = s.StageSequence,
+                        StageName = s.StageName,
+                        IsHoldPoint = s.IsHoldPoint
+                    });
+                    await _routingRepository.SaveCustomRoutingAsync(request.ProductId, stages);
+                }
             }
 
             // Update OrderItem Status to BOM_DRAFT
@@ -525,16 +531,21 @@ public class BomRoutingService : IBomRoutingService
 
             await _bomRepository.AddDetailsAsync(newDetails);
 
-            // Handle Custom Dynamic Routing
+            // Handle Custom Dynamic Routing (QT-02 / UC-37):
+            // Không ghi đè quy trình động đã lưu qua PUT /api/v1/bom/routing/{productId} khi người dùng lưu/duyệt lại BOM.
             if (request.CustomRoutingStages != null && request.CustomRoutingStages.Any())
             {
-                var stages = request.CustomRoutingStages.Select(s => new RoutingStage
+                var existingRouting = await _routingRepository.GetActiveRoutingByProductIdAsync(bomHeader.ProductId);
+                if (existingRouting == null || !existingRouting.RoutingStages.Any())
                 {
-                    StageSequence = s.StageSequence,
-                    StageName = s.StageName,
-                    IsHoldPoint = s.IsHoldPoint
-                });
-                await _routingRepository.SaveCustomRoutingAsync(bomHeader.ProductId, stages);
+                    var stages = request.CustomRoutingStages.Select(s => new RoutingStage
+                    {
+                        StageSequence = s.StageSequence,
+                        StageName = s.StageName,
+                        IsHoldPoint = s.IsHoldPoint
+                    });
+                    await _routingRepository.SaveCustomRoutingAsync(bomHeader.ProductId, stages);
+                }
             }
 
             var afterStateJson = JsonSerializer.Serialize(new
@@ -919,10 +930,19 @@ public class BomRoutingService : IBomRoutingService
         return UomConversionHelper.RoundQuantityByUom(total, unitOfMeasure);
     }
 
+    private static string NormalizeStageName(int seq, string? stageName)
+    {
+        var raw = (stageName ?? string.Empty).Trim();
+        var cleaned = System.Text.RegularExpressions.Regex.Replace(raw, @"^\d+\s*[\.\-\):]\s*", string.Empty).Trim();
+        return string.IsNullOrWhiteSpace(cleaned) ? $"{seq}. Công đoạn {seq}" : $"{seq}. {cleaned}";
+    }
+
     private static List<RoutingStageDto> EnrichWorkstationAndQualityGate(List<RoutingStageDto> stages)
     {
         foreach (var stage in stages)
         {
+            stage.StageName = NormalizeStageName(stage.StageSequence, stage.StageName);
+
             if (string.IsNullOrWhiteSpace(stage.WorkstationCode))
             {
                 stage.WorkstationCode = InferWorkstationCode(stage.StageSequence, stage.StageName);
@@ -944,10 +964,10 @@ public class BomRoutingService : IBomRoutingService
         var lower = (stageName ?? string.Empty).ToLowerInvariant();
         if (lower.Contains("pha phôi") || lower.Contains("xẻ") || lower.Contains("cắt")) return "WC-01-SAW";
         if (lower.Contains("bào") || lower.Contains("nhám")) return "WC-02-SAND";
-        if (lower.Contains("khoan") || lower.Contains("mộng") || lower.Contains("cnc")) return "WC-03-CNC";
-        if (lower.Contains("lắp ráp") || lower.Contains("dựng")) return "WC-04-ASSY";
+        if (lower.Contains("lắp ráp") || lower.Contains("dựng") || lower.Contains("ép vam")) return "WC-04-ASSY";
+        if (lower.Contains("khoan") || lower.Contains("phay") || lower.Contains("mộng") || lower.Contains("cnc")) return "WC-03-CNC";
         if (lower.Contains("sơn") || lower.Contains("pu") || lower.Contains("màu")) return "WC-05-PAINT";
-        if (lower.Contains("đóng gói") || lower.Contains("tem")) return "WC-06-PACK";
+        if (lower.Contains("đóng gói") || lower.Contains("đóng thùng") || lower.Contains("carton") || lower.Contains("kcs") || lower.Contains("tem")) return "WC-06-PACK";
         return $"WC-0{Math.Clamp(seq, 1, 9)}";
     }
 

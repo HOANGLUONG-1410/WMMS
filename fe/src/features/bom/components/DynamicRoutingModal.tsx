@@ -282,7 +282,13 @@ export default function DynamicRoutingModal({
   };
 
   const handleSave = () => {
-    onSave(localStages.map((s, idx) => ({ ...s, stageSequence: idx + 1 })));
+    onSave(
+      localStages.map((s, idx) => ({
+        ...s,
+        stageSequence: idx + 1,
+        stageName: `${idx + 1}. ${cleanStageName(s.stageName)}`,
+      })),
+    );
     onClose();
   };
 
