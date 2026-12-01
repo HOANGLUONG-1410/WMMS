@@ -12,7 +12,7 @@ namespace WMMS.API.Controllers;
 /// [Dev-Iter 1] Controller Quản lý Danh mục Vật tư (SC-04 / SCR-MAT-01, UC-17..UC-21, BR-MDM-01).
 /// <para>
 /// - Chức năng: Cung cấp REST API tra cứu phân trang, xem chi tiết kèm tồn kho 3 cấp, thêm mới, cập nhật và ngừng kích hoạt (soft-delete) nguyên vật liệu xưởng gỗ.
-/// - Phân quyền RBAC: Đọc (ADMIN, OWNER, PLANNER, PURCHASING, WAREHOUSE); Ghi (ADMIN, PLANNER, WAREHOUSE).
+/// - Phân quyền RBAC: Đọc (ADMIN, OWNER, PLANNER, PURCHASING, WAREHOUSE); Ghi (ADMIN, OWNER, PLANNER, WAREHOUSE).
 /// - Móc nối: Nhận DTO từ FE -&gt; Validate qua <c>MasterDataValidators</c> -&gt; Gọi <see cref="IMaterialService"/> (<c>MaterialService</c>)
 ///   -&gt; Lưu bảng <c>materials</c>, tự động khởi tạo dòng tồn kho 0 tại bảng <c>inventory_stocks</c> (móc nối sang SC-12/SC-14) và ghi vết <c>audit_logs</c>.
 /// </para>
@@ -21,7 +21,7 @@ namespace WMMS.API.Controllers;
 [Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Owner},{RoleConstants.Planner},{RoleConstants.Purchasing},{RoleConstants.Warehouse}")]
 public class MaterialsController : MasterDataControllerBase
 {
-    private const string WriteRoles = $"{RoleConstants.Admin},{RoleConstants.Planner},{RoleConstants.Warehouse}";
+    private const string WriteRoles = $"{RoleConstants.Admin},{RoleConstants.Owner},{RoleConstants.Planner},{RoleConstants.Warehouse}";
 
     private readonly IMaterialService _service;
     private readonly IValidator<CreateMaterialDto> _createValidator;

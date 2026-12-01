@@ -43,7 +43,7 @@ public interface IBomRepository
     /// </summary>
     /// <param name="entityName">Tên thực thể (ví dụ: "OrderItem", "CustomerOrder").</param>
     /// <param name="entityIds">Danh sách các EntityId cần tra cứu.</param>
-    /// <param name="actionType">Tùy chọn lọc loại hành động (ví dụ: "SCRAP_REPLENISHMENT_ABSORBED").</param>
+    /// <param name="actionType">Tùy chọn lọc loại hành động (ví dụ: "SCRAP_REPLENISHMENT_REQUESTED", "SCRAP_REPLENISHMENT_APPROVED_BY_OWNER").</param>
     /// <param name="cancellationToken">Token hủy tác vụ bất đồng bộ.</param>
     /// <returns>Danh sách bản ghi nhật ký kiểm toán phù hợp.</returns>
     Task<List<AuditLog>> GetAuditLogsAsync(string entityName, IEnumerable<string> entityIds, string? actionType = null, CancellationToken cancellationToken = default);

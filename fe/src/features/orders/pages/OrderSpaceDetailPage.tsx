@@ -169,10 +169,24 @@ export default function OrderSpaceDetailPage() {
     };
   };
 
+  // Kiểm tra trạng thái đơn hàng đã hoàn tất hoặc đã hủy
+  const isOrderClosed = useMemo(() => {
+    const status = (
+      spaceDetail?.orderStatus ||
+      spaceDetail?.lifecycleStatusBadge ||
+      fallbackSpace?.lifecycleStatusBadge ||
+      ''
+    ).toUpperCase();
+    return status === 'CANCELLED' || status === 'COMPLETED' || status.includes('HỦY') || status.includes('HOÀN TẤT');
+  }, [spaceDetail?.orderStatus, spaceDetail?.lifecycleStatusBadge, fallbackSpace?.lifecycleStatusBadge]);
+
   // Danh sách các mục đủ điều kiện để phát hành hàng loạt
   const eligibleBulkItems = useMemo(() => {
+    if (isOrderClosed) return [];
     return lineItems.filter((item) => getItemStats(item).isEligible);
-  }, [lineItems, batches]);
+  }, [lineItems, batches, isOrderClosed]);
+
+  const isBulkReleaseDisabled = isOrderClosed || eligibleBulkItems.length === 0;
 
   const isAllEligibleSelected = useMemo(() => {
     if (eligibleBulkItems.length === 0) return false;
@@ -194,6 +208,7 @@ export default function OrderSpaceDetailPage() {
   };
 
   const handleOpenBulkModal = () => {
+    if (isBulkReleaseDisabled) return;
     // Mặc định chọn tất cả sản phẩm đủ điều kiện
     setSelectedBulkItemIds(eligibleBulkItems.map((item) => item.orderItemId));
     setBulkSplitMode('MERGE_SINGLE');
@@ -408,7 +423,19 @@ export default function OrderSpaceDetailPage() {
               <button
                 type="button"
                 onClick={handleOpenBulkModal}
-                className="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold rounded-lg shadow-xs transition flex items-center gap-2 cursor-pointer"
+                disabled={isBulkReleaseDisabled}
+                title={
+                  isOrderClosed
+                    ? 'Đơn hàng đã đóng (Hoàn tất / Đã hủy), không thể phát hành lệnh sản xuất.'
+                    : eligibleBulkItems.length === 0
+                      ? 'Chưa có dòng sản phẩm nào đủ điều kiện (BOM đã duyệt và còn số lượng chưa phát hành).'
+                      : 'Phát hành lệnh sản xuất hàng loạt cho các dòng sản phẩm đủ điều kiện'
+                }
+                className={`px-4 py-2.5 text-sm font-bold rounded-lg shadow-xs transition flex items-center gap-2 ${
+                  isBulkReleaseDisabled
+                    ? 'bg-slate-200 text-slate-400 cursor-not-allowed'
+                    : 'bg-blue-600 hover:bg-blue-700 text-white cursor-pointer'
+                }`}
               >
                 <span>Phát hành Lệnh SX hàng loạt</span>
                 {eligibleBulkItems.length > 0 && (
@@ -505,22 +532,34 @@ export default function OrderSpaceDetailPage() {
           ) : (
             <div className="relative pl-6 border-l-2 border-slate-200 space-y-5 text-sm">
               {milestones.map((m, i) => {
-                const parsedDate = m.timestamp ? new Date(m.timestamp) : null;
+                const rawTime = m.timestamp || m.occurredAt;
+                const parsedDate = rawTime ? new Date(rawTime) : null;
                 const timeStr =
                   parsedDate && !Number.isNaN(parsedDate.getTime())
                     ? parsedDate.toLocaleString('vi-VN')
-                    : m.timestamp || '';
+                    : rawTime || '';
                 const actorStr = m.actorName
                   ? `bởi ${m.actorName}${m.actorRole ? ` (${m.actorRole})` : ''}`
                   : '';
-                const metaSuffix = [timeStr, actorStr].filter(Boolean).join(' ');
+                const metaSuffix =
+                  m.actorAndTimestamp?.trim() || [timeStr, actorStr].filter(Boolean).join(' ');
+                const dotBgClass =
+                  m.dotColor === 'green'
+                    ? 'bg-emerald-500'
+                    : m.dotColor === 'blue'
+                      ? 'bg-blue-600'
+                      : m.dotColor === 'slate'
+                        ? 'bg-slate-400'
+                        : i === 0
+                          ? 'bg-emerald-500'
+                          : i === 1
+                            ? 'bg-blue-600'
+                            : 'bg-slate-400';
 
                 return (
                   <div key={i} className="relative">
                     <span
-                      className={`w-3 h-3 rounded-full absolute -left-[31px] top-1 ring-4 ring-white ${
-                        i === 0 ? 'bg-emerald-500' : i === 1 ? 'bg-blue-600' : 'bg-slate-400'
-                      }`}
+                      className={`w-3 h-3 rounded-full absolute -left-[31px] top-1 ring-4 ring-white ${dotBgClass}`}
                     />
                     <div className="text-slate-900">
                       <strong className="font-bold">{m.title}</strong>

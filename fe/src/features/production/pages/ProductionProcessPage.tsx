@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { isAxiosError } from "axios";
+import { ApiError } from "../../../lib/api/apiError";
 import { HeaderTopLeft } from "../../../components/layout/WmmsAppShell";
 import { useWmms } from "../../auth/hooks/WmmsContext";
 import { useSession } from "../../auth/store/SessionContext";
@@ -547,7 +548,7 @@ export default function ProductionProcessPage() {
         })
         .catch((err) => {
           setItemBom(null);
-          if (isAxiosError(err) && err.response?.status === 403) {
+          if ((err instanceof ApiError && err.status === 403) || (isAxiosError(err) && err.response?.status === 403)) {
             setBomCheckState("RESTRICTED");
           } else {
             setBomCheckState("NOT_CREATED");
@@ -557,8 +558,10 @@ export default function ProductionProcessPage() {
       bomApi
         .getProductRouting(currentLineItem.productId)
         .then((res) => {
-          if (res?.data && res.data.length > 0) {
-            setProductRoutingStages(res.data);
+          const raw = res?.data as RoutingStageDto[] | { stages?: RoutingStageDto[] } | undefined;
+          const stages = Array.isArray(raw) ? raw : Array.isArray(raw?.stages) ? raw.stages : [];
+          if (stages.length > 0) {
+            setProductRoutingStages(stages);
           } else {
             return bomApi
               .getDefaultRouting(currentLineItem.productId)
@@ -1303,6 +1306,7 @@ export default function ProductionProcessPage() {
           </button>
         </div>
       </HeaderTopLeft>
+
       <div className="max-w-[1440px] mx-auto space-y-6">
         {/* Toast thông báo kết quả */}
         {toastBanner && (

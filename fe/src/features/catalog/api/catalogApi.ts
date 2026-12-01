@@ -90,31 +90,46 @@ export const catalogApi = {
     }
 
     // 2. Gọi /materials (Master Data SC-04) và ánh xạ đầy đủ currentStockQty & dimensionSpec
-    try {
-      const params: Record<string, string | number> = { page: 1, pageSize: 100, status: "ACTIVE" };
-      if (group && group !== "ALL") {
-        params.category = group;
-      }
-      const res = await apiClient.get<{
-        success: boolean;
-        data: RawMaterialItem[] | { items?: RawMaterialItem[] };
-      }>("/materials", { params });
-
-      const rawData = res.data?.data;
-      const list = Array.isArray(rawData) ? rawData : rawData?.items ?? [];
-      if (list.length > 0) {
-        return list.map(normalizeMaterialItem);
-      }
-    } catch (err: any) {
-      if (err?.status && err.status !== 0 && err.status !== 404) {
-        throw err;
-      }
-      // Fallback sang danh mục vật tư chuẩn đồng bộ DB nếu mất kết nối (status 0) hoặc 404
+    const params: Record<string, string | number> = { page: 1, pageSize: 100, status: "ACTIVE" };
+    if (group && group !== "ALL") {
+      params.category = group;
     }
+    const res = await apiClient.get<{
+      success: boolean;
+      data: RawMaterialItem[] | { items?: RawMaterialItem[] };
+    }>("/materials", { params });
 
-    if (!group || group === "ALL") {
-      return DEFAULT_MASTER_MATERIALS;
-    }
-    return DEFAULT_MASTER_MATERIALS.filter((m) => m.materialGroup === group);
+    const rawData = res.data?.data;
+    const list = Array.isArray(rawData) ? rawData : rawData?.items ?? [];
+    return list.map(normalizeMaterialItem);
+  },
+
+  /**
+   * UC-19: Tạo nguyên vật liệu mới vào Master Data (POST /api/v1/materials).
+   * Tự động khởi tạo dòng tồn kho 0 trong inventory_stocks ở phía Backend.
+   */
+  createMaterial: async (payload: {
+    materialCode: string;
+    materialName: string;
+    materialGroup: string;
+    unitOfMeasure: string;
+    dimensionSpec?: string | null;
+    fscCertified?: boolean;
+    safetyStockQty?: number;
+  }): Promise<MaterialCatalogDto> => {
+    const res = await apiClient.post<{
+      success: boolean;
+      data: MaterialCatalogDto;
+      message?: string;
+    }>("/materials", {
+      materialCode: payload.materialCode.trim().toUpperCase(),
+      materialName: payload.materialName.trim(),
+      materialGroup: payload.materialGroup,
+      unitOfMeasure: payload.unitOfMeasure.trim(),
+      dimensionSpec: payload.dimensionSpec?.trim() || null,
+      fscCertified: payload.fscCertified ?? false,
+      safetyStockQty: payload.safetyStockQty ?? 0,
+    });
+    return res.data.data;
   },
 };

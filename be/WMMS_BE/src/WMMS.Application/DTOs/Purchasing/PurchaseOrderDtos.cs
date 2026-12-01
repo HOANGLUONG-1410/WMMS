@@ -289,6 +289,9 @@ public class SendPurchaseOrderEmailDto
     /// <summary>Địa chỉ email người nhận (nếu bỏ trống sẽ tự động lấy ContactEmail của nhà cung cấp).</summary>
     public string? RecipientEmail { get; set; }
 
+    /// <summary>Địa chỉ email nhận phản hồi (Reply-To) người dùng nhập trên giao diện (nếu bỏ trống sẽ lấy Email tài khoản người gửi trong CSDL).</summary>
+    public string? ReplyToEmail { get; set; }
+
     /// <summary>Địa điểm giao hàng hiển thị trên mẫu Đơn đặt hàng.</summary>
     public string? DeliveryAddress { get; set; }
 

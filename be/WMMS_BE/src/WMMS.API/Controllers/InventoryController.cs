@@ -74,8 +74,10 @@ public class InventoryController : MasterDataControllerBase
     }
 
     /// <summary>
-    /// SC-14: Phân tích MRP chi tiết cho một Đơn hàng (<c>sales_orders</c>).
+    /// SC-14 (UC-41, BR-MRP-01): Phân tích MRP chi tiết cho một Đơn hàng (<c>sales_orders</c>).
+    /// Điểm cuối tương thích ngược — khuyến nghị sử dụng <c>MrpController</c> (<c>/api/v1/mrp/orders/{orderId}</c>).
     /// </summary>
+    [Obsolete("Điểm cuối tương thích ngược (P2-08). Vui lòng sử dụng /api/v1/mrp/orders/{orderId} trên MrpController.")]
     [HttpGet("mrp/orders/{orderId:long}")]
     [ProducesResponseType(typeof(ApiResponse<MrpAnalysisResultDto>), StatusCodes.Status200OK)]
     public async Task<IActionResult> AnalyzeOrderMrpAsync(
@@ -87,8 +89,10 @@ public class InventoryController : MasterDataControllerBase
     }
 
     /// <summary>
-    /// SC-14: Phân tích MRP chi tiết cho một Không gian Đơn hàng (<c>order_spaces</c>).
+    /// SC-14 (UC-41, BR-MRP-01): Phân tích MRP chi tiết cho một Không gian Đơn hàng (<c>order_spaces</c>).
+    /// Điểm cuối tương thích ngược — khuyến nghị sử dụng <c>MrpController</c> (<c>/api/v1/mrp/spaces/{spaceId}</c>).
     /// </summary>
+    [Obsolete("Điểm cuối tương thích ngược (P2-08). Vui lòng sử dụng /api/v1/mrp/spaces/{spaceId} trên MrpController.")]
     [HttpGet("mrp/spaces/{spaceId:long}")]
     [ProducesResponseType(typeof(ApiResponse<MrpAnalysisResultDto>), StatusCodes.Status200OK)]
     public async Task<IActionResult> AnalyzeOrderSpaceMrpAsync(
@@ -100,8 +104,10 @@ public class InventoryController : MasterDataControllerBase
     }
 
     /// <summary>
-    /// SC-14: Thực thi thuật toán Phân bổ tồn kho tự động (Auto-Allocation) cho Đơn hàng.
+    /// SC-14 (UC-42, BR-MRP-02): Thực thi thuật toán Phân bổ tồn kho tự động (Auto-Allocation) cho Đơn hàng.
+    /// Điểm cuối tương thích ngược — khuyến nghị sử dụng <c>MrpController</c> (<c>/api/v1/mrp/orders/{orderId}/allocate</c>).
     /// </summary>
+    [Obsolete("Điểm cuối tương thích ngược (P2-08). Vui lòng sử dụng /api/v1/mrp/orders/{orderId}/allocate trên MrpController.")]
     [HttpPost("mrp/orders/{orderId:long}/allocate")]
     [Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Owner},{RoleConstants.Planner},{RoleConstants.Warehouse}")]
     [ProducesResponseType(typeof(ApiResponse<AutoAllocationResultDto>), StatusCodes.Status200OK)]
@@ -116,8 +122,10 @@ public class InventoryController : MasterDataControllerBase
     }
 
     /// <summary>
-    /// SC-14: Thực thi thuật toán Phân bổ tồn kho tự động (Auto-Allocation) cho Không gian Đơn hàng (<c>OrderSpace</c>).
+    /// SC-14 (UC-42, BR-MRP-02): Thực thi thuật toán Phân bổ tồn kho tự động (Auto-Allocation) cho Không gian Đơn hàng (<c>OrderSpace</c>).
+    /// Điểm cuối tương thích ngược — khuyến nghị sử dụng <c>MrpController</c> (<c>/api/v1/mrp/spaces/{spaceId}/allocate</c>).
     /// </summary>
+    [Obsolete("Điểm cuối tương thích ngược (P2-08). Vui lòng sử dụng /api/v1/mrp/spaces/{spaceId}/allocate trên MrpController.")]
     [HttpPost("mrp/spaces/{spaceId:long}/allocate")]
     [Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Owner},{RoleConstants.Planner},{RoleConstants.Warehouse}")]
     [ProducesResponseType(typeof(ApiResponse<AutoAllocationResultDto>), StatusCodes.Status200OK)]
@@ -132,8 +140,10 @@ public class InventoryController : MasterDataControllerBase
     }
 
     /// <summary>
-    /// SC-14 &amp; SC-17: Tự động phân bổ lại tồn kho khả dụng theo thứ tự ưu tiên ETD sớm nhất (FIFO by ETD).
+    /// SC-14 &amp; SC-17 (UC-43, BR-MRP-03): Tự động phân bổ lại tồn kho khả dụng theo thứ tự ưu tiên ETD sớm nhất (FIFO by ETD).
+    /// Điểm cuối tương thích ngược — khuyến nghị sử dụng <c>MrpController</c> (<c>/api/v1/mrp/reallocate-by-etd</c>).
     /// </summary>
+    [Obsolete("Điểm cuối tương thích ngược (P2-08). Vui lòng sử dụng /api/v1/mrp/reallocate-by-etd trên MrpController.")]
     [HttpPost("mrp/reallocate-by-etd")]
     [Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Owner},{RoleConstants.Planner},{RoleConstants.Warehouse}")]
     [ProducesResponseType(typeof(ApiResponse<ReallocateByEtdResultDto>), StatusCodes.Status200OK)]

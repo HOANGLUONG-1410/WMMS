@@ -63,6 +63,7 @@ public class BomRoutingService : IBomRoutingService
         if (bom == null) return null;
 
         var dto = _mapper.Map<BomDto>(bom);
+        dto.HasActivePurchaseRequest = await _bomRepository.HasActivePurchaseRequestForOrderItemAsync(bom.OrderItemId);
         var routing = await _routingRepository.GetActiveRoutingByProductIdAsync(bom.ProductId);
         if (routing != null)
         {
@@ -79,6 +80,7 @@ public class BomRoutingService : IBomRoutingService
         if (bom == null) return null;
 
         var dto = _mapper.Map<BomDto>(bom);
+        dto.HasActivePurchaseRequest = await _bomRepository.HasActivePurchaseRequestForOrderItemAsync(bom.OrderItemId);
         var routing = await _routingRepository.GetActiveRoutingByProductIdAsync(bom.ProductId);
         if (routing != null)
         {
@@ -122,10 +124,16 @@ public class BomRoutingService : IBomRoutingService
         return result;
     }
 
+    /// <summary>
+    /// QT-02: Lấy danh mục sản phẩm mẫu trực quan để kế thừa BOM — chỉ trả về các sản phẩm ĐÃ CÓ SẴN BOM (<c>HasActiveBom == true</c>)
+    /// nhằm tránh người dùng chọn nhầm sản phẩm chưa lập BOM.
+    /// </summary>
     public async Task<List<VisualCatalogProductDto>> GetVisualCatalogAsync(string? category = null)
     {
         var products = await _productRepository.GetAllAsync(category);
-        var dtos = _mapper.Map<List<VisualCatalogProductDto>>(products);
+        var dtos = _mapper.Map<List<VisualCatalogProductDto>>(products)
+            .Where(d => d.HasActiveBom)
+            .ToList();
 
         foreach (var dto in dtos)
         {
@@ -453,12 +461,19 @@ public class BomRoutingService : IBomRoutingService
         }
 
         var orderItem = await _orderItemRepository.GetByIdAsync(bomHeader.OrderItemId);
-        if (bomHeader.BomStatus is BomStatusEnum.READY_FOR_PRODUCTION or BomStatusEnum.WAITING_FOR_MATERIALS
+        if (bomHeader.BomStatus == BomStatusEnum.READY_FOR_PRODUCTION
             || orderItem?.Status is OrderItemStatusEnum.IN_PROD or OrderItemStatusEnum.DONE)
         {
             throw new DomainException(
-                "Không thể chỉnh sửa định mức vật tư đã duyệt phân bổ/chốt khóa sản xuất hoặc của sản phẩm đang gia công tại xưởng.",
+                "Không thể chỉnh sửa định mức vật tư đã duyệt chốt khóa sản xuất hoặc của sản phẩm đang gia công tại xưởng.",
                 "BOM_LOCKED");
+        }
+
+        if (await _bomRepository.HasActivePurchaseRequestForOrderItemAsync(bomHeader.OrderItemId))
+        {
+            throw new DomainException(
+                "Không thể chỉnh sửa định mức vật tư vì đã có Phiếu yêu cầu mua hàng (PR) đang xử lý. Chỉ có thể sửa lại BOM sau khi phiếu PR bị từ chối.",
+                "BOM_LOCKED_BY_ACTIVE_PR");
         }
 
         // Validate BR-002
@@ -479,6 +494,12 @@ public class BomRoutingService : IBomRoutingService
             });
 
             bomHeader.ScrapRatePercent = request.ScrapRatePercent;
+            if (bomHeader.BomStatus == BomStatusEnum.WAITING_FOR_MATERIALS)
+            {
+                // Khi Planner chỉnh sửa lại BOM từ trạng thái chờ nguyên liệu (ví dụ sau khi PR bị từ chối hoặc hủy giữ chỗ),
+                // chuyển về DRAFT để có thể đối chiếu kho và duyệt lại.
+                bomHeader.BomStatus = BomStatusEnum.DRAFT;
+            }
             bomHeader.UpdatedAt = now;
 
             await _bomRepository.UpdateAsync(bomHeader);
@@ -573,13 +594,15 @@ public class BomRoutingService : IBomRoutingService
                 "INVALID_ORDER_ITEM_STATUS");
         }
 
-        if (bomHeader.BomStatus == BomStatusEnum.WAITING_FOR_MATERIALS)
+        if (await _bomRepository.HasActivePurchaseRequestForOrderItemAsync(bomHeader.OrderItemId))
         {
             throw new DomainException(
-                "Định mức vật tư đang chờ nguyên vật liệu bổ sung từ kho/mua hàng, không thể duyệt vượt rào tồn kho.",
-                "BOM_WAITING_MATERIALS");
+                "Không thể phê duyệt lại định mức vật tư vì đã có Phiếu yêu cầu mua hàng (PR) đang xử lý. Chỉ có thể chỉnh sửa và duyệt lại sau khi phiếu PR bị từ chối.",
+                "BOM_LOCKED_BY_ACTIVE_PR");
         }
 
+        // Cho phép Planner duyệt lại BOM từ cả DRAFT lẫn WAITING_FOR_MATERIALS (sau khi PR bị từ chối hoặc chưa lập PR),
+        // miễn là sản phẩm chưa vào sản xuất (IN_PROD/DONE) và không có PR đang mở.
         // QT-03: Kiểm tra tổng nhu cầu gộp theo từng vật tư so với tồn kho khả dụng (AvailableQty)
         var hasShortage = bomHeader.BomDetails
             .GroupBy(d => d.MaterialId)
@@ -699,16 +722,11 @@ public class BomRoutingService : IBomRoutingService
             }
             else
             {
+                // Luôn chuẩn hóa tên, đơn vị tính và nhóm theo Master Data trong DB để không bị đơn vị/tên hardcode từ parser đè lên
                 row.ResolvedMaterialId = resolvedMaterial.MaterialId;
                 row.MaterialCode = resolvedMaterial.MaterialCode;
-                if (string.IsNullOrWhiteSpace(row.MaterialName))
-                {
-                    row.MaterialName = resolvedMaterial.MaterialName;
-                }
-                if (string.IsNullOrWhiteSpace(row.UnitOfMeasure))
-                {
-                    row.UnitOfMeasure = resolvedMaterial.UnitOfMeasure;
-                }
+                row.MaterialName = resolvedMaterial.MaterialName;
+                row.UnitOfMeasure = resolvedMaterial.UnitOfMeasure;
                 row.MaterialGroup = resolvedMaterial.MaterialGroup.ToString();
                 row.AvailableStock = resolvedMaterial.MaterialStock?.AvailableQty ?? 0m;
             }
@@ -786,11 +804,11 @@ public class BomRoutingService : IBomRoutingService
         var existingBom = await _bomRepository.GetByOrderItemIdAsync(request.OrderItemId);
         if (existingBom != null)
         {
-            // Nếu đã có BOM nhưng không phải DRAFT (đã duyệt/chốt sản xuất), chặn không cho ghi đè từ Staging
-            if (existingBom.BomStatus != BomStatusEnum.DRAFT)
+            // Nếu đã có BOM ở trạng thái đã duyệt/chốt sản xuất (READY_FOR_PRODUCTION), chặn không cho ghi đè từ Staging
+            if (existingBom.BomStatus is not (BomStatusEnum.DRAFT or BomStatusEnum.WAITING_FOR_MATERIALS))
             {
                 throw new DomainException(
-                    "Không thể nhập lại định mức vật tư vì bảng định mức hiện tại đã được phê duyệt. Chỉ những định mức đang ở trạng thái bản nháp mới được phép cập nhật.",
+                    "Không thể nhập lại định mức vật tư vì bảng định mức hiện tại đã được phê duyệt. Chỉ những định mức đang ở trạng thái bản nháp hoặc chờ vật tư mới được phép cập nhật.",
                     "BOM_ALREADY_APPROVED");
             }
 
@@ -814,6 +832,10 @@ public class BomRoutingService : IBomRoutingService
         return await CreateBomAsync(createRequest, currentUserId);
     }
 
+    /// <summary>
+    /// Đối chiếu fallback an toàn theo tiền tố 2 cấp (VD: <c>WOOD_OAK_*</c> -&gt; <c>WOOD_OAK_01</c>).
+    /// Không fallback mù theo tiền tố 1 cấp <c>WOOD</c> để tránh gộp nhầm Veneer/MDF vào Gỗ Sồi.
+    /// </summary>
     private static Material? MatchFallbackCatalogMaterial(BomStagingRowDto row, List<Material> catalog)
     {
         if (catalog.Count == 0) return null;
@@ -821,17 +843,25 @@ public class BomRoutingService : IBomRoutingService
         var codeUpper = (row.MaterialCode ?? string.Empty).Trim().ToUpperInvariant();
         if (!string.IsNullOrWhiteSpace(codeUpper))
         {
-            // Khớp theo tiền tố nhóm (VD: WOOD_OAK_40 -> WOOD_OAK_01, WOOD_MDF_18 -> WOOD_MDF_01, HW_BOLT_M6 -> HW_BOLT_01)
+            // Khớp theo tiền tố 2 cấp (VD: WOOD_OAK_40 -> WOOD_OAK_01, HW_SCREW_M6 -> HW_SCREW_M4)
             var prefixParts = codeUpper.Split('_');
             if (prefixParts.Length >= 2)
             {
                 var prefix2 = $"{prefixParts[0]}_{prefixParts[1]}";
                 var byPrefix = catalog.FirstOrDefault(m => m.MaterialCode.StartsWith(prefix2, StringComparison.OrdinalIgnoreCase));
                 if (byPrefix != null) return byPrefix;
-
-                var byPrefix1 = catalog.FirstOrDefault(m => m.MaterialCode.StartsWith(prefixParts[0], StringComparison.OrdinalIgnoreCase));
-                if (byPrefix1 != null) return byPrefix1;
             }
+        }
+
+        // Khớp theo tên vật tư gần đúng nếu file Excel có tên rõ ràng
+        var nameLower = (row.MaterialName ?? string.Empty).Trim().ToLowerInvariant();
+        if (!string.IsNullOrWhiteSpace(nameLower))
+        {
+            var byName = catalog.FirstOrDefault(m =>
+                !string.IsNullOrWhiteSpace(m.MaterialName) &&
+                (m.MaterialName.Contains(nameLower, StringComparison.OrdinalIgnoreCase) ||
+                 nameLower.Contains(m.MaterialName, StringComparison.OrdinalIgnoreCase)));
+            if (byName != null) return byName;
         }
 
         return null;

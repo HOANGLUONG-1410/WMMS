@@ -65,6 +65,7 @@ export default function WmmsHeader({
   };
 
   const handleRoleSwitch = (targetRole: RoleCode) => {
+    if (targetRole === activeRole) return;
     const targetRoute = getDefaultRouteForRole(targetRole);
     startTransition(() => {
       switchActiveRole(targetRole);

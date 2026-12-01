@@ -1298,13 +1298,33 @@ public class ProductionOrderService : IProductionOrderService
 
             await _batchRepository.UpdateAsync(batch);
 
-            // Ghi nhật ký OverdriveLog
+            // Truy vết người gửi yêu cầu Overdrive gần nhất từ nhật ký kiểm toán bất biến (SC-20, UC-63, GBR-05)
+            // nhằm đảm bảo OverdriveLog.RequestedBy ghi nhận đúng Tổ trưởng/Quản đốc yêu cầu thay vì bị ghi đè bởi Chủ xưởng phê duyệt.
+            var requestAuditLogs = await _bomRepository.GetAuditLogsAsync(
+                "ProductionBatch",
+                new[] { batch.BatchCode, batch.BatchId.ToString() },
+                null,
+                cancellationToken);
+            var latestRequestAudit = (requestAuditLogs ?? new List<AuditLog>())
+                .Where(a => a.ActionType == "OVERDRIVE_REQUESTED" || a.ActionType == AuditActionConstants.HoldPointOverdriveRequested)
+                .OrderByDescending(a => a.CreatedAt)
+                .ThenByDescending(a => a.LogId)
+                .FirstOrDefault();
+
+            var resolvedRequestedBy = latestRequestAudit?.UserId ?? currentUserId;
+            var resolvedJustification = !string.IsNullOrWhiteSpace(request.Notes)
+                ? request.Notes.Trim()
+                : (!string.IsNullOrWhiteSpace(latestRequestAudit?.Reason)
+                    ? latestRequestAudit.Reason
+                    : "Phê duyệt bởi Chủ xưởng kèm thiết lập trạm dừng kỹ thuật (Hold Point).");
+
+            // Ghi nhật ký OverdriveLog phục vụ báo cáo phân tích Overdrive (UC-63, BR-KBN-02)
             var overdriveLog = new OverdriveLog
             {
                 BatchId = batch.BatchId,
-                RequestedBy = currentUserId,
+                RequestedBy = resolvedRequestedBy,
                 ApprovedBy = currentUserId,
-                Justification = request.Notes ?? "Phê duyệt bởi Chủ xưởng kèm thiết lập trạm dừng kỹ thuật (Hold Point).",
+                Justification = resolvedJustification,
                 HoldPointStageSeq = holdPointSeq,
                 ApprovedAt = DateTime.UtcNow
             };

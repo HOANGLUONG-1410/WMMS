@@ -106,8 +106,10 @@ export default function BomBuilderPage() {
       let stages: RoutingStageDto[] = [];
       try {
         const res = await bomApi.getProductRouting(item.productId);
-        if (res?.data?.length) {
-          stages = res.data;
+        const raw = res?.data as RoutingStageDto[] | { stages?: RoutingStageDto[] } | undefined;
+        const resolved = Array.isArray(raw) ? raw : Array.isArray(raw?.stages) ? raw.stages : [];
+        if (resolved.length > 0) {
+          stages = resolved;
         }
       } catch {
         // Nếu chưa có routing tùy chỉnh riêng, lấy default routing

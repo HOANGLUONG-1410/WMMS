@@ -120,10 +120,13 @@ export default function VisualProductCatalogModal({
   const { data: backendCatalog, isLoading } = useVisualCatalogForBom();
 
   const catalogModels = useMemo<VisualModelOption[]>(() => {
-    if (backendCatalog && backendCatalog.length > 0) {
-      return backendCatalog.map(mapBackendProductToVisualModel);
+    if (backendCatalog) {
+      // Chỉ hiển thị các sản phẩm đã có sẵn BOM để kế thừa, loại bỏ SP chưa lập BOM
+      return backendCatalog
+        .filter((p) => p.hasActiveBom)
+        .map(mapBackendProductToVisualModel);
     }
-    return VISUAL_CATALOG_MODELS;
+    return VISUAL_CATALOG_MODELS.filter((m) => m.hasActiveBom);
   }, [backendCatalog]);
 
   const [selectedKey, setSelectedKey] = useState(
