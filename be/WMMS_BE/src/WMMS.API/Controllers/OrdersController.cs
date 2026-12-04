@@ -19,12 +19,13 @@ namespace WMMS.API.Controllers;
 /// </summary>
 [ApiController]
 [Route("api/v1/orders")]
-[Authorize]
+[Authorize(Roles = $"{RoleConstants.Owner},{RoleConstants.Sales},{RoleConstants.Planner},{RoleConstants.Leader},{RoleConstants.Qc},{RoleConstants.Warehouse}")]
 [Produces("application/json")]
 public class OrdersController : ControllerBase
 {
     private readonly IOrderIntakeService _orderIntakeService;
-    private readonly IValidator<ValidateStagingGridRequestDto> _validateStagingValidator;
+    // Tạm ẩn validator dùng cho endpoint sửa/validate inline trên Staging
+    // private readonly IValidator<ValidateStagingGridRequestDto> _validateStagingValidator;
     private readonly IValidator<ConfirmSalesOrderRequestDto> _confirmOrderValidator;
 
     public OrdersController(
@@ -33,7 +34,8 @@ public class OrdersController : ControllerBase
         IValidator<ConfirmSalesOrderRequestDto> confirmOrderValidator)
     {
         _orderIntakeService = orderIntakeService;
-        _validateStagingValidator = validateStagingValidator;
+        // _validateStagingValidator = validateStagingValidator;
+        _ = validateStagingValidator;
         _confirmOrderValidator = confirmOrderValidator;
     }
 
@@ -46,9 +48,8 @@ public class OrdersController : ControllerBase
     {
         var result = await _orderIntakeService.GetSalesOrdersAsync(filter, cancellationToken);
 
-        // Chỉ SALES, OWNER, ADMIN được xem thông tin định danh khách hàng
+        // Chỉ SALES và OWNER được xem thông tin định danh khách hàng
         var canViewCustomer = User.IsInRole(RoleConstants.Owner) ||
-                              User.IsInRole(RoleConstants.Admin) ||
                               User.IsInRole(RoleConstants.Sales);
         if (!canViewCustomer && result.Items != null)
         {
@@ -68,6 +69,7 @@ public class OrdersController : ControllerBase
     /// Lấy danh sách khách hàng B2B để chọn khi import Excel PO.
     /// </summary>
     [HttpGet("customers")]
+    [Authorize(Roles = $"{RoleConstants.Sales},{RoleConstants.Owner}")]
     [ProducesResponseType(typeof(ApiResponse<IReadOnlyList<CustomerDto>>), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetCustomersAsync(CancellationToken cancellationToken)
     {
@@ -76,11 +78,11 @@ public class OrdersController : ControllerBase
     }
 
     /// <summary>
-    /// UC-30 &amp; UC-31: Upload file Excel PO của khách hàng (.xlsx/.xls) hoặc nạp dữ liệu mẫu lên bảng Safe Excel PO Staging Grid (SCR-ORD-02).
+    /// UC-30 &amp; UC-31: Upload file Excel PO của khách hàng (.xlsx/.xls) lên bảng Safe Excel PO Staging Grid (SCR-ORD-02).
     /// Tự động loại bỏ thông tin vận tải/giá nhạy cảm (BR-ORD-01) và đánh dấu đỏ các ô lỗi định dạng (BR-ORD-02).
     /// </summary>
     [HttpPost("staging/upload")]
-    [Authorize(Roles = $"{RoleConstants.Sales},{RoleConstants.Owner},{RoleConstants.Admin}")]
+    [Authorize(Roles = $"{RoleConstants.Sales},{RoleConstants.Owner}")]
     [ProducesResponseType(typeof(ApiResponse<StagingOrderGridResponseDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> UploadSalesOrderExcelAsync(
@@ -89,8 +91,16 @@ public class OrdersController : ControllerBase
         [FromForm] long? customerId,
         CancellationToken cancellationToken)
     {
-        await using var stream = file?.OpenReadStream();
-        var fileName = file?.FileName ?? "PO_Target_Home_US_880515.xlsx";
+        if (file is null || file.Length == 0)
+        {
+            throw new AppException(
+                "Vui lòng tải lên tệp Excel đơn đặt hàng (.xlsx hoặc .xls).",
+                400,
+                MessageCodes.Msg13ValidationError);
+        }
+
+        await using var stream = file.OpenReadStream();
+        var fileName = file.FileName;
 
         var stagingGrid = await _orderIntakeService.ParseExcelPoToStagingGridAsync(
             stream,
@@ -105,31 +115,32 @@ public class OrdersController : ControllerBase
             stagingGrid.CanConfirm ? MessageCodes.Msg07Success : MessageCodes.Msg13ValidationError));
     }
 
-    /// <summary>
-    /// UC-32: Kiểm tra lại toàn bộ các ô trên bảng Staging Grid sau khi Sales chỉnh sửa trực tiếp (Nút "Validate Grid Again" trên SCR-ORD-02, BR-ORD-02).
-    /// </summary>
-    [HttpPost("staging/validate")]
-    [Authorize(Roles = $"{RoleConstants.Sales},{RoleConstants.Owner},{RoleConstants.Admin}")]
-    [ProducesResponseType(typeof(ApiResponse<StagingOrderGridResponseDto>), StatusCodes.Status200OK)]
-    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]
-    public async Task<IActionResult> ValidateStagingGridAsync(
-        [FromBody] ValidateStagingGridRequestDto request,
-        CancellationToken cancellationToken)
-    {
-        await _validateStagingValidator.ValidateAndThrowAsync(request, cancellationToken);
-
-        var result = await _orderIntakeService.ValidateStagingGridAsync(request, cancellationToken);
-        return Ok(ApiResponse<StagingOrderGridResponseDto>.Ok(
-            result,
-            result.SummaryMessage,
-            result.CanConfirm ? MessageCodes.Msg07Success : MessageCodes.Msg13ValidationError));
-    }
+    // Tạm ẩn endpoint kiểm tra lại dữ liệu sau chỉnh sửa inline trên lưới Staging (chỉ cho phép Upload Excel & Tạo Order Space)
+    // /// <summary>
+    // /// UC-32: Kiểm tra lại toàn bộ các ô trên bảng Staging Grid sau khi Sales chỉnh sửa trực tiếp (Nút "Validate Grid Again" trên SCR-ORD-02, BR-ORD-02).
+    // /// </summary>
+    // [HttpPost("staging/validate")]
+    // [Authorize(Roles = $"{RoleConstants.Sales},{RoleConstants.Owner}")]
+    // [ProducesResponseType(typeof(ApiResponse<StagingOrderGridResponseDto>), StatusCodes.Status200OK)]
+    // [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]
+    // public async Task<IActionResult> ValidateStagingGridAsync(
+    //     [FromBody] ValidateStagingGridRequestDto request,
+    //     CancellationToken cancellationToken)
+    // {
+    //     await _validateStagingValidator.ValidateAndThrowAsync(request, cancellationToken);
+    //
+    //     var result = await _orderIntakeService.ValidateStagingGridAsync(request, cancellationToken);
+    //     return Ok(ApiResponse<StagingOrderGridResponseDto>.Ok(
+    //         result,
+    //         result.SummaryMessage,
+    //         result.CanConfirm ? MessageCodes.Msg07Success : MessageCodes.Msg13ValidationError));
+    // }
 
     /// <summary>
     /// UC-33: Xác nhận đơn hàng đã sạch lỗi (0 red cells), lưu vào CSDL và tự động khởi tạo Order Space độc lập (Nút "Confirm &amp; Create Order Space" trên SCR-ORD-02, BR-ORD-03).
     /// </summary>
     [HttpPost("confirm")]
-    [Authorize(Roles = $"{RoleConstants.Sales},{RoleConstants.Owner},{RoleConstants.Admin}")]
+    [Authorize(Roles = $"{RoleConstants.Sales},{RoleConstants.Owner}")]
     [ProducesResponseType(typeof(ApiResponse<OrderSpaceDetailDto>), StatusCodes.Status201Created)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status409Conflict)]
@@ -163,14 +174,12 @@ public class OrdersController : ControllerBase
     public async Task<IActionResult> GetOrderSpaceDetailAsync([FromRoute] string idOrKey, CancellationToken cancellationToken)
     {
         var isViewOnly = !User.IsInRole(RoleConstants.Sales) &&
-                         !User.IsInRole(RoleConstants.Owner) &&
-                         !User.IsInRole(RoleConstants.Admin);
+                         !User.IsInRole(RoleConstants.Owner);
 
         var detail = await _orderIntakeService.GetOrderSpaceDetailAsync(idOrKey, isViewOnly, cancellationToken);
 
-        // Chỉ SALES, OWNER, ADMIN được xem thông tin định danh khách hàng
+        // Chỉ SALES và OWNER được xem thông tin định danh khách hàng
         var canViewCustomer = User.IsInRole(RoleConstants.Owner) ||
-                              User.IsInRole(RoleConstants.Admin) ||
                               User.IsInRole(RoleConstants.Sales);
         if (!canViewCustomer)
         {
@@ -187,7 +196,7 @@ public class OrdersController : ControllerBase
     /// UC-35 / Use Case Diagram 4.3.5: Đính kèm hoặc cập nhật đường dẫn file bản vẽ kỹ thuật CAD/PDF cho Order Space.
     /// </summary>
     [HttpPatch("spaces/{idOrKey}/drawings")]
-    [Authorize(Roles = $"{RoleConstants.Sales},{RoleConstants.Owner},{RoleConstants.Admin}")]
+    [Authorize(Roles = $"{RoleConstants.Sales},{RoleConstants.Owner}")]
     [ProducesResponseType(typeof(ApiResponse<OrderSpaceDetailDto>), StatusCodes.Status200OK)]
     public async Task<IActionResult> AttachTechnicalDrawingAsync(
         [FromRoute] string idOrKey,

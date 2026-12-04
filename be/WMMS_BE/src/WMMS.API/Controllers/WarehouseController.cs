@@ -19,7 +19,7 @@ namespace WMMS.API.Controllers;
 /// </para>
 /// </summary>
 [Route("api/v1/warehouse")]
-[Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Warehouse}")]
+[Authorize(Roles = RoleConstants.Warehouse)]
 public class WarehouseController : MasterDataControllerBase
 {
     private readonly IGoodsReceiptService _goodsReceiptService;

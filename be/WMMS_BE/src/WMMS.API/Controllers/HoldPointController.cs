@@ -38,7 +38,7 @@ public class HoldPointController : MasterDataControllerBase
     /// SC-20: Xem chi tiết trạng thái điểm dừng Hold Point và tiến độ công đoạn của Thẻ Lô Sản Xuất.
     /// </summary>
     [HttpGet("batches/{batchId:long}/status")]
-    [Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Owner},{RoleConstants.Leader},{RoleConstants.Planner},{RoleConstants.Qc}")]
+    [Authorize(Roles = $"{RoleConstants.Owner},{RoleConstants.Leader},{RoleConstants.Planner},{RoleConstants.Qc}")]
     [ProducesResponseType(typeof(ApiResponse<HoldPointStatusDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetBatchHoldPointStatusAsync(
@@ -54,7 +54,7 @@ public class HoldPointController : MasterDataControllerBase
     /// </summary>
     [HttpPost("override-requests")]
     [Obsolete("Khuyến nghị sử dụng endpoint hợp nhất trên ProductionOrderController: POST /api/v1/production-orders/batches/{batchId}/overdrive/request")]
-    [Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Leader},{RoleConstants.Planner}")]
+    [Authorize(Roles = $"{RoleConstants.Leader},{RoleConstants.Planner}")]
     [ProducesResponseType(typeof(ApiResponse<HoldPointOverrideResultDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status404NotFound)]
@@ -80,7 +80,7 @@ public class HoldPointController : MasterDataControllerBase
     /// </summary>
     [HttpPost("override-requests/{batchId:long}/approve")]
     [Obsolete("Khuyến nghị sử dụng endpoint hợp nhất trên ProductionOrderController: POST /api/v1/production-orders/batches/{batchId}/overdrive/approve")]
-    [Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Owner}")]
+    [Authorize(Roles = $"{RoleConstants.Owner}")]
     [ProducesResponseType(typeof(ApiResponse<OverdriveOperationResultDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status403Forbidden)]
@@ -108,7 +108,7 @@ public class HoldPointController : MasterDataControllerBase
     /// </summary>
     [HttpPost("override-requests/{batchId:long}/reject")]
     [Obsolete("Khuyến nghị sử dụng endpoint hợp nhất trên ProductionOrderController: POST /api/v1/production-orders/batches/{batchId}/overdrive/approve với Approved=false")]
-    [Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Owner}")]
+    [Authorize(Roles = $"{RoleConstants.Owner}")]
     [ProducesResponseType(typeof(ApiResponse<OverdriveOperationResultDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status403Forbidden)]
@@ -137,7 +137,7 @@ public class HoldPointController : MasterDataControllerBase
     /// </summary>
     [HttpPost("batches/{batchId:long}/advance")]
     [Obsolete("Khuyến nghị sử dụng endpoint hợp nhất trên ProductionOrderController: POST /api/v1/production-orders/batches/{batchId}/advance-step")]
-    [Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Owner},{RoleConstants.Leader}")]
+    [Authorize(Roles = $"{RoleConstants.Owner},{RoleConstants.Leader}")]
     [ProducesResponseType(typeof(ApiResponse<ProductionBatchDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status404NotFound)]
@@ -161,7 +161,7 @@ public class HoldPointController : MasterDataControllerBase
     /// SC-20: Tra cứu lịch sử nhật ký phá khóa / ghi đè điểm dừng Hold Point (overdrive_logs).
     /// </summary>
     [HttpGet("overdrive-logs")]
-    [Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Owner},{RoleConstants.Leader},{RoleConstants.Planner}")]
+    [Authorize(Roles = $"{RoleConstants.Owner},{RoleConstants.Leader},{RoleConstants.Planner}")]
     [ProducesResponseType(typeof(ApiResponse<PagedResult<OverdriveLogDto>>), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetOverdriveLogsAsync(
         [FromQuery] long? batchId,

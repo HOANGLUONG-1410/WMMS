@@ -19,10 +19,10 @@ namespace WMMS.API.Controllers;
 /// </para>
 /// </summary>
 [Route("api/v1/products")]
-[Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Owner},{RoleConstants.Sales},{RoleConstants.Planner},{RoleConstants.Leader},{RoleConstants.Qc},{RoleConstants.Purchasing},{RoleConstants.Warehouse}")]
+[Authorize(Roles = $"{RoleConstants.Owner},{RoleConstants.Sales},{RoleConstants.Planner},{RoleConstants.Leader},{RoleConstants.Qc},{RoleConstants.Purchasing},{RoleConstants.Warehouse}")]
 public class ProductsController : MasterDataControllerBase
 {
-    private const string WriteRoles = $"{RoleConstants.Admin},{RoleConstants.Planner}";
+    private const string WriteRoles = $"{RoleConstants.Planner}";
 
     private readonly IProductService _service;
     private readonly IValidator<CreateProductDto> _createValidator;

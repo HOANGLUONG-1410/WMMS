@@ -15,7 +15,7 @@ namespace WMMS.API.Controllers;
 /// phê duyệt/từ chối chỉ dành cho OWNER.
 /// </summary>
 [Route("api/v1/purchase-requests")]
-[Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Owner},{RoleConstants.Planner},{RoleConstants.Purchasing}")]
+[Authorize(Roles = $"{RoleConstants.Owner},{RoleConstants.Planner},{RoleConstants.Purchasing}")]
 public class PurchaseRequestsController : MasterDataControllerBase
 {
     private readonly IPurchaseRequestService _purchaseRequestService;
@@ -117,7 +117,6 @@ public class PurchaseRequestsController : MasterDataControllerBase
     private bool IsPurchasingOnly()
     {
         return User.IsInRole(RoleConstants.Purchasing) &&
-               !User.IsInRole(RoleConstants.Admin) &&
                !User.IsInRole(RoleConstants.Owner) &&
                !User.IsInRole(RoleConstants.Planner);
     }

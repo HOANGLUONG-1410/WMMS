@@ -15,10 +15,10 @@ namespace WMMS.API.Controllers;
 /// (KHVT không có quyền CUD trên PO).
 /// </summary>
 [Route("api/v1/purchase-orders")]
-[Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Owner},{RoleConstants.Purchasing},{RoleConstants.Planner},{RoleConstants.Warehouse}")]
+[Authorize(Roles = $"{RoleConstants.Owner},{RoleConstants.Purchasing},{RoleConstants.Planner},{RoleConstants.Warehouse}")]
 public class PurchaseOrdersController : MasterDataControllerBase
 {
-    private const string WriteRoles = $"{RoleConstants.Admin},{RoleConstants.Purchasing}";
+    private const string WriteRoles = RoleConstants.Purchasing;
 
     private readonly IPurchaseOrderService _purchaseOrderService;
     private readonly IValidator<PurchaseOrderFilterDto> _filterValidator;
@@ -165,7 +165,7 @@ public class PurchaseOrdersController : MasterDataControllerBase
 
     /// <summary>SC-16: Cập nhật trạng thái vòng đời của PO (ISSUED, PARTIALLY_RECEIVED, FULFILLED, CANCELLED). Chỉ Chủ xưởng (OWNER) mới có quyền hủy đơn (CANCELLED).</summary>
     [HttpPut("{id:long}/status")]
-    [Authorize(Roles = $"{RoleConstants.Owner},{RoleConstants.Admin},{RoleConstants.Purchasing}")]
+    [Authorize(Roles = $"{RoleConstants.Owner},{RoleConstants.Purchasing}")]
     [ProducesResponseType(typeof(ApiResponse<PurchaseOrderDetailDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status403Forbidden)]
@@ -183,7 +183,7 @@ public class PurchaseOrdersController : MasterDataControllerBase
                 ApiResponse<object>.Fail("Chỉ Chủ xưởng mới có quyền hủy đơn đặt hàng.", MessageCodes.Msg11ForbiddenRule));
         }
 
-        if (!isCancelling && !User.IsInRole(RoleConstants.Admin) && !User.IsInRole(RoleConstants.Purchasing))
+        if (!isCancelling && !User.IsInRole(RoleConstants.Purchasing))
         {
             return StatusCode(
                 StatusCodes.Status403Forbidden,

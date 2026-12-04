@@ -57,10 +57,19 @@ public class OrderIntakeService : IOrderIntakeService
         CancellationToken cancellationToken = default)
     {
         var extractedRows = new List<StagingOrderRowDto>();
-        var detectedPoNumber = !string.IsNullOrWhiteSpace(poNumberOverride) ? poNumberOverride.Trim() : ExtractPoNumberFromFileName(fileName);
-        var detectedCustomerName = "Target Home US / Ashley Furniture";
+        // Không tự sinh mã PO vu vơ / tên khách hàng giả; chỉ lấy đúng dữ liệu bóc tách từ file Excel hoặc override hợp lệ
+        var detectedPoNumber = !string.IsNullOrWhiteSpace(poNumberOverride) ? poNumberOverride.Trim() : string.Empty;
+        var detectedCustomerName = string.Empty;
         var sheetName = "OrderDetails";
         ExcelOrderParseResultDto? parsedExcel = null;
+
+        if (excelStream is null)
+        {
+            throw new AppException(
+                "Vui lòng tải lên tệp Excel đơn đặt hàng (.xlsx hoặc .xls).",
+                400,
+                MessageCodes.Msg13ValidationError);
+        }
 
         if (excelStream is not null)
         {
@@ -119,11 +128,11 @@ public class OrderIntakeService : IOrderIntakeService
                 MessageCodes.Msg13ValidationError);
         }
 
-        // Nếu không truyền file (người dùng bấm nạp dữ liệu mẫu Staging từ SCR-ORD-02)
-        if (extractedRows.Count == 0)
-        {
-            extractedRows = BuildDefaultSampleStagingRows();
-        }
+        // Tạm ẩn luồng nạp dữ liệu mẫu khi không truyền file Excel
+        // if (extractedRows.Count == 0)
+        // {
+        //     extractedRows = BuildDefaultSampleStagingRows();
+        // }
 
         Customer? customer = null;
         if (customerIdOverride.HasValue)

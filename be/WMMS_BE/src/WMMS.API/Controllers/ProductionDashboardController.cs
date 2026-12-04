@@ -21,7 +21,7 @@ namespace WMMS.API.Controllers;
 /// </summary>
 [ApiController]
 [Route("api/v1/production-dashboard")]
-[Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Owner},{RoleConstants.Planner},{RoleConstants.Leader},{RoleConstants.Qc}")]
+[Authorize(Roles = $"{RoleConstants.Owner},{RoleConstants.Leader}")]
 public class ProductionDashboardController : ControllerBase
 {
     private readonly IProductionDashboardService _productionDashboardService;
@@ -78,7 +78,7 @@ public class ProductionDashboardController : ControllerBase
     /// Tổng hợp từ <c>overdrive_logs</c> để thống kê số lần Quản lý / Chủ xưởng phải duyệt phá khóa Hold Point theo người duyệt, người yêu cầu và trạm dừng.
     /// </summary>
     [HttpGet("overdrive-analytics")]
-    [Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Owner},{RoleConstants.Planner},{RoleConstants.Leader}")]
+    [Authorize(Roles = $"{RoleConstants.Owner},{RoleConstants.Leader}")]
     public async Task<ActionResult<ApiResponse<OverdriveAnalyticsReportDto>>> GetOverdriveAnalyticsReport(
         [FromQuery] QualityAnalyticsFilterDto? filter = null,
         CancellationToken cancellationToken = default)
@@ -93,7 +93,7 @@ public class ProductionDashboardController : ControllerBase
     /// Báo cáo Tổng hợp Phân tích Lỗi Chất lượng &amp; Thống kê Tần suất Phá khóa Ngoại lệ Overdriver trên một màn hình điều hành hợp nhất.
     /// </summary>
     [HttpGet("quality-and-overdrive-summary")]
-    [Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Owner},{RoleConstants.Planner}")]
+    [Authorize(Roles = $"{RoleConstants.Owner},{RoleConstants.Leader}")]
     public async Task<ActionResult<ApiResponse<QualityAndOverdriveAnalyticsDto>>> GetQualityAndOverdriveSummary(
         [FromQuery] QualityAnalyticsFilterDto? filter = null,
         CancellationToken cancellationToken = default)
@@ -108,7 +108,7 @@ public class ProductionDashboardController : ControllerBase
     /// Xuất tệp Excel (.xlsx) Báo cáo Thống kê Sản xuất, Tổng kết Tiến độ Đơn hàng &amp; Đối chiếu Hao hụt BOM chuẩn xưởng gỗ (EPPlus).
     /// </summary>
     [HttpGet("export/production-statistics-excel")]
-    [Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Owner},{RoleConstants.Planner},{RoleConstants.Leader}")]
+    [Authorize(Roles = $"{RoleConstants.Owner},{RoleConstants.Leader}")]
     public async Task<IActionResult> ExportProductionStatisticsExcel(
         [FromQuery] QualityAnalyticsFilterDto? filter = null,
         CancellationToken cancellationToken = default)
@@ -121,7 +121,7 @@ public class ProductionDashboardController : ControllerBase
     /// Xuất tệp Excel (.xlsx) Phiếu Kiểm định Chất lượng KCS &amp; Bảng Nhật ký Kiểm định Từng Công đoạn phục vụ lưu trữ nghiệm thu (EPPlus).
     /// </summary>
     [HttpGet("export/quality-inspection-excel")]
-    [Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Owner},{RoleConstants.Planner},{RoleConstants.Leader},{RoleConstants.Qc}")]
+    [Authorize(Roles = $"{RoleConstants.Owner},{RoleConstants.Leader}")]
     public async Task<IActionResult> ExportQualityInspectionExcel(
         [FromQuery] QualityAnalyticsFilterDto? filter = null,
         CancellationToken cancellationToken = default)
@@ -134,7 +134,7 @@ public class ProductionDashboardController : ControllerBase
     /// Xuất tệp Excel (.xlsx) Lịch sử Điều độ Phân xưởng, Lộ trình Thẻ Lô Kanban &amp; Nhật ký Phá khóa Ngoại lệ Hold Point (EPPlus).
     /// </summary>
     [HttpGet("export/workshop-dispatch-history-excel")]
-    [Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Owner},{RoleConstants.Planner},{RoleConstants.Leader}")]
+    [Authorize(Roles = $"{RoleConstants.Owner},{RoleConstants.Leader}")]
     public async Task<IActionResult> ExportWorkshopDispatchHistoryExcel(
         [FromQuery] QualityAnalyticsFilterDto? filter = null,
         CancellationToken cancellationToken = default)
@@ -147,7 +147,7 @@ public class ProductionDashboardController : ControllerBase
     /// Xuất Sổ tay Nghiệm thu Tổng hợp Toàn Xưởng (.xlsx) gồm đầy đủ 6 sheets: Tiến độ Đơn hàng, Đối chiếu Hao hụt, Phiếu KCS, Phân tích Lỗi, Điều độ Kanban &amp; Overdriver (EPPlus).
     /// </summary>
     [HttpGet("export/comprehensive-workbook-excel")]
-    [Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Owner},{RoleConstants.Planner}")]
+    [Authorize(Roles = $"{RoleConstants.Owner},{RoleConstants.Leader}")]
     public async Task<IActionResult> ExportComprehensiveWorkshopWorkbookExcel(
         [FromQuery] QualityAnalyticsFilterDto? filter = null,
         CancellationToken cancellationToken = default)

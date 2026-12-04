@@ -18,7 +18,7 @@ namespace WMMS.API.Controllers;
 /// </para>
 /// </summary>
 [Route("api/v1/inventory")]
-[Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Owner},{RoleConstants.Planner},{RoleConstants.Leader},{RoleConstants.Purchasing},{RoleConstants.Warehouse}")]
+[Authorize(Roles = $"{RoleConstants.Owner},{RoleConstants.Planner},{RoleConstants.Purchasing},{RoleConstants.Warehouse}")]
 public class InventoryController : MasterDataControllerBase
 {
     private readonly IInventoryService _inventoryService;
@@ -109,7 +109,7 @@ public class InventoryController : MasterDataControllerBase
     /// </summary>
     [Obsolete("Điểm cuối tương thích ngược (P2-08). Vui lòng sử dụng /api/v1/mrp/orders/{orderId}/allocate trên MrpController.")]
     [HttpPost("mrp/orders/{orderId:long}/allocate")]
-    [Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Owner},{RoleConstants.Planner},{RoleConstants.Warehouse}")]
+    [Authorize(Roles = $"{RoleConstants.Owner},{RoleConstants.Planner},{RoleConstants.Warehouse}")]
     [ProducesResponseType(typeof(ApiResponse<AutoAllocationResultDto>), StatusCodes.Status200OK)]
     public async Task<IActionResult> AllocateInventoryForOrderAsync(
         [FromRoute] long orderId,
@@ -127,7 +127,7 @@ public class InventoryController : MasterDataControllerBase
     /// </summary>
     [Obsolete("Điểm cuối tương thích ngược (P2-08). Vui lòng sử dụng /api/v1/mrp/spaces/{spaceId}/allocate trên MrpController.")]
     [HttpPost("mrp/spaces/{spaceId:long}/allocate")]
-    [Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Owner},{RoleConstants.Planner},{RoleConstants.Warehouse}")]
+    [Authorize(Roles = $"{RoleConstants.Owner},{RoleConstants.Planner},{RoleConstants.Warehouse}")]
     [ProducesResponseType(typeof(ApiResponse<AutoAllocationResultDto>), StatusCodes.Status200OK)]
     public async Task<IActionResult> AllocateInventoryForSpaceAsync(
         [FromRoute] long spaceId,
@@ -145,7 +145,7 @@ public class InventoryController : MasterDataControllerBase
     /// </summary>
     [Obsolete("Điểm cuối tương thích ngược (P2-08). Vui lòng sử dụng /api/v1/mrp/reallocate-by-etd trên MrpController.")]
     [HttpPost("mrp/reallocate-by-etd")]
-    [Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Owner},{RoleConstants.Planner},{RoleConstants.Warehouse}")]
+    [Authorize(Roles = $"{RoleConstants.Owner},{RoleConstants.Planner},{RoleConstants.Warehouse}")]
     [ProducesResponseType(typeof(ApiResponse<ReallocateByEtdResultDto>), StatusCodes.Status200OK)]
     public async Task<IActionResult> ReallocateByEtdAsync(
         [FromBody] ReallocateByEtdRequestDto? request,

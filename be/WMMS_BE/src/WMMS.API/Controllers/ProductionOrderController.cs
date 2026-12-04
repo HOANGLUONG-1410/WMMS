@@ -14,7 +14,7 @@ namespace WMMS.API.Controllers;
 /// </summary>
 [ApiController]
 [Route("api/v1/production-orders")]
-[Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Owner},{RoleConstants.Leader},{RoleConstants.Qc},{RoleConstants.Planner},{RoleConstants.Warehouse}")]
+[Authorize(Roles = $"{RoleConstants.Owner},{RoleConstants.Leader},{RoleConstants.Qc},{RoleConstants.Planner},{RoleConstants.Warehouse}")]
 public class ProductionOrderController : ControllerBase
 {
     private readonly IProductionOrderService _productionOrderService;
@@ -69,7 +69,7 @@ public class ProductionOrderController : ControllerBase
     /// <response code="400">Dữ liệu yêu cầu không hợp lệ hoặc vi phạm quy tắc chia lô / BOM chưa duyệt.</response>
     /// <response code="404">Không tìm thấy dòng sản phẩm đơn hàng.</response>
     [HttpPost("generate-batches")]
-    [Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Owner},{RoleConstants.Leader}")]
+    [Authorize(Roles = $"{RoleConstants.Owner},{RoleConstants.Leader}")]
     public async Task<ActionResult<ApiResponse<ProductionOrderSummaryDto>>> GenerateBatches([FromBody] GenerateBatchesRequestDto request)
     {
         // 1. Kiểm tra tính hợp lệ dữ liệu đầu vào thông qua FluentValidation
@@ -95,7 +95,7 @@ public class ProductionOrderController : ControllerBase
     /// Tự động kích hoạt khóa chốt chặn kỹ thuật (Hold Point Lock Engine) nếu là lô Overdrive chưa xuất phụ kiện.
     /// </summary>
     [HttpPost("batches/{batchId:long}/advance-step")]
-    [Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Owner},{RoleConstants.Leader}")]
+    [Authorize(Roles = $"{RoleConstants.Owner},{RoleConstants.Leader}")]
     public async Task<ActionResult<ApiResponse<ProductionBatchDto>>> AdvanceStep(
         long batchId,
         [FromBody] AdvanceStepRequestDto request)
@@ -118,7 +118,7 @@ public class ProductionOrderController : ControllerBase
     /// và thực thi thuật toán tách nhánh 97%-3% (sinh thẻ nhánh phụ REWORK_SUB_CARD nếu phát hiện lỗi).
     /// </summary>
     [HttpPost("batches/{batchId:long}/qc-inspect")]
-    [Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Owner},{RoleConstants.Qc}")]
+    [Authorize(Roles = $"{RoleConstants.Owner},{RoleConstants.Qc}")]
     public async Task<ActionResult<ApiResponse<QcInspectionResultDto>>> RecordQcInspection(
         long batchId,
         [FromBody] RecordQcInspectionDto request)
@@ -141,7 +141,7 @@ public class ProductionOrderController : ControllerBase
     /// khi cận hạn ETD nhưng thiếu phụ kiện ốc vít/sơn, thiết lập trạm dừng Hold Point.
     /// </summary>
     [HttpPost("batches/{batchId:long}/overdrive/request")]
-    [Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Owner},{RoleConstants.Leader}")]
+    [Authorize(Roles = $"{RoleConstants.Owner},{RoleConstants.Leader}")]
     public async Task<ActionResult<ApiResponse<OverdriveOperationResultDto>>> RequestOverdrive(
         long batchId,
         [FromBody] RequestOverdriveDto request)
@@ -164,7 +164,7 @@ public class ProductionOrderController : ControllerBase
     /// cho phép sơ chế phôi gỗ thô trước trạm dừng Hold Point và lưu vết Audit Log.
     /// </summary>
     [HttpPost("batches/{batchId:long}/overdrive/approve")]
-    [Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Owner}")]
+    [Authorize(Roles = $"{RoleConstants.Owner}")]
     public async Task<ActionResult<ApiResponse<OverdriveOperationResultDto>>> ApproveOverdrive(
         long batchId,
         [FromBody] ApproveOverdriveDto request)
@@ -186,7 +186,7 @@ public class ProductionOrderController : ControllerBase
     /// SC-20: Mở khóa chốt chặn Hold Point khi Thủ kho bấm xác nhận xuất kho phụ kiện bổ sung (Goods Issue).
     /// </summary>
     [HttpPost("batches/{batchId:long}/hold-point/unlock")]
-    [Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Owner},{RoleConstants.Warehouse}")]
+    [Authorize(Roles = $"{RoleConstants.Owner},{RoleConstants.Warehouse}")]
     public async Task<ActionResult<ApiResponse<OverdriveOperationResultDto>>> UnlockHoldPoint(long batchId)
     {
         long currentUserId = GetCurrentUserId();
@@ -201,7 +201,7 @@ public class ProductionOrderController : ControllerBase
     /// </para>
     /// </summary>
     [HttpPost("batches/{subBatchId:long}/reinspect")]
-    [Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Owner},{RoleConstants.Qc}")]
+    [Authorize(Roles = $"{RoleConstants.Owner},{RoleConstants.Qc}")]
     public async Task<ActionResult<ApiResponse<ReinspectSubBatchResultDto>>> ReinspectSubBatch(
         long subBatchId,
         [FromBody] ReinspectSubBatchDto request)
@@ -226,7 +226,7 @@ public class ProductionOrderController : ControllerBase
     /// </para>
     /// </summary>
     [HttpPost("batches/{subBatchId:long}/merge")]
-    [Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Owner},{RoleConstants.Leader}")]
+    [Authorize(Roles = $"{RoleConstants.Owner},{RoleConstants.Leader}")]
     public async Task<ActionResult<ApiResponse<MergeSubBatchResultDto>>> MergeSubBatch(
         long subBatchId,
         [FromBody] MergeSubBatchDto request)
@@ -251,7 +251,7 @@ public class ProductionOrderController : ControllerBase
     /// </para>
     /// </summary>
     [HttpPost("batches/{subBatchId:long}/continue-independent")]
-    [Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Owner},{RoleConstants.Leader}")]
+    [Authorize(Roles = $"{RoleConstants.Owner},{RoleConstants.Leader}")]
     public async Task<ActionResult<ApiResponse<ContinueSubBatchResultDto>>> ContinueSubBatchIndependently(
         long subBatchId,
         [FromBody] ContinueSubBatchIndependentlyDto request)
@@ -341,7 +341,7 @@ public class ProductionOrderController : ControllerBase
     /// <param name="cancellationToken">Token hủy tác vụ bất đồng bộ.</param>
     /// <returns>Thông tin Lô sản xuất bù kèm tiến trình 7 công đoạn trên Bảng Kanban.</returns>
     [HttpPost("batches/issue-replenish-lot")]
-    [Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Owner},{RoleConstants.Leader},{RoleConstants.Planner}")]
+    [Authorize(Roles = $"{RoleConstants.Owner},{RoleConstants.Leader},{RoleConstants.Planner}")]
     [ProducesResponseType(typeof(ApiResponse<ProductionBatchDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status404NotFound)]

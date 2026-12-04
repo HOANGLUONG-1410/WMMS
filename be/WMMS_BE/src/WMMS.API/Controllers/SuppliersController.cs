@@ -22,8 +22,8 @@ namespace WMMS.API.Controllers;
 [Authorize]
 public class SuppliersController : MasterDataControllerBase
 {
-    private const string SupplierReadRoles = $"{RoleConstants.Admin},{RoleConstants.Owner},{RoleConstants.Purchasing},{RoleConstants.Planner},{RoleConstants.Warehouse}";
-    private const string WriteRoles = $"{RoleConstants.Admin},{RoleConstants.Purchasing}";
+    private const string SupplierReadRoles = $"{RoleConstants.Owner},{RoleConstants.Purchasing},{RoleConstants.Planner},{RoleConstants.Warehouse}";
+    private const string WriteRoles = $"{RoleConstants.Purchasing}";
 
     private readonly ISupplierService _service;
     private readonly IValidator<CreateSupplierDto> _createValidator;

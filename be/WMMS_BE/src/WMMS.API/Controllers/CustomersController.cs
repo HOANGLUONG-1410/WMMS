@@ -21,8 +21,8 @@ namespace WMMS.API.Controllers;
 [Authorize]
 public class CustomersController : MasterDataControllerBase
 {
-    private const string ReadRoles = $"{RoleConstants.Admin},{RoleConstants.Owner},{RoleConstants.Sales},{RoleConstants.Planner},{RoleConstants.Purchasing},{RoleConstants.Warehouse}";
-    private const string WriteRoles = $"{RoleConstants.Admin},{RoleConstants.Sales},{RoleConstants.Owner}";
+    private const string ReadRoles = $"{RoleConstants.Owner},{RoleConstants.Sales}";
+    private const string WriteRoles = $"{RoleConstants.Sales},{RoleConstants.Owner}";
 
     private readonly ICustomerService _customerService;
     private readonly IValidator<CreateCustomerDto> _createValidator;

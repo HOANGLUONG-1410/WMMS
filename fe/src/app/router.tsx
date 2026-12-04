@@ -32,6 +32,7 @@ import ProductionProcessPage from "../features/production/pages/ProductionProces
 import ExecutiveDashboardPage from "../features/dashboard/pages/ExecutiveDashboardPage";
 import AnalyticsReportsPage from "../features/analytics/pages/AnalyticsReportsPage";
 import ReplacementApprovalPage from "../features/production/pages/ReplacementApprovalPage";
+import CustomerManagementPage from "../features/customers/pages/CustomerManagementPage";
 
 function RootLayout() {
   const navigate = useNavigate();
@@ -124,13 +125,12 @@ export const router = createBrowserRouter([
       },
 
       // ==========================================
-      // 2. Phân hệ Đơn hàng & Staging (Mọi vai trò sản xuất/kế hoạch/kinh doanh đều xem được đơn hàng & Space, trừ Purchasing)
+      // 2. Phân hệ Đơn hàng, Khách hàng & Staging (Mọi vai trò sản xuất/kế hoạch/kinh doanh đều xem được đơn hàng & Space, trừ Purchasing & Admin)
       // ==========================================
       {
         element: (
           <ProtectedRoute
             allowedRoles={[
-              ROLES.ADMIN,
               ROLES.OWNER,
               ROLES.SALES,
               ROLES.PLANNER,
@@ -145,16 +145,16 @@ export const router = createBrowserRouter([
         ],
       },
       {
-        element: <ProtectedRoute allowedRoles={[ROLES.SALES, ROLES.OWNER, ROLES.ADMIN]} />,
+        element: <ProtectedRoute allowedRoles={[ROLES.SALES, ROLES.OWNER]} />,
         children: [
           { path: "/orders/staging", element: <StagingGridPage /> },
+          { path: "/customers", element: <CustomerManagementPage /> },
         ],
       },
       {
         element: (
           <ProtectedRoute
             allowedRoles={[
-              ROLES.ADMIN,
               ROLES.OWNER,
               ROLES.SALES,
               ROLES.PLANNER,
@@ -170,10 +170,10 @@ export const router = createBrowserRouter([
       },
 
       // ==========================================
-      // 3. Phân hệ Kỹ thuật, BOM & Định tuyến động (OWNER, PLANNER, ADMIN)
+      // 3. Phân hệ Kỹ thuật, BOM & Định tuyến động (OWNER, PLANNER)
       // ==========================================
       {
-        element: <ProtectedRoute allowedRoles={[ROLES.OWNER, ROLES.PLANNER, ROLES.ADMIN]} />,
+        element: <ProtectedRoute allowedRoles={[ROLES.OWNER, ROLES.PLANNER]} />,
         children: [
           { path: "/bom", element: <BomBuilderPage /> },
         ],
@@ -186,7 +186,6 @@ export const router = createBrowserRouter([
               ROLES.PURCHASING,
               ROLES.WAREHOUSE,
               ROLES.PLANNER,
-              ROLES.ADMIN,
             ]}
           />
         ),
@@ -196,7 +195,7 @@ export const router = createBrowserRouter([
       },
 
       // ==========================================
-      // 4. Phân hệ Tồn kho & Đối soát (WAREHOUSE, PURCHASING, OWNER, PLANNER, ADMIN)
+      // 4. Phân hệ Tồn kho & Đối soát (WAREHOUSE, PURCHASING, OWNER, PLANNER)
       // ==========================================
       {
         element: (
@@ -206,7 +205,6 @@ export const router = createBrowserRouter([
               ROLES.PURCHASING,
               ROLES.OWNER,
               ROLES.PLANNER,
-              ROLES.ADMIN,
             ]}
           />
         ),
@@ -223,7 +221,6 @@ export const router = createBrowserRouter([
             allowedRoles={[
               ROLES.OWNER,
               ROLES.PLANNER,
-              ROLES.ADMIN,
               ROLES.PURCHASING,
               ROLES.WAREHOUSE,
             ]}
@@ -238,7 +235,7 @@ export const router = createBrowserRouter([
       },
 
       // ==========================================
-      // 5. Phân hệ Thu mua PO & PR (PURCHASING, OWNER, WAREHOUSE, PLANNER, ADMIN)
+      // 5. Phân hệ Thu mua PO & PR (PURCHASING, OWNER, WAREHOUSE, PLANNER)
       // ==========================================
       {
         element: (
@@ -248,7 +245,6 @@ export const router = createBrowserRouter([
               ROLES.OWNER,
               ROLES.WAREHOUSE,
               ROLES.PLANNER,
-              ROLES.ADMIN,
             ]}
           />
         ),
@@ -266,7 +262,6 @@ export const router = createBrowserRouter([
               ROLES.PURCHASING,
               ROLES.OWNER,
               ROLES.PLANNER,
-              ROLES.ADMIN,
             ]}
           />
         ),
@@ -279,10 +274,10 @@ export const router = createBrowserRouter([
       },
 
       // ==========================================
-      // 6. Phân hệ Thủ kho (WAREHOUSE, ADMIN)
+      // 6. Phân hệ Thủ kho (WAREHOUSE)
       // ==========================================
       {
-        element: <ProtectedRoute allowedRoles={[ROLES.WAREHOUSE, ROLES.ADMIN]} />,
+        element: <ProtectedRoute allowedRoles={[ROLES.WAREHOUSE]} />,
         children: [
           {
             path: "/warehouse/receipts",
@@ -296,11 +291,11 @@ export const router = createBrowserRouter([
       },
 
       // ==========================================
-      // 7. Phân hệ Điều hành & Sản xuất xưởng (OWNER, LEADER, QC, WAREHOUSE, ADMIN)
+      // 7. Phân hệ Điều hành & Sản xuất xưởng (OWNER, LEADER, QC, WAREHOUSE)
       // ==========================================
       {
         element: (
-          <ProtectedRoute allowedRoles={[ROLES.OWNER, ROLES.LEADER, ROLES.ADMIN]} />
+          <ProtectedRoute allowedRoles={[ROLES.OWNER, ROLES.LEADER]} />
         ),
         children: [
           {
@@ -322,7 +317,6 @@ export const router = createBrowserRouter([
               ROLES.OWNER,
               ROLES.WAREHOUSE,
               ROLES.PLANNER,
-              ROLES.ADMIN,
             ]}
           />
         ),
@@ -334,7 +328,7 @@ export const router = createBrowserRouter([
         ],
       },
       {
-        element: <ProtectedRoute allowedRoles={[ROLES.OWNER, ROLES.ADMIN]} />,
+        element: <ProtectedRoute allowedRoles={[ROLES.OWNER]} />,
         children: [
           {
             path: "/production/replacement-approvals",

@@ -18,10 +18,10 @@ namespace WMMS.API.Controllers;
 /// </para>
 /// </summary>
 [Route("api/v1/materials")]
-[Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Owner},{RoleConstants.Planner},{RoleConstants.Purchasing},{RoleConstants.Warehouse}")]
+[Authorize(Roles = $"{RoleConstants.Owner},{RoleConstants.Planner},{RoleConstants.Purchasing},{RoleConstants.Warehouse}")]
 public class MaterialsController : MasterDataControllerBase
 {
-    private const string WriteRoles = $"{RoleConstants.Admin},{RoleConstants.Owner},{RoleConstants.Planner},{RoleConstants.Warehouse}";
+    private const string WriteRoles = $"{RoleConstants.Owner},{RoleConstants.Planner},{RoleConstants.Warehouse}";
 
     private readonly IMaterialService _service;
     private readonly IValidator<CreateMaterialDto> _createValidator;

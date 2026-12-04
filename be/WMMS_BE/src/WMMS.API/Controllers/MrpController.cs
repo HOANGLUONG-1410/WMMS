@@ -15,7 +15,7 @@ namespace WMMS.API.Controllers;
 /// và tự động phân bổ lại vật tư mới nhập kho theo độ ưu tiên hạn giao hàng ETD sớm nhất (FIFO by ETD).
 /// </summary>
 [Route("api/v1/mrp")]
-[Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Owner},{RoleConstants.Planner},{RoleConstants.Leader},{RoleConstants.Purchasing},{RoleConstants.Warehouse}")]
+[Authorize(Roles = $"{RoleConstants.Owner},{RoleConstants.Planner},{RoleConstants.Leader},{RoleConstants.Purchasing},{RoleConstants.Warehouse}")]
 public class MrpController : MasterDataControllerBase
 {
     private readonly IMrpAllocationService _mrpAllocationService;
@@ -74,7 +74,7 @@ public class MrpController : MasterDataControllerBase
     /// và tự động gom phần thiếu hụt vào PR tổng hợp trong ngày (BR-PUR-01).
     /// </summary>
     [HttpPost("orders/{orderId:long}/auto-allocate")]
-    [Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Owner},{RoleConstants.Planner},{RoleConstants.Warehouse}")]
+    [Authorize(Roles = $"{RoleConstants.Owner},{RoleConstants.Planner},{RoleConstants.Warehouse}")]
     [ProducesResponseType(typeof(ApiResponse<AutoAllocationResultDto>), StatusCodes.Status200OK)]
     public async Task<IActionResult> ExecuteAutoAllocationForOrderAsync(
         [FromRoute] long orderId,
@@ -90,7 +90,7 @@ public class MrpController : MasterDataControllerBase
     /// SC-14: Thực thi thuật toán Phân bổ tồn kho tự động (Auto-Allocation) cho một Không gian Đơn hàng (<c>order_spaces</c>).
     /// </summary>
     [HttpPost("spaces/{spaceId:long}/auto-allocate")]
-    [Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Owner},{RoleConstants.Planner},{RoleConstants.Warehouse}")]
+    [Authorize(Roles = $"{RoleConstants.Owner},{RoleConstants.Planner},{RoleConstants.Warehouse}")]
     [ProducesResponseType(typeof(ApiResponse<AutoAllocationResultDto>), StatusCodes.Status200OK)]
     public async Task<IActionResult> ExecuteAutoAllocationForOrderSpaceAsync(
         [FromRoute] long spaceId,
@@ -106,7 +106,7 @@ public class MrpController : MasterDataControllerBase
     /// SC-14: Thực thi thuật toán Phân bổ tồn kho tự động cho một dòng sản phẩm đơn hàng (<c>order_items</c>) cụ thể.
     /// </summary>
     [HttpPost("order-items/{orderItemId:long}/auto-allocate")]
-    [Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Owner},{RoleConstants.Planner},{RoleConstants.Warehouse}")]
+    [Authorize(Roles = $"{RoleConstants.Owner},{RoleConstants.Planner},{RoleConstants.Warehouse}")]
     [ProducesResponseType(typeof(ApiResponse<AutoAllocationResultDto>), StatusCodes.Status200OK)]
     public async Task<IActionResult> ExecuteAutoAllocationForOrderItemAsync(
         [FromRoute] long orderItemId,
@@ -123,7 +123,7 @@ public class MrpController : MasterDataControllerBase
     /// theo thứ tự ưu tiên hạn giao hàng ETD sớm nhất (FIFO by Order ETD).
     /// </summary>
     [HttpPost("reallocate-by-etd")]
-    [Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Owner},{RoleConstants.Planner},{RoleConstants.Warehouse}")]
+    [Authorize(Roles = $"{RoleConstants.Owner},{RoleConstants.Planner},{RoleConstants.Warehouse}")]
     [ProducesResponseType(typeof(ApiResponse<ReallocateByEtdResultDto>), StatusCodes.Status200OK)]
     public async Task<IActionResult> ReallocateAvailableStockByEtdAsync(
         [FromBody] ReallocateByEtdRequestDto? request,
@@ -142,7 +142,7 @@ public class MrpController : MasterDataControllerBase
     /// Giải phóng (Release) phần vật tư đang giữ chỗ (RESERVED) của một đơn hàng về lại tồn kho khả dụng (Available Stock).
     /// </summary>
     [HttpPost("orders/{orderId:long}/release-allocations")]
-    [Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Owner},{RoleConstants.Planner},{RoleConstants.Warehouse}")]
+    [Authorize(Roles = $"{RoleConstants.Owner},{RoleConstants.Planner},{RoleConstants.Warehouse}")]
     [ProducesResponseType(typeof(ApiResponse<List<MaterialOrderAllocationDto>>), StatusCodes.Status200OK)]
     public async Task<IActionResult> ReleaseOrderAllocationsAsync(
         [FromRoute] long orderId,
@@ -194,7 +194,7 @@ public class MrpController : MasterDataControllerBase
     /// <param name="cancellationToken">Token hủy tác vụ bất đồng bộ.</param>
     /// <returns>Kết quả cấp bù vật tư phế phẩm và mã phiếu PR sinh tự động (nếu có).</returns>
     [HttpPost("scrap-replenishment-request")]
-    [Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Owner},{RoleConstants.Planner},{RoleConstants.Leader}")]
+    [Authorize(Roles = $"{RoleConstants.Owner},{RoleConstants.Planner},{RoleConstants.Leader}")]
     [ProducesResponseType(typeof(ApiResponse<ScrapReplenishmentResultDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status404NotFound)]
@@ -224,7 +224,7 @@ public class MrpController : MasterDataControllerBase
     /// <param name="scrappedQty">Số lượng phế phẩm muốn tính toán (nếu để trống, hệ thống tự động quét từ số lượng lỗi đã hủy).</param>
     /// <param name="cancellationToken">Token hủy tác vụ.</param>
     [HttpGet("order-items/{orderItemId:long}/scrap-replenishment-preview")]
-    [Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Owner},{RoleConstants.Planner},{RoleConstants.Leader},{RoleConstants.Warehouse}")]
+    [Authorize(Roles = $"{RoleConstants.Owner},{RoleConstants.Planner},{RoleConstants.Leader},{RoleConstants.Warehouse}")]
     [ProducesResponseType(typeof(ApiResponse<ScrapReplenishmentPreviewDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetScrapReplenishmentPreviewAsync(
@@ -242,7 +242,7 @@ public class MrpController : MasterDataControllerBase
     /// </summary>
     /// <param name="cancellationToken">Token hủy tác vụ.</param>
     [HttpGet("scrap-replenishment-requests")]
-    [Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Owner},{RoleConstants.Planner},{RoleConstants.Leader}")]
+    [Authorize(Roles = $"{RoleConstants.Owner},{RoleConstants.Planner},{RoleConstants.Leader}")]
     [ProducesResponseType(typeof(ApiResponse<List<ScrapReplenishmentSummaryDto>>), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetScrapReplenishmentRequestsAsync(CancellationToken cancellationToken)
     {
@@ -258,7 +258,7 @@ public class MrpController : MasterDataControllerBase
     /// <param name="request">DTO chứa ghi chú phê duyệt và tùy chọn tạo PR.</param>
     /// <param name="cancellationToken">Token hủy tác vụ.</param>
     [HttpPost("scrap-replenishment-requests/{orderItemId:long}/approve")]
-    [Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Owner}")]
+    [Authorize(Roles = $"{RoleConstants.Owner}")]
     [ProducesResponseType(typeof(ApiResponse<ScrapReplenishmentResultDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status404NotFound)]

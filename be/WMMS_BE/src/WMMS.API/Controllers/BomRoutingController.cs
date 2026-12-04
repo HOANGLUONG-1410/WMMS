@@ -15,11 +15,11 @@ namespace WMMS.API.Controllers;
 /// </summary>
 [ApiController]
 [Route("api/v1/bom")]
-[Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Owner},{RoleConstants.Planner},{RoleConstants.Leader},{RoleConstants.Purchasing},{RoleConstants.Warehouse}")]
+[Authorize(Roles = $"{RoleConstants.Owner},{RoleConstants.Planner},{RoleConstants.Leader},{RoleConstants.Warehouse}")]
 public class BomRoutingController : ControllerBase
 {
-    private const string BomWriteRoles = $"{RoleConstants.Admin},{RoleConstants.Owner},{RoleConstants.Planner}";
-    private const string OwnerAdminRoles = $"{RoleConstants.Admin},{RoleConstants.Owner}";
+    private const string BomWriteRoles = $"{RoleConstants.Owner},{RoleConstants.Planner}";
+    private const string OwnerAdminRoles = $"{RoleConstants.Owner}";
     private readonly IBomRoutingService _bomRoutingService;
     private readonly IValidator<CreateBomRequestDto> _createBomValidator;
     private readonly IValidator<UpdateBomRequestDto> _updateBomValidator;

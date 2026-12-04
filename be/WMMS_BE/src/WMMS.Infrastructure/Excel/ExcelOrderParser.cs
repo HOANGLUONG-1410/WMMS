@@ -71,26 +71,41 @@ public class ExcelOrderParser : IExcelOrderParser
                     continue;
                 }
 
-                // Bóc tách mã PO# (VD: "PO#22771200" hoặc "PO Number: 22771200")
-                if (cellText.StartsWith("PO#", StringComparison.OrdinalIgnoreCase) ||
-                    cellText.StartsWith("PO Number", StringComparison.OrdinalIgnoreCase) ||
-                    cellText.StartsWith("PO No", StringComparison.OrdinalIgnoreCase))
+                // Bóc tách mã PO# (VD: "PO#22771200", "PO # 22771200", "PO Number: PO#22771200", "Mã đơn hàng: ...")
+                // Giữ nguyên cả cụm "PO#..." theo đúng nội dung trên file Excel
+                if (string.IsNullOrWhiteSpace(result.DetectedPoNumber))
                 {
-                    var parts = cellText.Split(new[] { ':', '#' }, StringSplitOptions.RemoveEmptyEntries);
-                    if (parts.Length > 1 && !string.IsNullOrWhiteSpace(parts[^1]))
+                    var poHashMatch = Regex.Match(cellText, @"PO\s*#\s*([A-Za-z0-9\-_\/]+)", RegexOptions.IgnoreCase);
+                    if (poHashMatch.Success)
                     {
-                        result.DetectedPoNumber = parts[^1].Trim();
+                        result.DetectedPoNumber = $"PO#{poHashMatch.Groups[1].Value.Trim()}";
                     }
-                    else if (c + 1 <= maxCol)
+                    else
                     {
-                        var nextCell = GetCellString(worksheet, r, c + 1);
-                        if (!string.IsNullOrWhiteSpace(nextCell))
+                        var poLabelMatch = Regex.Match(
+                            cellText,
+                            @"^(?:PO\s*(?:Number|No\.?)|P/O\s*(?:Number|No\.?)|Order\s*(?:Number|No\.?|#)|M[aã]\s*[đd][ơo]n\s*h[aà]ng)\s*[:#]?\s*(.*)$",
+                            RegexOptions.IgnoreCase);
+                        if (poLabelMatch.Success)
                         {
-                            result.DetectedPoNumber = nextCell;
+                            var extracted = poLabelMatch.Groups[1].Value.Trim();
+                            if (!string.IsNullOrWhiteSpace(extracted))
+                            {
+                                result.DetectedPoNumber = extracted;
+                            }
+                            else if (c + 1 <= maxCol)
+                            {
+                                var nextCell = GetCellString(worksheet, r, c + 1);
+                                if (!string.IsNullOrWhiteSpace(nextCell))
+                                {
+                                    result.DetectedPoNumber = nextCell.Trim();
+                                }
+                            }
                         }
                     }
                 }
-                else if (cellText.StartsWith("Customer", StringComparison.OrdinalIgnoreCase) ||
+
+                if (cellText.StartsWith("Customer", StringComparison.OrdinalIgnoreCase) ||
                          cellText.StartsWith("Buyer", StringComparison.OrdinalIgnoreCase) ||
                          cellText.StartsWith("Client", StringComparison.OrdinalIgnoreCase))
                 {

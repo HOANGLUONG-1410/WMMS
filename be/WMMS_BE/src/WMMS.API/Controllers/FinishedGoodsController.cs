@@ -14,7 +14,7 @@ namespace WMMS.API.Controllers;
 /// </summary>
 [ApiController]
 [Route("api/v1/finished-goods")]
-[Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Owner},{RoleConstants.Leader},{RoleConstants.Warehouse},{RoleConstants.Planner},{RoleConstants.Qc},{RoleConstants.Sales}")]
+[Authorize(Roles = $"{RoleConstants.Owner},{RoleConstants.Leader},{RoleConstants.Warehouse},{RoleConstants.Planner},{RoleConstants.Qc},{RoleConstants.Sales}")]
 public class FinishedGoodsController : ControllerBase
 {
     private readonly IFinishedGoodsService _finishedGoodsService;
@@ -50,7 +50,7 @@ public class FinishedGoodsController : ControllerBase
     /// và tự động tính toán, đồng bộ trạng thái hoàn thành của `OrderItem` và `CustomerOrder`.
     /// </summary>
     [HttpPost("batches/{batchId:long}/complete")]
-    [Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Owner},{RoleConstants.Leader},{RoleConstants.Warehouse}")]
+    [Authorize(Roles = $"{RoleConstants.Owner},{RoleConstants.Leader},{RoleConstants.Warehouse}")]
     public async Task<ActionResult<ApiResponse<FinishedGoodsReceiptResultDto>>> CompleteBatch(
         long batchId,
         [FromBody] CompleteFinishedBatchRequestDto request,
@@ -107,7 +107,7 @@ public class FinishedGoodsController : ControllerBase
     /// Đồng bộ hóa tự động trạng thái của dòng sản phẩm (`OrderItem`) và đơn hàng (`CustomerOrder`) dựa trên sản lượng thành phẩm thực tế của các lô `DONE`.
     /// </summary>
     [HttpPost("orders/{orderId:long}/synchronize-progress")]
-    [Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Owner},{RoleConstants.Leader},{RoleConstants.Planner},{RoleConstants.Warehouse}")]
+    [Authorize(Roles = $"{RoleConstants.Owner},{RoleConstants.Leader},{RoleConstants.Planner},{RoleConstants.Warehouse}")]
     public async Task<ActionResult<ApiResponse<OrderProductionProgressDto>>> SynchronizeOrderProgress(
         long orderId,
         CancellationToken cancellationToken = default)
