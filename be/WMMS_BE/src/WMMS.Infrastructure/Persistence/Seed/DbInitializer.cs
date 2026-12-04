@@ -15,7 +15,8 @@ public static class DbInitializer
 {
     public static async Task SeedAsync(WmmsDbContext context)
     {
-        if (context.Database.IsRelational())
+        if (context.Database.IsRelational() &&
+            context.Database.ProviderName?.Contains("SqlServer", StringComparison.OrdinalIgnoreCase) == true)
         {
             await context.Database.ExecuteSqlRawAsync(@"
                 IF COL_LENGTH('purchase_orders', 'terms') IS NULL
@@ -25,6 +26,37 @@ public static class DbInitializer
                 IF COL_LENGTH('purchase_order_details', 'expected_delivery_date') IS NULL
                 BEGIN
                     ALTER TABLE [purchase_order_details] ADD [expected_delivery_date] datetime2 NULL;
+                END
+                IF OBJECT_ID('notifications', 'U') IS NULL
+                BEGIN
+                    CREATE TABLE [notifications] (
+                        [notification_id] bigint NOT NULL IDENTITY(1,1),
+                        [target_role] nvarchar(30) NOT NULL,
+                        [event_type] nvarchar(60) NOT NULL,
+                        [title] nvarchar(200) NOT NULL,
+                        [message] nvarchar(1000) NOT NULL,
+                        [reference_code] nvarchar(100) NULL,
+                        [space_key] nvarchar(100) NULL,
+                        [action_url] nvarchar(500) NULL,
+                        [created_by] bigint NULL,
+                        [created_at] datetime2 NOT NULL,
+                        CONSTRAINT [PK_notifications] PRIMARY KEY ([notification_id])
+                    );
+                    CREATE INDEX [IX_notifications_target_role_created_at] ON [notifications] ([target_role], [created_at] DESC);
+                END
+                IF OBJECT_ID('notification_reads', 'U') IS NULL
+                BEGIN
+                    CREATE TABLE [notification_reads] (
+                        [notification_read_id] bigint NOT NULL IDENTITY(1,1),
+                        [notification_id] bigint NOT NULL,
+                        [user_id] bigint NOT NULL,
+                        [read_at] datetime2 NOT NULL,
+                        CONSTRAINT [PK_notification_reads] PRIMARY KEY ([notification_read_id]),
+                        CONSTRAINT [FK_notification_reads_notifications_notification_id] FOREIGN KEY ([notification_id]) REFERENCES [notifications] ([notification_id]) ON DELETE CASCADE,
+                        CONSTRAINT [FK_notification_reads_users_user_id] FOREIGN KEY ([user_id]) REFERENCES [users] ([user_id]) ON DELETE CASCADE
+                    );
+                    CREATE UNIQUE INDEX [UX_notification_reads_notification_user] ON [notification_reads] ([notification_id], [user_id]);
+                    CREATE INDEX [IX_notification_reads_user_id] ON [notification_reads] ([user_id]);
                 END");
         }
 

@@ -55,8 +55,9 @@ builder.Services.AddScoped<IUserService, UserService>();
 builder.Services.AddScoped<IRoleService, RoleService>();
 builder.Services.AddScoped<IAuditLogService, AuditLogService>();
 
-// Phân hệ 4: Order Intake & Order Space Initialization (ORD - UC-30..UC-35)
+// Phân hệ 4: Order Intake & Order Space Initialization + Hệ thống Chuông Thông báo Nhiệm vụ (ORD - UC-30..UC-35)
 builder.Services.AddSignalR();
+builder.Services.AddScoped<ISystemNotificationService, WMMS.Infrastructure.Services.System.SystemNotificationService>();
 builder.Services.AddScoped<INotificationHubService, SignalRNotificationHubService>();
 builder.Services.AddScoped<IExcelOrderParser, ExcelOrderParser>();
 builder.Services.AddScoped<IOrderIntakeService, OrderIntakeService>();
@@ -128,6 +129,21 @@ builder.Services.AddAuthentication(options =>
         ValidAudience = jwtSettings["Audience"],
         IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(secretKey)),
         ClockSkew = TimeSpan.Zero
+    };
+
+    // Cho phép WebSocket SignalR gửi JWT qua query string ?access_token=... tại /hubs/notifications
+    options.Events = new JwtBearerEvents
+    {
+        OnMessageReceived = context =>
+        {
+            var accessToken = context.Request.Query["access_token"];
+            var path = context.HttpContext.Request.Path;
+            if (!string.IsNullOrEmpty(accessToken) && path.StartsWithSegments("/hubs/notifications"))
+            {
+                context.Token = accessToken;
+            }
+            return Task.CompletedTask;
+        }
     };
 });
 

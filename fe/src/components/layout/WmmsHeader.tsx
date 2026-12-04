@@ -4,6 +4,7 @@ import { useSession } from "../../features/auth/store/SessionContext";
 import { useLogout } from "../../features/auth/hooks/useLogout";
 import { ROLE_CONFIG } from "../../constants/wmmsConstants";
 import { getDefaultRouteForRole } from "./WmmsAppShell";
+import NotificationBell from "../../features/notifications/components/NotificationBell";
 
 export type RoleCode = keyof typeof ROLE_CONFIG;
 
@@ -159,6 +160,11 @@ export default function WmmsHeader({
               );
             })}
           </div>
+        )}
+
+        {/* Chuông thông báo nhiệm vụ cho mọi tài khoản trừ vai trò ADMIN */}
+        {activeRole !== ROLES.ADMIN && (
+          <NotificationBell activeRole={activeRole} />
         )}
 
         {/* User Profile Info */}
