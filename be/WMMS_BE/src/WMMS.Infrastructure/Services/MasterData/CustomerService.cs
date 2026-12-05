@@ -1,3 +1,6 @@
+using System.Globalization;
+using System.Text;
+using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using WMMS.Application.Common.Models;
 using WMMS.Application.DTOs.MasterData;
@@ -97,10 +100,18 @@ public class CustomerService : ICustomerService
     /// <inheritdoc />
     public async Task<CustomerDto> CreateCustomerAsync(CreateCustomerDto dto, long userId, string? ipAddress, CancellationToken cancellationToken = default)
     {
-        var code = dto.CustomerCode.Trim().ToUpperInvariant();
-        if (await _context.Customers.AnyAsync(c => c.CustomerCode.ToLower() == code.ToLower(), cancellationToken))
+        string code;
+        if (string.IsNullOrWhiteSpace(dto.CustomerCode))
         {
-            throw AppException.Conflict($"Mã khách hàng '{code}' đã tồn tại trong hệ thống. Vui lòng chọn mã khác.");
+            code = await GenerateUniqueCustomerCodeAsync(dto.CompanyName, cancellationToken);
+        }
+        else
+        {
+            code = dto.CustomerCode.Trim().ToUpperInvariant();
+            if (await _context.Customers.AnyAsync(c => c.CustomerCode.ToLower() == code.ToLower(), cancellationToken))
+            {
+                throw AppException.Conflict($"Mã khách hàng '{code}' đã tồn tại trong hệ thống. Vui lòng chọn mã khác.");
+            }
         }
 
         var now = DateTime.UtcNow;
@@ -206,6 +217,45 @@ public class CustomerService : ICustomerService
             $"Xóa khách hàng '{customer.CompanyName}' (Mã: {customer.CustomerCode}).");
 
         await _context.SaveChangesAsync(cancellationToken);
+    }
+
+    private async Task<string> GenerateUniqueCustomerCodeAsync(string? companyName, CancellationToken cancellationToken)
+    {
+        var initials = BuildCompanyInitials(companyName);
+        var nextIndex = await _context.Customers.CountAsync(cancellationToken) + 1;
+        while (true)
+        {
+            var candidate = $"CUST-{initials}-{nextIndex:000}";
+            var exists = await _context.Customers.AnyAsync(
+                c => c.CustomerCode.ToLower() == candidate.ToLower(),
+                cancellationToken);
+            if (!exists)
+            {
+                return candidate;
+            }
+            nextIndex++;
+        }
+    }
+
+    private static string BuildCompanyInitials(string? companyName)
+    {
+        if (string.IsNullOrWhiteSpace(companyName))
+        {
+            return "KH";
+        }
+
+        var normalized = companyName.Normalize(NormalizationForm.FormD);
+        var asciiChars = normalized
+            .Where(ch => CharUnicodeInfo.GetUnicodeCategory(ch) != UnicodeCategory.NonSpacingMark)
+            .Select(ch => ch is 'đ' or 'Đ' ? 'D' : ch)
+            .ToArray();
+        var clean = new string(asciiChars);
+        var words = Regex.Matches(clean, @"[A-Za-z0-9]+")
+            .Select(m => char.ToUpperInvariant(m.Value[0]))
+            .Take(4)
+            .ToArray();
+
+        return words.Length > 0 ? new string(words) : "KH";
     }
 
     private static CustomerDto ToDto(Customer c) => new()

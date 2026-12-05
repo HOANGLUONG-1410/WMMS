@@ -21,7 +21,7 @@ export interface PagedCustomerResult {
 }
 
 export interface CreateCustomerPayload {
-  customerCode: string;
+  customerCode?: string | null;
   companyName: string;
   contactPerson?: string | null;
   email?: string | null;

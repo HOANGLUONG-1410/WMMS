@@ -214,10 +214,10 @@ public class CustomerDto
     public DateTime? UpdatedAt { get; set; }
 }
 
-/// <summary>Yêu cầu tạo khách hàng (BR-MDM-01).</summary>
+/// <summary>Yêu cầu tạo khách hàng (BR-MDM-01). Nếu để trống <c>CustomerCode</c>, hệ thống tự động sinh mã duy nhất.</summary>
 public class CreateCustomerDto
 {
-    public string CustomerCode { get; set; } = string.Empty;
+    public string? CustomerCode { get; set; }
     public string CompanyName { get; set; } = string.Empty;
     public string? ContactPerson { get; set; }
     public string? Email { get; set; }

@@ -349,7 +349,7 @@ export default function StagingGridPage() {
         poNumber: poNumber.trim(),
         customerId: selectedCustomerId ? Number(selectedCustomerId) : null,
         customerName: customerName.trim(),
-        customerCountry: customerCountry.trim() || 'USA',
+        customerCountry: customerCountry.trim() || null,
         targetEtd: finalRows[0]?.targetEtd || new Date().toISOString(),
         rows: finalRows,
       });
@@ -369,7 +369,7 @@ export default function StagingGridPage() {
         customerName,
         poNumber: poNumber.trim(),
         orderDate: new Date().toISOString().split('T')[0],
-        etdDate: finalRows[0]?.targetEtd || '2026-11-30',
+        etdDate: createdSpace?.etdDate || finalRows[0]?.targetEtd || '',
         daysRemaining: 30,
         isUrgentEtd: false,
         totalOrderedUnits: totalUnits,
@@ -499,7 +499,7 @@ export default function StagingGridPage() {
                   onKeyDown={(e) => {
                     if (e.key === 'Escape') setIsCustomerDropdownOpen(false);
                   }}
-                  placeholder="Chọn khách hàng"
+                  placeholder="Chọn hoặc nhập tên khách hàng"
                   className="w-full pl-3.5 pr-9 py-2 text-sm rounded-lg border border-slate-300 bg-white text-slate-800 font-medium focus:outline-none focus:ring-2 focus:ring-blue-600"
                 />
                 <button
@@ -589,10 +589,15 @@ export default function StagingGridPage() {
               </label>
               <input
                 type="text"
-                readOnly
+                readOnly={!isNewCustomer && Boolean(selectedCustomerId)}
                 value={customerCountry}
+                onChange={(e) => setCustomerCountry(e.target.value)}
                 placeholder="—"
-                className="w-full px-3.5 py-2 text-sm rounded-lg border border-slate-300 bg-slate-50 text-slate-700 focus:outline-none"
+                className={`w-full px-3.5 py-2 text-sm rounded-lg border border-slate-300 ${
+                  !isNewCustomer && Boolean(selectedCustomerId)
+                    ? 'bg-slate-50 text-slate-700 focus:outline-none'
+                    : 'bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600'
+                }`}
               />
             </div>
 
