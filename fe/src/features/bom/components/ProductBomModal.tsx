@@ -99,7 +99,11 @@ export default function ProductBomModal({
   const isWaitingForMaterials =
     bomStatus === "WAITING_FOR_MATERIALS" || bomStatus === "WAITING_MAT";
   const hasActivePurchaseRequest = Boolean(serverBom?.hasActivePurchaseRequest);
-  const isReadOnlyBom = isLockedForProduction || hasActivePurchaseRequest || !canEditBom;
+  const isReadOnlyBom =
+    isLockedForProduction ||
+    isWaitingForMaterials ||
+    hasActivePurchaseRequest ||
+    !canEditBom;
 
   useEffect(() => {
     if (!isOpen || !lineItem) return;
@@ -799,13 +803,14 @@ export default function ProductBomModal({
             </div>
           )}
 
-          {hasActivePurchaseRequest ? (
+          {hasActivePurchaseRequest || isWaitingForMaterials ? (
             <div className="px-4 py-3 rounded-lg border border-amber-300 bg-amber-50 text-amber-900 text-sm font-medium">
-              Định mức BOM hiện đang bị khóa chỉnh sửa do đã có <strong>Phiếu yêu cầu mua hàng (PR)</strong> đang chờ duyệt hoặc đang xử lý. Chỉ có thể sửa lại BOM sau khi phiếu PR bị từ chối.
-            </div>
-          ) : isWaitingForMaterials ? (
-            <div className="px-4 py-3 rounded-lg border border-rose-200 bg-rose-50 text-rose-800 text-sm font-medium">
-              Định mức BOM đã được chốt nhưng tồn kho hiện tại <strong>chưa đủ nguyên vật liệu</strong>. Vui lòng chuyển sang bước <strong>Đối chiếu tồn kho &amp; Khóa vật tư</strong> để giữ chỗ phần có sẵn và lập yêu cầu mua hàng bổ sung.
+              Định mức BOM đang bị <strong>khóa chỉnh sửa</strong> do tồn kho{" "}
+              <strong>chưa đủ nguyên vật liệu</strong> và đang chờ Chủ xưởng xét
+              duyệt cấp mua (PR). Vui lòng chuyển sang{" "}
+              <strong>Đối chiếu tồn kho &amp; Khóa vật tư</strong> để theo dõi;
+              chỉ được mở khóa sửa và duyệt lại BOM sau khi Chủ xưởng{" "}
+              <strong>từ chối</strong> phiếu yêu cầu mua hàng.
             </div>
           ) : null}
 
@@ -1291,8 +1296,8 @@ export default function ProductBomModal({
                           <td className="py-3.5 px-4 text-right whitespace-nowrap">
                             {isReadOnlyBom ? (
                               <span className="inline-flex items-center px-2.5 py-1 text-xs font-semibold text-slate-500 bg-slate-100 border border-slate-200 rounded-md">
-                                {hasActivePurchaseRequest
-                                  ? "Đã khóa (Đang có PR)"
+                                {hasActivePurchaseRequest || isWaitingForMaterials
+                                  ? "Đã khóa"
                                   : isLockedForProduction
                                     ? "Đã khóa BOM"
                                     : "Chỉ xem"}

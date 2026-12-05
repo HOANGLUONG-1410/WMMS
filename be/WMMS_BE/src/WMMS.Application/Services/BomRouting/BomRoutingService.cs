@@ -472,10 +472,11 @@ public class BomRoutingService : IBomRoutingService
                 "BOM_LOCKED");
         }
 
-        if (await _bomRepository.HasActivePurchaseRequestForOrderItemAsync(bomHeader.OrderItemId))
+        if (bomHeader.BomStatus == BomStatusEnum.WAITING_FOR_MATERIALS
+            || await _bomRepository.HasActivePurchaseRequestForOrderItemAsync(bomHeader.OrderItemId))
         {
             throw new DomainException(
-                "Không thể chỉnh sửa định mức vật tư vì đã có Phiếu yêu cầu mua hàng (PR) đang xử lý. Chỉ có thể sửa lại BOM sau khi phiếu PR bị từ chối.",
+                "Không thể chỉnh sửa định mức vật tư vì BOM đang ở trạng thái chờ nguyên vật liệu / chờ Chủ xưởng xét duyệt phiếu yêu cầu mua hàng (PR). Chỉ có thể sửa lại BOM sau khi Chủ xưởng từ chối phiếu PR.",
                 "BOM_LOCKED_BY_ACTIVE_PR");
         }
 
@@ -604,10 +605,11 @@ public class BomRoutingService : IBomRoutingService
                 "INVALID_ORDER_ITEM_STATUS");
         }
 
-        if (await _bomRepository.HasActivePurchaseRequestForOrderItemAsync(bomHeader.OrderItemId))
+        if (bomHeader.BomStatus == BomStatusEnum.WAITING_FOR_MATERIALS
+            || await _bomRepository.HasActivePurchaseRequestForOrderItemAsync(bomHeader.OrderItemId))
         {
             throw new DomainException(
-                "Không thể phê duyệt lại định mức vật tư vì đã có Phiếu yêu cầu mua hàng (PR) đang xử lý. Chỉ có thể chỉnh sửa và duyệt lại sau khi phiếu PR bị từ chối.",
+                "Không thể phê duyệt lại định mức vật tư vì BOM đang ở trạng thái chờ nguyên vật liệu / chờ Chủ xưởng xét duyệt phiếu yêu cầu mua hàng (PR). Chỉ có thể chỉnh sửa và duyệt lại sau khi Chủ xưởng từ chối phiếu PR.",
                 "BOM_LOCKED_BY_ACTIVE_PR");
         }
 

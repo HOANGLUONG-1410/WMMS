@@ -249,6 +249,40 @@ public class PurchaseRequestService : IPurchaseRequestService
             var releasedOrderItemIds = new List<long>();
             int releasedAllocationLinesCount = 0;
 
+            if (newStatus == PrStatusEnum.APPROVED && _orderItemRepository != null)
+            {
+                var approvedOrderItemIds = pr.Items
+                    .SelectMany(i => ParseSourceOrders(i.SourceOrderIdsJson))
+                    .Where(s => s.OrderItemId.HasValue && s.OrderItemId.Value > 0)
+                    .Select(s => s.OrderItemId!.Value)
+                    .Distinct()
+                    .ToList();
+
+                foreach (var orderItemId in approvedOrderItemIds)
+                {
+                    var orderItem = await _orderItemRepository.GetByIdAsync(orderItemId);
+                    if (orderItem == null || orderItem.Status is OrderItemStatusEnum.IN_PROD or OrderItemStatusEnum.DONE)
+                    {
+                        continue;
+                    }
+
+                    // Khi PR đã được Chủ xưởng phê duyệt, chuyển BOM & OrderItem sang trạng thái Chờ vật tư (WAITING_FOR_MATERIALS / WAITING_MAT)
+                    var bom = await _bomRepository.GetByOrderItemIdAsync(orderItemId);
+                    if (bom != null && bom.BomStatus == BomStatusEnum.DRAFT)
+                    {
+                        bom.BomStatus = BomStatusEnum.WAITING_FOR_MATERIALS;
+                        bom.UpdatedAt = now;
+                        await _bomRepository.UpdateAsync(bom);
+                    }
+
+                    if (orderItem.Status == OrderItemStatusEnum.BOM_DRAFT)
+                    {
+                        orderItem.Status = OrderItemStatusEnum.WAITING_MAT;
+                        await _orderItemRepository.UpdateAsync(orderItem);
+                    }
+                }
+            }
+
             if (newStatus == PrStatusEnum.REJECTED &&
                 _materialAllocationRepository != null &&
                 _materialStockRepository != null &&

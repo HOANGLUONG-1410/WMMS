@@ -218,6 +218,12 @@ public class OrderItemScrapVarianceDto
     public int TotalDefectQty { get; set; }
     public int TotalReworkQty { get; set; }
     public int TotalScrappedQty { get; set; }
+    /// <summary>Tổng sản lượng đã phát hành qua các lô sản xuất bù (REPLENISH_LOT).</summary>
+    public int TotalReplenishedQty { get; set; }
+    /// <summary>Sản lượng còn thiếu thực tế cần phát hành thêm lô bù (0 nếu chưa có lô chính hoặc đã bù đủ 100%).</summary>
+    public int RemainingToReplenishQty { get; set; }
+    /// <summary>Cho phép bấm nút duyệt phát hành lô sản xuất bù hay đã đóng/khóa (true khi RemainingToReplenishQty &gt; 0).</summary>
+    public bool CanIssueReplenishLot { get; set; }
     public decimal PlannedBomScrapRatePercent { get; set; }
     public decimal ActualDefectRatePercent { get; set; }
     public decimal ActualIrrecoverableScrapRatePercent { get; set; }

@@ -135,6 +135,7 @@ export interface MrpMaterialRequirementLineDto {
   availableStockQty: number;
   allocatableNowQty: number;
   netShortageQty: number;
+  uncoveredShortageQty?: number;
   suggestedPrOrderQty: number;
   isShortage: boolean;
   supplyStatus: "RESERVED" | "SUFFICIENT" | "PARTIAL_SHORTAGE" | "CRITICAL_SHORTAGE" | string;
@@ -160,6 +161,8 @@ export interface MrpAnalysisResultDto {
   shortageMaterialsCount: number;
   overallReadinessStatus: "READY_TO_PRODUCE" | "WAITING_FOR_MATERIAL" | string;
   overallReadinessStatusLabel?: string;
+  hasPendingOrApprovedPr?: boolean;
+  canExecuteAllocation?: boolean;
   materialRequirements: MrpMaterialRequirementLineDto[];
 }
 
