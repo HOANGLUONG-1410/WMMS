@@ -5,7 +5,6 @@ import { ROLES } from "../../../constants/roles";
 import StockBalanceTable from "../components/StockBalanceTable";
 import StockDetailModal from "../components/StockDetailModal";
 import StockLedgerTable from "../components/StockLedgerTable";
-import { DEFAULT_INVENTORY_STOCKS } from "../data/defaultInventoryData";
 import { useInventoryLedger, useInventoryStocks } from "../hooks/useInventory";
 import type {
   InventoryLedgerFilterDto,
@@ -66,11 +65,8 @@ export default function InventoryStockPage() {
   const totalLedgerCount = ledgerResult?.totalCount ?? ledgerTransactions.length;
   const totalLedgerPages = ledgerResult?.totalPages;
 
-  // Tính toán các chỉ số KPI trên thẻ Header dựa trên toàn bộ 14 vật tư từ Backend
-  const referenceAllStocks =
-    allStocksResult?.items && allStocksResult.items.length > 0
-      ? allStocksResult.items
-      : DEFAULT_INVENTORY_STOCKS;
+  // Tính toán các chỉ số KPI trên thẻ Header dựa trên dữ liệu thực tế từ Backend (không dùng fallback dữ liệu giả)
+  const referenceAllStocks = allStocksResult?.items ?? [];
 
   const totalSkuCount = allStocksResult?.totalCount ?? referenceAllStocks.length;
   const allocatedItemsCount = referenceAllStocks.filter((s) => s.allocatedQty > 0).length;

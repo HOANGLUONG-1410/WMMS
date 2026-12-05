@@ -144,7 +144,7 @@ public class OrderIntakeService : IOrderIntakeService
 
         var validateRequest = new ValidateStagingGridRequestDto
         {
-            FileName = string.IsNullOrWhiteSpace(fileName) ? "PO_Target_Home_US_880515.xlsx" : fileName,
+            FileName = string.IsNullOrWhiteSpace(fileName) ? string.Empty : fileName.Trim(),
             PoNumber = detectedPoNumber,
             CustomerId = customer?.CustomerId,
             CustomerName = customer?.CompanyName ?? detectedCustomerName,
@@ -346,15 +346,15 @@ public class OrderIntakeService : IOrderIntakeService
         var canConfirm = validatedRows.Count > 0 && totalErrorCells == 0;
         var summaryMsg = totalErrorCells == 0
             ? $"Đã đọc thành công {validatedRows.Count} dòng sản phẩm ({matchedCatalogCount} sản phẩm có sẵn trong danh mục, {newProductCount} sản phẩm mới, 0 lỗi). Sẵn sàng xác nhận đơn hàng."
-            : $"Phát hiện {totalErrorCells} ô dữ liệu sai định dạng trên {invalidRowCount} dòng (được đánh dấu màu đỏ). Vui lòng chỉnh sửa trực tiếp trên bảng trước khi xác nhận.";
+            : $"Phát hiện {totalErrorCells} ô dữ liệu sai định dạng trên {invalidRowCount} dòng (được đánh dấu màu đỏ). Vui lòng kiểm tra và chỉnh sửa lại tệp Excel trước khi tải lên xác nhận.";
 
         return new StagingOrderGridResponseDto
         {
-            FileName = string.IsNullOrWhiteSpace(request.FileName) ? "PO_Target_Home_US_880515.xlsx" : request.FileName,
+            FileName = string.IsNullOrWhiteSpace(request.FileName) ? string.Empty : request.FileName.Trim(),
             SheetName = "OrderDetails",
-            PoNumber = string.IsNullOrWhiteSpace(request.PoNumber) ? "ASH-2026-OCT-880515" : request.PoNumber.Trim(),
+            PoNumber = string.IsNullOrWhiteSpace(request.PoNumber) ? string.Empty : request.PoNumber.Trim(),
             CustomerId = request.CustomerId,
-            CustomerName = string.IsNullOrWhiteSpace(request.CustomerName) ? "Target Home US" : request.CustomerName.Trim(),
+            CustomerName = string.IsNullOrWhiteSpace(request.CustomerName) ? string.Empty : request.CustomerName.Trim(),
             TotalRows = validatedRows.Count,
             MatchedCatalogCount = matchedCatalogCount,
             NewProductCount = newProductCount,
@@ -425,13 +425,13 @@ public class OrderIntakeService : IOrderIntakeService
             {
                 var generatedCode = !string.IsNullOrWhiteSpace(request.CustomerCode)
                     ? request.CustomerCode.Trim().ToUpperInvariant()
-                    : $"CUST-{now:MMdd}-{Random.Shared.Next(100, 999)}";
+                    : await GenerateUniqueCustomerCodeAsync(request.CustomerName, cancellationToken);
 
                 customer = new Customer
                 {
                     CustomerCode = generatedCode,
-                    CompanyName = string.IsNullOrWhiteSpace(request.CustomerName) ? $"Khách hàng {generatedCode}" : request.CustomerName.Trim(),
-                    Country = string.IsNullOrWhiteSpace(request.CustomerCountry) ? "USA" : request.CustomerCountry.Trim(),
+                    CompanyName = request.CustomerName.Trim(),
+                    Country = string.IsNullOrWhiteSpace(request.CustomerCountry) ? null : request.CustomerCountry.Trim(),
                     CreatedAt = now,
                     UpdatedAt = now
                 };
@@ -848,38 +848,47 @@ public class OrderIntakeService : IOrderIntakeService
                 ? "Đang gia công sản xuất tại xưởng"
                 : "Đang chờ phát lệnh sản xuất xuống xưởng";
 
-        // Xây dựng dòng thời gian hoạt động Recent Space Activity & Milestones (SCR-ORD-03)
+        // Xây dựng dòng thời gian hoạt động dựa trên dữ liệu thực tế từ DB (không gán tên/giờ giả)
         var milestones = new List<OrderSpaceMilestoneDto>();
         if (floorProgressPct > 0)
         {
+            var prodAt = order.UpdatedAt ?? order.CreatedAt;
             milestones.Add(new OrderSpaceMilestoneDto
             {
-                Title = "Đã xuất kho vật tư xuống xưởng sản xuất",
-                ActorAndTimestamp = $"{order.OrderDate.AddDays(4):dd/MM/yyyy} 14:20 bởi Vũ Đức Thắng (Thủ kho)",
-                Description = "Đã bàn giao đầy đủ gỗ phôi và phụ kiện kim khí cho Quản đốc. Đã mở khóa lô sản xuất.",
+                Title = "Đơn hàng đang gia công sản xuất tại xưởng",
+                ActorAndTimestamp = $"{prodAt:dd/MM/yyyy HH:mm}",
+                Description = floorSubtitle,
                 DotColor = "green",
-                OccurredAt = order.OrderDate.AddDays(4)
+                OccurredAt = prodAt
             });
         }
 
         if (bomReadyPct > 0)
         {
+            var latestBomAt = order.OrderItems
+                .Where(oi => oi.BomHeader != null)
+                .Select(oi => oi.BomHeader!.UpdatedAt ?? oi.BomHeader.CreatedAt)
+                .DefaultIfEmpty(order.UpdatedAt ?? order.CreatedAt)
+                .Max();
+
             milestones.Add(new OrderSpaceMilestoneDto
             {
-                Title = "Đã phê duyệt Định mức BOM & Quy trình công đoạn",
-                ActorAndTimestamp = $"{order.OrderDate.AddDays(1):dd/MM/yyyy} 10:15 bởi Nguyễn Văn Khoa (Chủ xưởng)",
-                Description = $"Đã cấu hình quy trình sản xuất 6 công đoạn và tính tổng nhu cầu vật tư (hao hụt {avgScrap:0.#}%).",
+                Title = "Đã thiết lập & phê duyệt Định mức BOM",
+                ActorAndTimestamp = $"{latestBomAt:dd/MM/yyyy HH:mm}",
+                Description = $"Đã duyệt {readyBomCount}/{lineDtos.Count} dòng sản phẩm (hao hụt trung bình {avgScrap:0.#}%).",
                 DotColor = "blue",
-                OccurredAt = order.OrderDate.AddDays(1)
+                OccurredAt = latestBomAt
             });
         }
 
-        var creatorName = order.Creator?.FullName ?? "Trần Thị Mai (Kinh doanh)";
+        var creatorLabel = !string.IsNullOrWhiteSpace(order.Creator?.FullName)
+            ? $" bởi {order.Creator.FullName}"
+            : string.Empty;
         milestones.Add(new OrderSpaceMilestoneDto
         {
             Title = "Khởi tạo Không gian Đơn hàng (Order Space)",
-            ActorAndTimestamp = $"{order.CreatedAt:dd/MM/yyyy HH:mm} bởi {creatorName}",
-            Description = "Đã xác nhận đơn hàng từ màn hình kiểm tra tạm, đính kèm bản vẽ kỹ thuật CAD và quy cách đóng gói.",
+            ActorAndTimestamp = $"{order.CreatedAt:dd/MM/yyyy HH:mm}{creatorLabel}",
+            Description = $"Đã xác nhận đơn hàng {order.PoNumber} gồm {lineDtos.Count} dòng sản phẩm ({totalUnits} sản phẩm).",
             DotColor = "slate",
             OccurredAt = order.CreatedAt
         });
@@ -1099,61 +1108,6 @@ public class OrderIntakeService : IOrderIntakeService
         };
     }
 
-    private static List<StagingOrderRowDto> BuildDefaultSampleStagingRows()
-    {
-        return new List<StagingOrderRowDto>
-        {
-            new()
-            {
-                RowNumber = 1,
-                ProductSku = "CHAIR-OAK-01",
-                ProductDescription = "Ghế ăn gỗ sồi Bắc Âu",
-                DimensionsMm = "450 x 520 x 850",
-                FinishColor = "Sơn PU bóng mờ tự nhiên",
-                OrderQty = 300,
-                TargetEtd = "2026-11-15",
-                FscRequired = true,
-                TechnicalDrawingName = "CAD_Chair_V2.pdf"
-            },
-            new()
-            {
-                RowNumber = 2,
-                ProductSku = "TABLE-OAK-02",
-                ProductDescription = "Bàn ăn chữ nhật gỗ sồi 1m8",
-                DimensionsMm = "1800 x 900 x 750",
-                FinishColor = "Màu gỗ óc chó tự nhiên",
-                OrderQty = 80,
-                TargetEtd = "2026-11-15",
-                FscRequired = true,
-                TechnicalDrawingName = "CAD_Table_180.pdf"
-            },
-            new()
-            {
-                RowNumber = 3,
-                ProductSku = "BENCH-OAK-03",
-                ProductDescription = "Ghế băng dài phòng ăn gỗ sồi",
-                DimensionsMm = "1400 x 380 x 450",
-                FinishColor = "Sơn PU bóng mờ tự nhiên",
-                OrderQty = 100,
-                TargetEtd = "2026-11-15",
-                FscRequired = true,
-                TechnicalDrawingName = "CAD_Bench_140.pdf"
-            },
-            new()
-            {
-                RowNumber = 4,
-                ProductSku = "STOOL-OAK-04",
-                ProductDescription = "Ghế đôn gỗ sồi nhỏ gọn",
-                DimensionsMm = "380 x 380 x 450",
-                FinishColor = "Màu gỗ sồi tự nhiên",
-                OrderQty = 150,
-                TargetEtd = "2026-11-20",
-                FscRequired = true,
-                TechnicalDrawingName = "CAD_Stool_V1.pdf"
-            }
-        };
-    }
-
     private static bool TryParseFlexibleDate(string input, out DateTime parsedDate)
     {
         var normalized = ExcelOrderParser.NormalizeDateString(input);
@@ -1167,20 +1121,43 @@ public class OrderIntakeService : IOrderIntakeService
                || DateTime.TryParse(normalized, CultureInfo.InvariantCulture, DateTimeStyles.None, out parsedDate);
     }
 
-    private static string ExtractPoNumberFromFileName(string fileName)
+    private async Task<string> GenerateUniqueCustomerCodeAsync(string? companyName, CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(fileName))
+        var initials = BuildCompanyInitials(companyName);
+        var nextIndex = await _context.Customers.CountAsync(cancellationToken) + 1;
+        while (true)
         {
-            return "ASH-2026-OCT-880515";
+            var candidate = $"CUST-{initials}-{nextIndex:000}";
+            var exists = await _context.Customers.AnyAsync(
+                c => c.CustomerCode.ToLower() == candidate.ToLower(),
+                cancellationToken);
+            if (!exists)
+            {
+                return candidate;
+            }
+            nextIndex++;
+        }
+    }
+
+    private static string BuildCompanyInitials(string? companyName)
+    {
+        if (string.IsNullOrWhiteSpace(companyName))
+        {
+            return "KH";
         }
 
-        var match = Regex.Match(fileName, @"(\d{5,8})");
-        if (match.Success)
-        {
-            return $"PO-2026-{match.Groups[1].Value}";
-        }
+        var normalized = companyName.Normalize(System.Text.NormalizationForm.FormD);
+        var asciiChars = normalized
+            .Where(ch => CharUnicodeInfo.GetUnicodeCategory(ch) != UnicodeCategory.NonSpacingMark)
+            .Select(ch => ch is 'đ' or 'Đ' ? 'D' : ch)
+            .ToArray();
+        var clean = new string(asciiChars);
+        var words = Regex.Matches(clean, @"[A-Za-z0-9]+")
+            .Select(m => char.ToUpperInvariant(m.Value[0]))
+            .Take(4)
+            .ToArray();
 
-        return "ASH-2026-OCT-880515";
+        return words.Length > 0 ? new string(words) : "KH";
     }
 
     private static string ExtractNumericSuffix(string poNumber)
@@ -1192,7 +1169,13 @@ public class OrderIntakeService : IOrderIntakeService
         }
 
         var anyDigits = Regex.Match(poNumber ?? string.Empty, @"(\d+)");
-        return anyDigits.Success ? anyDigits.Groups[1].Value : Random.Shared.Next(880500, 880999).ToString();
+        if (anyDigits.Success)
+        {
+            return anyDigits.Groups[1].Value;
+        }
+
+        var sanitized = Regex.Replace(poNumber ?? string.Empty, @"[^A-Za-z0-9]", "").ToUpperInvariant();
+        return !string.IsNullOrWhiteSpace(sanitized) ? sanitized : DateTime.UtcNow.ToString("yyyyMMddHHmmss");
     }
 
     private static string InferCategoryFromSku(string sku)

@@ -1483,6 +1483,103 @@ namespace WMMS.Infrastructure.Migrations
                     b.ToTable("system_configs", (string)null);
                 });
 
+            modelBuilder.Entity("WMMS.Domain.Entities.System.SystemNotification", b =>
+                {
+                    b.Property<long>("NotificationId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("notification_id");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("NotificationId"));
+
+                    b.Property<string>("ActionUrl")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)")
+                        .HasColumnName("action_url");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2")
+                        .HasColumnName("created_at");
+
+                    b.Property<long?>("CreatedBy")
+                        .HasColumnType("bigint")
+                        .HasColumnName("created_by");
+
+                    b.Property<string>("EventType")
+                        .IsRequired()
+                        .HasMaxLength(60)
+                        .HasColumnType("nvarchar(60)")
+                        .HasColumnName("event_type");
+
+                    b.Property<string>("Message")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)")
+                        .HasColumnName("message");
+
+                    b.Property<string>("ReferenceCode")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)")
+                        .HasColumnName("reference_code");
+
+                    b.Property<string>("SpaceKey")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)")
+                        .HasColumnName("space_key");
+
+                    b.Property<string>("TargetRole")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)")
+                        .HasColumnName("target_role");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)")
+                        .HasColumnName("title");
+
+                    b.HasKey("NotificationId");
+
+                    b.HasIndex("TargetRole", "CreatedAt")
+                        .HasDatabaseName("IX_notifications_target_role_created_at");
+
+                    b.ToTable("notifications", (string)null);
+                });
+
+            modelBuilder.Entity("WMMS.Domain.Entities.System.SystemNotificationRead", b =>
+                {
+                    b.Property<long>("NotificationReadId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("notification_read_id");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("NotificationReadId"));
+
+                    b.Property<long>("NotificationId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("notification_id");
+
+                    b.Property<DateTime>("ReadAt")
+                        .HasColumnType("datetime2")
+                        .HasColumnName("read_at");
+
+                    b.Property<long>("UserId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("user_id");
+
+                    b.HasKey("NotificationReadId");
+
+                    b.HasIndex("UserId")
+                        .HasDatabaseName("IX_notification_reads_user_id");
+
+                    b.HasIndex("NotificationId", "UserId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_notification_reads_notification_user");
+
+                    b.ToTable("notification_reads", (string)null);
+                });
+
             modelBuilder.Entity("WMMS.Domain.Entities.WarehousePo.GoodsReceipt", b =>
                 {
                     b.Property<long>("GrnId")
@@ -1649,6 +1746,10 @@ namespace WMMS.Infrastructure.Migrations
                         .HasColumnName("po_detail_id");
 
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("PoDetailId"));
+
+                    b.Property<DateTime?>("ExpectedDeliveryDate")
+                        .HasColumnType("datetime2")
+                        .HasColumnName("expected_delivery_date");
 
                     b.Property<long>("MaterialId")
                         .HasColumnType("bigint")
@@ -2087,6 +2188,25 @@ namespace WMMS.Infrastructure.Migrations
                     b.Navigation("CustomerOrder");
                 });
 
+            modelBuilder.Entity("WMMS.Domain.Entities.System.SystemNotificationRead", b =>
+                {
+                    b.HasOne("WMMS.Domain.Entities.System.SystemNotification", "Notification")
+                        .WithMany("Reads")
+                        .HasForeignKey("NotificationId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("WMMS.Domain.Entities.Identity.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Notification");
+
+                    b.Navigation("User");
+                });
+
             modelBuilder.Entity("WMMS.Domain.Entities.WarehousePo.GoodsReceipt", b =>
                 {
                     b.HasOne("WMMS.Domain.Entities.WarehousePo.PurchaseOrder", "PurchaseOrder")
@@ -2261,6 +2381,11 @@ namespace WMMS.Infrastructure.Migrations
                     b.Navigation("MaterialAllocations");
 
                     b.Navigation("ProductionBatches");
+                });
+
+            modelBuilder.Entity("WMMS.Domain.Entities.System.SystemNotification", b =>
+                {
+                    b.Navigation("Reads");
                 });
 
             modelBuilder.Entity("WMMS.Domain.Entities.WarehousePo.PurchaseOrder", b =>

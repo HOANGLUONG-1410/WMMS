@@ -122,10 +122,6 @@ export default function CustomerManagementPage() {
     e.preventDefault();
     setFormError(null);
 
-    if (modalMode === "create" && !form.customerCode.trim()) {
-      setFormError("Vui lòng nhập Mã khách hàng.");
-      return;
-    }
     if (!form.companyName.trim()) {
       setFormError("Vui lòng nhập Tên công ty / khách hàng.");
       return;
@@ -133,7 +129,7 @@ export default function CustomerManagementPage() {
 
     if (modalMode === "create") {
       createMutation.mutate({
-        customerCode: form.customerCode.trim().toUpperCase(),
+        customerCode: form.customerCode.trim() ? form.customerCode.trim().toUpperCase() : null,
         companyName: form.companyName.trim(),
         contactPerson: form.contactPerson.trim() || null,
         email: form.email.trim() || null,
@@ -352,14 +348,14 @@ export default function CustomerManagementPage() {
 
               <div>
                 <label className="block text-sm font-medium text-slate-700 mb-1.5">
-                  Mã khách hàng <span className="text-rose-500">*</span>
+                  Mã khách hàng
                 </label>
                 <input
                   type="text"
                   value={form.customerCode}
                   disabled={modalMode === "edit"}
                   onChange={(e) => setForm((f) => ({ ...f, customerCode: e.target.value }))}
-                  placeholder="VD: CUST-ASHLEY-US"
+                  placeholder={modalMode === "create" ? "Để trống để tự động tạo mã" : ""}
                   className="w-full px-3.5 py-2 text-sm rounded-lg border border-slate-300 bg-white disabled:bg-slate-100 disabled:text-slate-500 font-mono text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
                 />
               </div>
@@ -372,7 +368,6 @@ export default function CustomerManagementPage() {
                   type="text"
                   value={form.companyName}
                   onChange={(e) => setForm((f) => ({ ...f, companyName: e.target.value }))}
-                  placeholder="VD: Ashley Furniture Industries"
                   className="w-full px-3.5 py-2 text-sm rounded-lg border border-slate-300 bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
                 />
               </div>
@@ -386,7 +381,6 @@ export default function CustomerManagementPage() {
                     type="text"
                     value={form.country}
                     onChange={(e) => setForm((f) => ({ ...f, country: e.target.value }))}
-                    placeholder="VD: USA / EU / Việt Nam"
                     className="w-full px-3.5 py-2 text-sm rounded-lg border border-slate-300 bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
                   />
                 </div>
@@ -399,7 +393,6 @@ export default function CustomerManagementPage() {
                     type="text"
                     value={form.contactPerson}
                     onChange={(e) => setForm((f) => ({ ...f, contactPerson: e.target.value }))}
-                    placeholder="Tên đại diện"
                     className="w-full px-3.5 py-2 text-sm rounded-lg border border-slate-300 bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
                   />
                 </div>
@@ -413,7 +406,6 @@ export default function CustomerManagementPage() {
                   type="email"
                   value={form.email}
                   onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))}
-                  placeholder="contact@company.com"
                   className="w-full px-3.5 py-2 text-sm rounded-lg border border-slate-300 bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
                 />
               </div>

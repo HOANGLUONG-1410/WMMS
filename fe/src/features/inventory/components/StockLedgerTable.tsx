@@ -1,6 +1,5 @@
 import { Fragment, useState, type FormEvent } from "react";
 import DateInputDdMmYyyy from "../../../components/ui/DateInputDdMmYyyy";
-import { DEFAULT_INVENTORY_STOCKS } from "../data/defaultInventoryData";
 import type {
   InventoryLedgerFilterDto,
   InventoryStockDto,
@@ -31,8 +30,7 @@ export default function StockLedgerTable({
   onResetFilter,
 }: StockLedgerTableProps) {
   const [searchInput, setSearchInput] = useState(filter.search || "");
-  const materialOptions =
-    allMaterials && allMaterials.length > 0 ? allMaterials : DEFAULT_INVENTORY_STOCKS;
+  const materialOptions = allMaterials ?? [];
   const formatQty = (val: number, uom: string) => {
     const upper = (uom || "").toUpperCase();
     const formatted =

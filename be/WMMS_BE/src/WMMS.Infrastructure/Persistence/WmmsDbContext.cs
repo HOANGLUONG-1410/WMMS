@@ -59,8 +59,10 @@ public class WmmsDbContext : DbContext
     public DbSet<DefectLog> DefectLogs => Set<DefectLog>();
     public DbSet<OverdriveLog> OverdriveLogs => Set<OverdriveLog>();
 
-    // System Configurations
+    // System Configurations & Task Notifications
     public DbSet<SystemConfig> SystemConfigs => Set<SystemConfig>();
+    public DbSet<SystemNotification> SystemNotifications => Set<SystemNotification>();
+    public DbSet<SystemNotificationRead> SystemNotificationReads => Set<SystemNotificationRead>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

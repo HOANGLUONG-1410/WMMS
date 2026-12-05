@@ -1,35 +1,105 @@
+using System.Security.Claims;
+using System.Text.Json;
 using Microsoft.AspNetCore.SignalR;
+using Microsoft.EntityFrameworkCore;
+using WMMS.Application.DTOs.System;
 using WMMS.Application.Interfaces.External;
+using WMMS.Application.Interfaces.Services;
+using WMMS.Domain.Constants;
+using WMMS.Infrastructure.Persistence;
 
 namespace WMMS.API.Hubs;
 
 /// <summary>
-/// SignalR Hub phát thông báo thời gian thực cho các vai trò trong xưởng (Sales, Material Planning Staff, Purchasing, Warehouse, Owner).
+/// SignalR Hub phát thông báo nhiệm vụ thời gian thực cho các vai trò nghiệp vụ trong xưởng
+/// (<c>SALES</c>, <c>PLANNER</c>, <c>OWNER</c>, <c>PURCHASING</c>, <c>WAREHOUSE</c>, <c>LEADER</c>, <c>QC</c>; loại trừ <c>ADMIN</c>).
 /// Endpoint kết nối: <c>/hubs/notifications</c>.
 /// </summary>
 public class WmmsNotificationHub : Hub
 {
+    private static readonly string[] OperationalRoles =
+    {
+        RoleConstants.Owner,
+        RoleConstants.Sales,
+        RoleConstants.Planner,
+        RoleConstants.Purchasing,
+        RoleConstants.Warehouse,
+        RoleConstants.Leader,
+        RoleConstants.Qc
+    };
+
+    /// <summary>
+    /// Đăng ký nhận thông báo thời gian thực cho đúng vai trò đang kích hoạt trên giao diện Header.
+    /// Nếu chuyển sang <c>ADMIN</c>, kết nối sẽ rời khỏi mọi nhóm thông báo nghiệp vụ.
+    /// </summary>
     public async Task JoinRoleGroup(string roleCode)
+    {
+        foreach (var existingRole in OperationalRoles)
+        {
+            await Groups.RemoveFromGroupAsync(Context.ConnectionId, existingRole);
+        }
+
+        if (string.IsNullOrWhiteSpace(roleCode))
+        {
+            return;
+        }
+
+        var normalizedRole = roleCode.Trim().ToUpperInvariant();
+        if (string.Equals(normalizedRole, RoleConstants.Admin, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        // Nếu kết nối đã xác thực JWT, chỉ cho phép tham gia nhóm thuộc quyền sở hữu của tài khoản đó
+        if (Context.User?.Identity?.IsAuthenticated == true)
+        {
+            var claimedRoles = Context.User.FindAll(ClaimTypes.Role)
+                .Concat(Context.User.FindAll("role"))
+                .Select(c => c.Value.Trim().ToUpperInvariant())
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+            if (claimedRoles.Count > 0 && !claimedRoles.Contains(normalizedRole))
+            {
+                return;
+            }
+        }
+
+        await Groups.AddToGroupAsync(Context.ConnectionId, normalizedRole);
+    }
+
+    /// <summary>Rời khỏi nhóm vai trò thông báo khi đăng xuất hoặc đổi vai trò.</summary>
+    public async Task LeaveRoleGroup(string roleCode)
     {
         if (!string.IsNullOrWhiteSpace(roleCode))
         {
-            await Groups.AddToGroupAsync(Context.ConnectionId, roleCode.Trim().ToUpperInvariant());
+            await Groups.RemoveFromGroupAsync(Context.ConnectionId, roleCode.Trim().ToUpperInvariant());
         }
     }
 }
 
 /// <summary>
-/// Triển khai <see cref="INotificationHubService"/> qua <see cref="IHubContext{WmmsNotificationHub}"/>.
+/// Triển khai hợp nhất <see cref="INotificationHubService"/>:
+/// vừa lưu trữ bền vững vào bảng <c>notifications</c> qua <see cref="ISystemNotificationService"/>,
+/// vừa phát thời gian thực qua <see cref="IHubContext{WmmsNotificationHub}"/> tới đúng <c>TargetRole</c>.
 /// </summary>
 public class SignalRNotificationHubService : INotificationHubService
 {
-    private readonly IHubContext<WmmsNotificationHub> _hubContext;
+    private readonly ISystemNotificationService _notificationService;
+    private readonly WmmsDbContext _dbContext;
+    private readonly IHubContext<WmmsNotificationHub>? _hubContext;
 
-    public SignalRNotificationHubService(IHubContext<WmmsNotificationHub> hubContext)
+    /// <summary>Khởi tạo dịch vụ lưu trữ và phát thông báo nhiệm vụ thời gian thực.</summary>
+    public SignalRNotificationHubService(
+        ISystemNotificationService notificationService,
+        WmmsDbContext dbContext,
+        IHubContext<WmmsNotificationHub>? hubContext = null)
     {
+        _notificationService = notificationService;
+        _dbContext = dbContext;
         _hubContext = hubContext;
     }
 
+    /// <inheritdoc />
     public async Task NotifyOrderSpaceCreatedAsync(
         string spaceKey,
         string poNumber,
@@ -38,67 +108,104 @@ public class SignalRNotificationHubService : INotificationHubService
         int lineItemsCount,
         CancellationToken cancellationToken = default)
     {
-        var payload = new
+        await SaveAndPushAsync(new CreateSystemNotificationRequest
         {
-            EventType = "ORDER_SPACE_CREATED",
+            TargetRole = RoleConstants.Planner,
+            EventType = "ORDER_CONFIRMED",
+            Title = $"Đơn hàng mới {poNumber} cần lập BOM",
+            Message = $"Kinh doanh vừa hoàn tất bóc tách & xác nhận đơn hàng {poNumber} ({customerName} — {totalUnits} SP, {lineItemsCount} mã hàng). Vui lòng thiết lập định mức BOM và đối chiếu tồn kho.",
+            ReferenceCode = poNumber,
             SpaceKey = spaceKey,
-            PoNumber = poNumber,
-            CustomerName = customerName,
-            TotalUnits = totalUnits,
-            LineItemsCount = lineItemsCount,
-            Message = $"Không gian đơn hàng mới {spaceKey} (PO: {poNumber} - {customerName}, {totalUnits} sản phẩm) đã được khởi tạo. Bộ phận Kế hoạch vật tư vui lòng kiểm tra và bóc tách định mức BOM.",
-            TimestampUtc = DateTime.UtcNow
-        };
-
-        await _hubContext.Clients.All.SendAsync("ReceiveNotification", payload, cancellationToken);
+            ActionUrl = !string.IsNullOrWhiteSpace(spaceKey)
+                ? $"/orders/spaces/{Uri.EscapeDataString(spaceKey)}"
+                : "/orders"
+        }, cancellationToken);
     }
 
+    /// <inheritdoc />
     public async Task NotifyBomApprovedAsync(
         long bomId,
         string productSku,
         bool hasShortage,
         CancellationToken cancellationToken = default)
     {
-        var payload = new
+        if (!hasShortage)
         {
-            EventType = "BOM_APPROVED",
-            BomId = bomId,
-            ProductSku = productSku,
-            HasShortage = hasShortage,
-            Message = hasShortage
-                ? $"Định mức BOM #{bomId} (Mã SP: {productSku}) đã chốt nhưng phát hiện thiếu tồn kho khả dụng. Đã đưa vào danh sách chờ tổng hợp phiếu yêu cầu mua hàng (PR)."
-                : $"Định mức BOM #{bomId} (Mã SP: {productSku}) đã đủ vật tư khả dụng và sẵn sàng đưa vào sản xuất.",
-            TimestampUtc = DateTime.UtcNow
-        };
-
-        await _hubContext.Clients.All.SendAsync("ReceiveNotification", payload, cancellationToken);
+            await SaveAndPushAsync(new CreateSystemNotificationRequest
+            {
+                TargetRole = RoleConstants.Warehouse,
+                EventType = "BOM_READY_FOR_ISSUE",
+                Title = $"BOM #{bomId} ({productSku}) đủ vật tư khả dụng",
+                Message = $"Định mức BOM #{bomId} của mã SP {productSku} đã chốt đủ vật tư khả dụng. Vui lòng kiểm tra cấp phát xuất kho khi đơn hàng đã khóa vật tư.",
+                ReferenceCode = productSku,
+                ActionUrl = "/warehouse/issues"
+            }, cancellationToken);
+        }
     }
 
+    /// <inheritdoc />
+    public async Task NotifyPurchaseRequestCreatedAsync(
+        string prCode,
+        string? poNumber,
+        string? spaceKey,
+        int shortageMaterialCount,
+        long? actorUserId = null,
+        CancellationToken cancellationToken = default)
+    {
+        var orderLabel = !string.IsNullOrWhiteSpace(poNumber) ? $" cho đơn {poNumber}" : string.Empty;
+        await SaveAndPushAsync(new CreateSystemNotificationRequest
+        {
+            TargetRole = RoleConstants.Owner,
+            EventType = "PR_CREATED",
+            Title = $"Phiếu mua hàng {prCode} chờ phê duyệt",
+            Message = $"Phát hiện thiếu {shortageMaterialCount} loại vật tư{orderLabel} sau khi xử lý BOM. Chủ xưởng vui lòng xem xét và phê duyệt phiếu yêu cầu mua hàng {prCode}.",
+            ReferenceCode = prCode,
+            SpaceKey = spaceKey,
+            ActionUrl = "/purchasing/requisitions",
+            CreatedBy = actorUserId
+        }, cancellationToken);
+    }
+
+    /// <inheritdoc />
     public async Task NotifyPurchaseRequestDecidedAsync(
         string prCode,
         bool approved,
         string? reasonOrNotes,
         CancellationToken cancellationToken = default)
     {
-        var payload = new
+        if (approved)
         {
-            EventType = approved ? "PR_APPROVED" : "PR_REJECTED",
-            PrCode = prCode,
-            Approved = approved,
-            Detail = reasonOrNotes,
-            Message = approved
-                ? $"Phiếu yêu cầu mua hàng {prCode} đã được Chủ xưởng phê duyệt. Bộ phận Mua hàng có thể phân nhóm theo nhà cung cấp và phát hành đơn mua hàng (PO)."
-                : $"Phiếu yêu cầu mua hàng {prCode} đã bị Chủ xưởng từ chối. Lý do: {reasonOrNotes}. Bộ phận Kế hoạch vật tư vui lòng kiểm tra và điều chỉnh lại.",
-            TimestampUtc = DateTime.UtcNow
-        };
+            await SaveAndPushAsync(new CreateSystemNotificationRequest
+            {
+                TargetRole = RoleConstants.Purchasing,
+                EventType = "PR_APPROVED",
+                Title = $"Phiếu {prCode} đã duyệt — cần mua sắm",
+                Message = $"Chủ xưởng đã phê duyệt phiếu yêu cầu mua hàng {prCode}. Bộ phận Thu mua vui lòng phân nhóm nhà cung cấp và phát hành đơn đặt hàng (PO).",
+                ReferenceCode = prCode,
+                ActionUrl = "/purchasing/orders"
+            }, cancellationToken);
+        }
+        else
+        {
+            var resolvedSpaceKey = await TryResolveSpaceKeyFromPrAsync(prCode, cancellationToken);
+            var actionUrl = !string.IsNullOrWhiteSpace(resolvedSpaceKey)
+                ? $"/bom?spaceKey={Uri.EscapeDataString(resolvedSpaceKey)}"
+                : "/orders";
 
-        var targetRoles = approved
-            ? new[] { "PURCHASING", "PLANNER", "OWNER" }
-            : new[] { "PLANNER", "OWNER" };
-
-        await _hubContext.Clients.Groups(targetRoles).SendAsync("ReceiveNotification", payload, cancellationToken);
+            await SaveAndPushAsync(new CreateSystemNotificationRequest
+            {
+                TargetRole = RoleConstants.Planner,
+                EventType = "PR_REJECTED",
+                Title = $"Phiếu {prCode} bị từ chối — cần làm lại BOM",
+                Message = $"Chủ xưởng không phê duyệt phiếu mua hàng {prCode}. Lý do: {reasonOrNotes ?? "Cần rà soát lại định mức vật tư"}. Vui lòng điều chỉnh lại BOM và gửi duyệt lại.",
+                ReferenceCode = prCode,
+                SpaceKey = resolvedSpaceKey,
+                ActionUrl = actionUrl
+            }, cancellationToken);
+        }
     }
 
+    /// <inheritdoc />
     public async Task NotifyPurchaseOrderChangedAsync(
         string poCode,
         string supplierName,
@@ -106,22 +213,47 @@ public class SignalRNotificationHubService : INotificationHubService
         bool isNew,
         CancellationToken cancellationToken = default)
     {
-        var payload = new
+        await SaveAndPushAsync(new CreateSystemNotificationRequest
         {
+            TargetRole = RoleConstants.Warehouse,
             EventType = isNew ? "PO_ISSUED" : "PO_ETA_UPDATED",
-            PoCode = poCode,
-            SupplierName = supplierName,
-            ExpectedArrivalDate = expectedArrivalDate.ToString("yyyy-MM-dd"),
+            Title = isNew
+                ? $"Đơn mua hàng {poCode} mới chờ nhập kho"
+                : $"Cập nhật lịch giao đơn PO {poCode}",
             Message = isNew
-                ? $"Đơn mua hàng {poCode} ({supplierName}) đã phát hành, dự kiến giao hàng ngày {expectedArrivalDate:dd/MM/yyyy}. Thủ kho vui lòng chuẩn bị tiếp nhận."
-                : $"Đơn mua hàng {poCode} ({supplierName}) đã cập nhật lịch giao hàng dự kiến sang ngày {expectedArrivalDate:dd/MM/yyyy}.",
-            TimestampUtc = DateTime.UtcNow
-        };
-
-        await _hubContext.Clients.Groups(new[] { "WAREHOUSE", "PLANNER", "OWNER" })
-            .SendAsync("ReceiveNotification", payload, cancellationToken);
+                ? $"Bộ phận Thu mua đã phát hành đơn mua hàng {poCode} ({supplierName}), dự kiến giao ngày {expectedArrivalDate:dd/MM/yyyy}. Thủ kho vui lòng chuẩn bị tiếp nhận nhập kho."
+                : $"Đơn mua hàng {poCode} ({supplierName}) đã cập nhật ngày giao hàng dự kiến sang {expectedArrivalDate:dd/MM/yyyy}.",
+            ReferenceCode = poCode,
+            ActionUrl = "/warehouse/receipts"
+        }, cancellationToken);
     }
 
+    /// <inheritdoc />
+    public async Task NotifyOrderReadyForGoodsIssueAsync(
+        string poNumber,
+        string? spaceKey,
+        int readyItemsCount,
+        long? actorUserId = null,
+        CancellationToken cancellationToken = default)
+    {
+        var resolvedSpaceKey = !string.IsNullOrWhiteSpace(spaceKey)
+            ? spaceKey
+            : await TryResolveSpaceKeyByPoNumberAsync(poNumber, cancellationToken);
+
+        await SaveAndPushAsync(new CreateSystemNotificationRequest
+        {
+            TargetRole = RoleConstants.Warehouse,
+            EventType = "READY_FOR_GOODS_ISSUE",
+            Title = $"Đơn {poNumber} đủ vật tư — chờ xuất kho",
+            Message = $"Đơn hàng {poNumber} đã đối chiếu & khóa đủ 100% vật tư ({readyItemsCount} mã sản phẩm). Thủ kho vui lòng xác nhận xuất kho cấp phát xuống xưởng.",
+            ReferenceCode = poNumber,
+            SpaceKey = resolvedSpaceKey,
+            ActionUrl = "/warehouse/issues",
+            CreatedBy = actorUserId
+        }, cancellationToken);
+    }
+
+    /// <inheritdoc />
     public async Task NotifyGoodsReceiptCommittedAsync(
         string grnCode,
         string poCode,
@@ -129,25 +261,59 @@ public class SignalRNotificationHubService : INotificationHubService
         IReadOnlyList<string> readyOrderPoNumbers,
         CancellationToken cancellationToken = default)
     {
-        var readyMsg = readyOrderPoNumbers.Count > 0
-            ? $" Có {readyOrderPoNumbers.Count} đơn hàng đã đủ vật tư sẵn sàng sản xuất: {string.Join(", ", readyOrderPoNumbers)}."
-            : string.Empty;
-
-        var payload = new
+        if (readyOrderPoNumbers != null && readyOrderPoNumbers.Count > 0)
         {
-            EventType = "GOODS_RECEIPT_COMMITTED",
-            GrnCode = grnCode,
-            PoCode = poCode,
-            AllocatedOrderCount = allocatedOrderCount,
-            ReadyOrderPoNumbers = readyOrderPoNumbers,
-            Message = $"Phiếu nhập kho {grnCode} (thuộc PO: {poCode}) đã xác nhận hoàn tất. Vật tư mới nhập đã tự động phân bổ vào {allocatedOrderCount} đơn hàng đang chờ.{readyMsg}",
-            TimestampUtc = DateTime.UtcNow
-        };
+            var joinedPos = string.Join(", ", readyOrderPoNumbers);
+            var firstSpaceKey = await TryResolveSpaceKeyByPoNumberAsync(readyOrderPoNumbers[0], cancellationToken);
 
-        await _hubContext.Clients.All.SendAsync("ReceiveNotification", payload, cancellationToken);
+            await SaveAndPushAsync(new CreateSystemNotificationRequest
+            {
+                TargetRole = RoleConstants.Warehouse,
+                EventType = "GRN_READY_FOR_ISSUE",
+                Title = $"Đơn {joinedPos} đã nhập đủ đồ — chờ xuất kho",
+                Message = $"Phiếu nhập kho {grnCode} (thuộc PO: {poCode}) đã bổ sung đủ 100% vật tư cho đơn {joinedPos}. Thủ kho vui lòng vào Xuất kho cấp phát để bàn giao xuống xưởng.",
+                ReferenceCode = readyOrderPoNumbers[0],
+                SpaceKey = firstSpaceKey,
+                ActionUrl = "/warehouse/issues"
+            }, cancellationToken);
+        }
     }
 
-    public async Task NotifyProductionOrderReleasedAsync(
+    /// <inheritdoc />
+    public async Task NotifyMaterialsIssuedToShopAsync(
+        long orderId,
+        string poNumber,
+        string? spaceKey,
+        int issuedLinesCount,
+        int unlockedBatchesCount,
+        long? actorUserId = null,
+        CancellationToken cancellationToken = default)
+    {
+        var resolvedSpaceKey = !string.IsNullOrWhiteSpace(spaceKey)
+            ? spaceKey
+            : await TryResolveSpaceKeyByOrderIdAsync(orderId, cancellationToken);
+
+        var actionUrl = !string.IsNullOrWhiteSpace(resolvedSpaceKey)
+            ? $"/orders/spaces/{Uri.EscapeDataString(resolvedSpaceKey)}"
+            : "/orders";
+
+        await SaveAndPushAsync(new CreateSystemNotificationRequest
+        {
+            TargetRole = RoleConstants.Leader,
+            EventType = "GOODS_ISSUED_TO_SHOP",
+            Title = $"Đơn {poNumber} đã xuất kho đủ đồ — bắt đầu sản xuất",
+            Message = unlockedBatchesCount > 0
+                ? $"Thủ kho đã xuất kho cấp phát vật tư cho đơn {poNumber} và mở khóa {unlockedBatchesCount} lô sản xuất. Tổ trưởng vui lòng tiếp tục điều hành gia công!"
+                : $"Thủ kho đã xác nhận xuất kho cấp phát đủ vật tư ({issuedLinesCount} dòng) cho đơn {poNumber}. Tổ trưởng có thể phát hành lô và bắt đầu sản xuất!",
+            ReferenceCode = poNumber,
+            SpaceKey = resolvedSpaceKey,
+            ActionUrl = actionUrl,
+            CreatedBy = actorUserId
+        }, cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public Task NotifyProductionOrderReleasedAsync(
         long orderItemId,
         string poNumber,
         string productSku,
@@ -156,24 +322,100 @@ public class SignalRNotificationHubService : INotificationHubService
         bool isOverdriver,
         CancellationToken cancellationToken = default)
     {
-        var payload = new
-        {
-            EventType = "PRODUCTION_ORDER_RELEASED",
-            OrderItemId = orderItemId,
-            PoNumber = poNumber,
-            ProductSku = productSku,
-            TotalBatches = totalBatches,
-            TotalQty = totalQty,
-            IsOverdriver = isOverdriver,
-            Message = isOverdriver
-                ? $"Lệnh sản xuất của đơn {poNumber} (Mã SP: {productSku}) đã phát hành với {totalBatches} lô ({totalQty} sản phẩm) ở chế độ chạy trước (Overdrive). Lô sản xuất được phép gia công sơ chế phôi trước trạm dừng kỹ thuật."
-                : $"Lệnh sản xuất của đơn {poNumber} (Mã SP: {productSku}) đã phát hành {totalBatches} lô sản xuất ({totalQty} sản phẩm) xuống phân xưởng.",
-            TimestampUtc = DateTime.UtcNow
-        };
-
-        await _hubContext.Clients.All.SendAsync("ReceiveNotification", payload, cancellationToken);
+        // Thông báo chi tiết theo từng lô đang hoạt động sẽ được phát trực tiếp tới bộ phận QC qua NotifyQcInspectionRequiredAsync
+        return Task.CompletedTask;
     }
 
+    /// <inheritdoc />
+    public async Task NotifyQcInspectionRequiredAsync(
+        long batchId,
+        string batchCode,
+        long orderItemId,
+        int stageSequence,
+        string stageName,
+        int batchQty,
+        long? actorUserId = null,
+        CancellationToken cancellationToken = default)
+    {
+        var (spaceKey, poNumber) = await TryResolveOrderContextByItemIdAsync(orderItemId, cancellationToken);
+        var actionUrl = !string.IsNullOrWhiteSpace(spaceKey)
+            ? $"/production/progress?spaceKey={Uri.EscapeDataString(spaceKey)}&orderItemId={orderItemId}"
+            : "/orders";
+
+        await SaveAndPushAsync(new CreateSystemNotificationRequest
+        {
+            TargetRole = RoleConstants.Qc,
+            EventType = "QC_INSPECTION_REQUIRED",
+            Title = $"Lô {batchCode} chờ KCS kiểm định (Công đoạn {stageSequence})",
+            Message = $"Lô {batchCode}{(string.IsNullOrWhiteSpace(poNumber) ? string.Empty : $" (Đơn {poNumber})")} — {batchQty} SP hiện đang dừng tại công đoạn {stageSequence} ({stageName}). Bộ phận KCS vui lòng kiểm tra chất lượng.",
+            ReferenceCode = batchCode,
+            SpaceKey = spaceKey,
+            ActionUrl = actionUrl,
+            CreatedBy = actorUserId
+        }, cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public async Task NotifyQcInspectionCompletedAsync(
+        long batchId,
+        string batchCode,
+        long orderItemId,
+        int stageSequence,
+        string stageName,
+        int passQty,
+        int failQty,
+        string? spawnedSubBatchCode,
+        bool requiresScrapReplenishment,
+        long? actorUserId = null,
+        CancellationToken cancellationToken = default)
+    {
+        var (spaceKey, poNumber) = await TryResolveOrderContextByItemIdAsync(orderItemId, cancellationToken);
+        var actionUrl = !string.IsNullOrWhiteSpace(spaceKey)
+            ? $"/production/progress?spaceKey={Uri.EscapeDataString(spaceKey)}&orderItemId={orderItemId}"
+            : "/orders";
+
+        if (passQty > 0 || !string.IsNullOrWhiteSpace(spawnedSubBatchCode))
+        {
+            var title = failQty == 0
+                ? $"Lô {batchCode} đã ĐẠT KCS công đoạn {stageSequence}"
+                : $"KCS tách nhánh lô {batchCode} (Đạt {passQty}, Lỗi {failQty})";
+
+            var message = failQty == 0
+                ? $"Bộ phận KCS đã nghiệm thu ĐẠT {passQty} SP cho lô {batchCode} tại {stageName}. Tổ trưởng vui lòng tiếp tục chuyển sang công đoạn kế tiếp hoặc nhập kho thành phẩm."
+                : (!string.IsNullOrWhiteSpace(spawnedSubBatchCode)
+                    ? $"KCS nghiệm thu lô {batchCode} tại {stageName}: Đạt {passQty} SP, tách lô phụ {spawnedSubBatchCode} ({failQty} SP lỗi). Tổ trưởng vui lòng tiếp tục lô chính và cho sửa chữa lô phụ."
+                    : $"KCS nghiệm thu lô {batchCode} tại {stageName}: Đạt {passQty} SP, ghi nhận {failQty} phế phẩm. Tổ trưởng tiếp tục điều hành phần sản phẩm đạt chuẩn.");
+
+            await SaveAndPushAsync(new CreateSystemNotificationRequest
+            {
+                TargetRole = RoleConstants.Leader,
+                EventType = failQty == 0 ? "QC_PASSED" : "QC_BRANCHED_REWORK",
+                Title = title,
+                Message = message,
+                ReferenceCode = batchCode,
+                SpaceKey = spaceKey,
+                ActionUrl = actionUrl,
+                CreatedBy = actorUserId
+            }, cancellationToken);
+        }
+
+        if (requiresScrapReplenishment && failQty > 0)
+        {
+            await SaveAndPushAsync(new CreateSystemNotificationRequest
+            {
+                TargetRole = RoleConstants.Owner,
+                EventType = "SCRAP_REPLENISH_REQUIRED",
+                Title = $"Cần duyệt bù {failQty} phế phẩm ({batchCode})",
+                Message = $"Lô {batchCode}{(string.IsNullOrWhiteSpace(poNumber) ? string.Empty : $" (Đơn {poNumber})")} phát sinh {failQty} phế phẩm không thể sửa chữa tại {stageName}. Chủ xưởng vui lòng xem xét cấp bù vật tư / phát hành lô bù.",
+                ReferenceCode = batchCode,
+                SpaceKey = spaceKey,
+                ActionUrl = actionUrl,
+                CreatedBy = actorUserId
+            }, cancellationToken);
+        }
+    }
+
+    /// <inheritdoc />
     public async Task NotifyHoldPointOverrideRequestedAsync(
         string batchCode,
         int holdPointStageSeq,
@@ -181,21 +423,24 @@ public class SignalRNotificationHubService : INotificationHubService
         string justification,
         CancellationToken cancellationToken = default)
     {
-        var payload = new
-        {
-            EventType = "HOLD_POINT_OVERDRIVE_REQUESTED",
-            BatchCode = batchCode,
-            HoldPointStageSeq = holdPointStageSeq,
-            RequesterName = requesterName,
-            Justification = justification,
-            Message = $"Quản đốc {requesterName} vừa gửi yêu cầu mở khóa ngoại lệ trạm dừng kỹ thuật cho lô {batchCode} (Công đoạn {holdPointStageSeq}). Lý do: {justification}.",
-            TimestampUtc = DateTime.UtcNow
-        };
+        var (spaceKey, orderItemId) = await TryResolveBatchContextByCodeAsync(batchCode, cancellationToken);
+        var actionUrl = !string.IsNullOrWhiteSpace(spaceKey) && orderItemId > 0
+            ? $"/production/progress?spaceKey={Uri.EscapeDataString(spaceKey)}&orderItemId={orderItemId}"
+            : "/orders";
 
-        await _hubContext.Clients.Groups(new[] { "OWNER", "ADMIN", "PLANNER" })
-            .SendAsync("ReceiveNotification", payload, cancellationToken);
+        await SaveAndPushAsync(new CreateSystemNotificationRequest
+        {
+            TargetRole = RoleConstants.Owner,
+            EventType = "HOLD_POINT_OVERDRIVE_REQUESTED",
+            Title = $"Yêu cầu duyệt chạy trước (Overdrive) lô {batchCode}",
+            Message = $"Tổ trưởng {requesterName} gửi yêu cầu chạy trước tới chốt kiểm soát công đoạn {holdPointStageSeq} cho lô {batchCode}. Lý do: {justification}",
+            ReferenceCode = batchCode,
+            SpaceKey = spaceKey,
+            ActionUrl = actionUrl
+        }, cancellationToken);
     }
 
+    /// <inheritdoc />
     public async Task NotifyHoldPointOverrideDecidedAsync(
         string batchCode,
         int holdPointStageSeq,
@@ -204,20 +449,130 @@ public class SignalRNotificationHubService : INotificationHubService
         string justification,
         CancellationToken cancellationToken = default)
     {
-        var actionText = isApproved ? "PHÊ DUYỆT" : "TỪ CHỐI";
-        var payload = new
-        {
-            EventType = isApproved ? "HOLD_POINT_OVERDRIVE_APPROVED" : "HOLD_POINT_OVERDRIVE_REJECTED",
-            BatchCode = batchCode,
-            HoldPointStageSeq = holdPointStageSeq,
-            IsApproved = isApproved,
-            ApproverName = approverName,
-            Justification = justification,
-            Message = $"Yêu cầu mở khóa ngoại lệ trạm dừng kỹ thuật cho lô {batchCode} (Công đoạn {holdPointStageSeq}) đã được Chủ xưởng {approverName} {actionText}. Ghi chú: {justification}.",
-            TimestampUtc = DateTime.UtcNow
-        };
+        var (spaceKey, orderItemId) = await TryResolveBatchContextByCodeAsync(batchCode, cancellationToken);
+        var actionUrl = !string.IsNullOrWhiteSpace(spaceKey) && orderItemId > 0
+            ? $"/production/progress?spaceKey={Uri.EscapeDataString(spaceKey)}&orderItemId={orderItemId}"
+            : "/orders";
 
-        await _hubContext.Clients.Groups(new[] { "LEADER", "PLANNER", "OWNER", "ADMIN" })
-            .SendAsync("ReceiveNotification", payload, cancellationToken);
+        var decisionVi = isApproved ? "PHÊ DUYỆT" : "TỪ CHỐI";
+        await SaveAndPushAsync(new CreateSystemNotificationRequest
+        {
+            TargetRole = RoleConstants.Leader,
+            EventType = isApproved ? "HOLD_POINT_OVERDRIVE_APPROVED" : "HOLD_POINT_OVERDRIVE_REJECTED",
+            Title = $"Chủ xưởng đã {decisionVi} chạy trước lô {batchCode}",
+            Message = $"Yêu cầu chạy trước (Overdrive) cho lô {batchCode} (chốt công đoạn {holdPointStageSeq}) đã được Chủ xưởng {approverName} {decisionVi}. Ghi chú: {justification}",
+            ReferenceCode = batchCode,
+            SpaceKey = spaceKey,
+            ActionUrl = actionUrl
+        }, cancellationToken);
+    }
+
+    private async Task SaveAndPushAsync(CreateSystemNotificationRequest request, CancellationToken ct)
+    {
+        var saved = await _notificationService.CreateNotificationAsync(request, ct);
+        if (saved == null || _hubContext == null)
+        {
+            return;
+        }
+
+        await _hubContext.Clients
+            .Group(saved.TargetRole)
+            .SendAsync("ReceiveNotification", saved, ct);
+    }
+
+    private async Task<string?> TryResolveSpaceKeyByOrderIdAsync(long orderId, CancellationToken ct)
+    {
+        if (orderId <= 0) return null;
+        return await _dbContext.OrderSpaces
+            .AsNoTracking()
+            .Where(s => s.OrderId == orderId)
+            .Select(s => s.SpaceKey)
+            .FirstOrDefaultAsync(ct);
+    }
+
+    private async Task<string?> TryResolveSpaceKeyByPoNumberAsync(string? poNumber, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(poNumber)) return null;
+        var trimmed = poNumber.Trim();
+        return await _dbContext.CustomerOrders
+            .AsNoTracking()
+            .Where(o => o.PoNumber == trimmed)
+            .Select(o => o.OrderSpace != null ? o.OrderSpace.SpaceKey : null)
+            .FirstOrDefaultAsync(ct);
+    }
+
+    private async Task<(string? SpaceKey, string? PoNumber)> TryResolveOrderContextByItemIdAsync(long orderItemId, CancellationToken ct)
+    {
+        if (orderItemId <= 0) return (null, null);
+        var info = await _dbContext.OrderItems
+            .AsNoTracking()
+            .Where(oi => oi.OrderItemId == orderItemId)
+            .Select(oi => new
+            {
+                PoNumber = oi.CustomerOrder.PoNumber,
+                SpaceKey = oi.CustomerOrder.OrderSpace != null ? oi.CustomerOrder.OrderSpace.SpaceKey : null
+            })
+            .FirstOrDefaultAsync(ct);
+
+        return (info?.SpaceKey, info?.PoNumber);
+    }
+
+    private async Task<(string? SpaceKey, long OrderItemId)> TryResolveBatchContextByCodeAsync(string batchCode, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(batchCode)) return (null, 0);
+        var info = await _dbContext.ProductionBatches
+            .AsNoTracking()
+            .Where(b => b.BatchCode == batchCode)
+            .Select(b => new
+            {
+                b.OrderItemId,
+                SpaceKey = b.OrderItem.CustomerOrder.OrderSpace != null
+                    ? b.OrderItem.CustomerOrder.OrderSpace.SpaceKey
+                    : null
+            })
+            .FirstOrDefaultAsync(ct);
+
+        return (info?.SpaceKey, info?.OrderItemId ?? 0);
+    }
+
+    private async Task<string?> TryResolveSpaceKeyFromPrAsync(string prCode, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(prCode)) return null;
+        var jsons = await _dbContext.PurchaseRequestItems
+            .AsNoTracking()
+            .Where(i => i.PurchaseRequest.PrCode == prCode && i.SourceOrderIdsJson != null)
+            .Select(i => i.SourceOrderIdsJson!)
+            .ToListAsync(ct);
+
+        foreach (var raw in jsons)
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(raw);
+                if (doc.RootElement.ValueKind != JsonValueKind.Array) continue;
+                foreach (var el in doc.RootElement.EnumerateArray())
+                {
+                    if (el.TryGetProperty("SpaceKey", out var sk) && sk.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(sk.GetString()))
+                    {
+                        return sk.GetString();
+                    }
+                    if (el.TryGetProperty("spaceKey", out var sk2) && sk2.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(sk2.GetString()))
+                    {
+                        return sk2.GetString();
+                    }
+                    if (el.TryGetProperty("OrderId", out var oid) && oid.TryGetInt64(out var parsedOrderId) && parsedOrderId > 0)
+                    {
+                        var byOrder = await TryResolveSpaceKeyByOrderIdAsync(parsedOrderId, ct);
+                        if (!string.IsNullOrWhiteSpace(byOrder)) return byOrder;
+                    }
+                }
+            }
+            catch
+            {
+                // Bỏ qua nếu chuỗi JSON nguồn không đúng định dạng mảng chuẩn
+            }
+        }
+
+        return null;
     }
 }

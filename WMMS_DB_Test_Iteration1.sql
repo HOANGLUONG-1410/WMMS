@@ -3,7 +3,7 @@
    ĐỒ ÁN TỐT NGHIỆP SEP490 - NHÓM G122
    
    FILE: WMMS_DB_Test_Iteration1.sql (MASTER SCHEMA & SEED CHO TOÀN BỘ ITERATION 1, ITERATION 2 & ITERATION 3)
-   MỤC ĐÍCH: Khởi tạo toàn diện 32 bảng vật lý CSDL (Full 32-Table Schema Lock-in) và Nạp bộ dữ liệu kiểm thử:
+   MỤC ĐÍCH: Khởi tạo toàn diện 34 bảng vật lý CSDL (Full 34-Table Schema Lock-in) và Nạp bộ dữ liệu kiểm thử:
      1. Module AUT & ADM (SC-01..SC-03): roles, users, user_roles, refresh_tokens, password_reset_tokens, audit_logs, system_configs.
      2. Module Master Data (SC-04..SC-07): materials (14), products (4), suppliers (6), customers (5), defect_catalogs (5), routing_templates, routing_stages.
      3. Module Order Intake (SC-08, SC-09): sales_orders (5), order_items (5), order_spaces (5).
@@ -11,6 +11,7 @@
      5. Module Inventory & MRP Auto-Allocation (SC-12, SC-13, SC-14): inventory_stocks (14), inventory_transactions (14), material_allocations (13).
      6. Module Consolidated PR, Supplier PO & Goods Receipt (SC-15, SC-16, SC-17 - Iteration 2): consolidated_prs, consolidated_pr_items, purchase_orders, purchase_order_details, goods_receipt_notes.
      7. Module Kanban Production, 97-3 Branching, QC Gate & Hold Point Overdrive (SC-18, SC-19, SC-20 - Iteration 3): production_batches, batch_routing_steps, qc_inspections, defect_logs, overdrive_logs.
+     8. Module Role Task Notifications (Chuông thông báo nhiệm vụ liên bộ phận - loại trừ ADMIN): notifications, notification_reads.
    
    TÀI KHOẢN ĐĂNG NHẬP MẶC ĐỊNH (Mật khẩu chung cho tất cả tài khoản: Admin@123):
      - admin / Admin@123         : System Administrator (Quản trị hệ thống, phân quyền)
@@ -39,7 +40,7 @@ SET NOCOUNT ON;
 GO
 
 PRINT N'==============================================================================================';
-PRINT N'== BẮT ĐẦU KHỞI TẠO CẤU TRÚC 32 BẢNG VẬT LÝ (DDL) CHO HỆ THỐNG WMMS (ITERATION 1, 2 & 3)  ==';
+PRINT N'== BẮT ĐẦU KHỞI TẠO CẤU TRÚC 34 BẢNG VẬT LÝ (DDL) CHO HỆ THỐNG WMMS (ITERATION 1, 2 & 3)  ==';
 PRINT N'==============================================================================================';
 
 -- 2. TẠO CÁC BẢNG NỀN TẢNG (NẾU CHƯA CÓ)
@@ -453,6 +454,7 @@ BEGIN
         [expected_arrival_date] datetime2 NOT NULL,
         [total_amount] decimal(18,2) NULL,
         [po_status] nvarchar(50) NOT NULL,
+        [terms] nvarchar(1000) NULL,
         [created_at] datetime2 NOT NULL,
         [updated_at] datetime2 NULL,
         CONSTRAINT [PK_purchase_orders] PRIMARY KEY ([po_id]),
@@ -473,6 +475,7 @@ BEGIN
         [ordered_qty] decimal(18,4) NOT NULL,
         [received_qty] decimal(18,4) NOT NULL CONSTRAINT [DF_purchase_order_details_received] DEFAULT 0,
         [unit_price] decimal(18,2) NULL,
+        [expected_delivery_date] datetime2 NULL,
         CONSTRAINT [PK_purchase_order_details] PRIMARY KEY ([po_detail_id]),
         CONSTRAINT [FK_purchase_order_details_pos] FOREIGN KEY ([po_id]) REFERENCES [purchase_orders] ([po_id]) ON DELETE CASCADE,
         CONSTRAINT [FK_purchase_order_details_materials] FOREIGN KEY ([material_id]) REFERENCES [materials] ([material_id])
@@ -628,6 +631,41 @@ BEGIN
 END;
 GO
 
+IF OBJECT_ID(N'[notifications]') IS NULL
+BEGIN
+    CREATE TABLE [notifications] (
+        [notification_id] bigint NOT NULL IDENTITY(1,1),
+        [target_role] nvarchar(30) NOT NULL,
+        [event_type] nvarchar(60) NOT NULL,
+        [title] nvarchar(200) NOT NULL,
+        [message] nvarchar(1000) NOT NULL,
+        [reference_code] nvarchar(100) NULL,
+        [space_key] nvarchar(100) NULL,
+        [action_url] nvarchar(500) NULL,
+        [created_by] bigint NULL,
+        [created_at] datetime2 NOT NULL,
+        CONSTRAINT [PK_notifications] PRIMARY KEY ([notification_id])
+    );
+    CREATE INDEX [IX_notifications_target_role_created_at] ON [notifications] ([target_role], [created_at] DESC);
+END;
+GO
+
+IF OBJECT_ID(N'[notification_reads]') IS NULL
+BEGIN
+    CREATE TABLE [notification_reads] (
+        [notification_read_id] bigint NOT NULL IDENTITY(1,1),
+        [notification_id] bigint NOT NULL,
+        [user_id] bigint NOT NULL,
+        [read_at] datetime2 NOT NULL,
+        CONSTRAINT [PK_notification_reads] PRIMARY KEY ([notification_read_id]),
+        CONSTRAINT [FK_notification_reads_notifications_notification_id] FOREIGN KEY ([notification_id]) REFERENCES [notifications] ([notification_id]) ON DELETE CASCADE,
+        CONSTRAINT [FK_notification_reads_users_user_id] FOREIGN KEY ([user_id]) REFERENCES [users] ([user_id]) ON DELETE CASCADE
+    );
+    CREATE UNIQUE INDEX [UX_notification_reads_notification_user] ON [notification_reads] ([notification_id], [user_id]);
+    CREATE INDEX [IX_notification_reads_user_id] ON [notification_reads] ([user_id]);
+END;
+GO
+
 -- 2.1. TỰ ĐỘNG BÙ CÁC CỘT MỚI (CHO TRƯỜNG HỢP CSDL ĐÃ TẠO TỪ PHIÊN BẢN CŨ TRƯỚC ĐÓ)
 IF COL_LENGTH(N'[roles]', N'description') IS NULL
 BEGIN
@@ -658,11 +696,29 @@ BEGIN
 END;
 GO
 
+IF COL_LENGTH(N'[purchase_orders]', N'terms') IS NULL AND OBJECT_ID(N'[purchase_orders]') IS NOT NULL
+BEGIN
+    ALTER TABLE [purchase_orders] ADD [terms] nvarchar(1000) NULL;
+END;
+GO
+
+IF COL_LENGTH(N'[purchase_order_details]', N'expected_delivery_date') IS NULL AND OBJECT_ID(N'[purchase_order_details]') IS NOT NULL
+BEGIN
+    ALTER TABLE [purchase_order_details] ADD [expected_delivery_date] datetime2 NULL;
+END;
+GO
+
 -- Đăng ký EF Core Migration History để tránh xung đột migration
 IF NOT EXISTS (SELECT 1 FROM [__EFMigrationsHistory] WHERE [MigrationId] = N'20261019072335_InitialCreate')
     INSERT INTO [__EFMigrationsHistory] ([MigrationId], [ProductVersion]) VALUES (N'20261019072335_InitialCreate', N'8.0.10');
 IF NOT EXISTS (SELECT 1 FROM [__EFMigrationsHistory] WHERE [MigrationId] = N'20261020160920_AddAuthAndPasswordResetEnhancements')
     INSERT INTO [__EFMigrationsHistory] ([MigrationId], [ProductVersion]) VALUES (N'20261020160920_AddAuthAndPasswordResetEnhancements', N'8.0.10');
+IF NOT EXISTS (SELECT 1 FROM [__EFMigrationsHistory] WHERE [MigrationId] = N'20261027162045_UpdateDb')
+    INSERT INTO [__EFMigrationsHistory] ([MigrationId], [ProductVersion]) VALUES (N'20261027162045_UpdateDb', N'8.0.8');
+IF NOT EXISTS (SELECT 1 FROM [__EFMigrationsHistory] WHERE [MigrationId] = N'20261104092642_AddPurchaseOrderTerms')
+    INSERT INTO [__EFMigrationsHistory] ([MigrationId], [ProductVersion]) VALUES (N'20261104092642_AddPurchaseOrderTerms', N'8.0.8');
+IF NOT EXISTS (SELECT 1 FROM [__EFMigrationsHistory] WHERE [MigrationId] = N'20261204164320_AddSystemNotifications')
+    INSERT INTO [__EFMigrationsHistory] ([MigrationId], [ProductVersion]) VALUES (N'20261204164320_AddSystemNotifications', N'8.0.8');
 GO
 
 PRINT N'==============================================================================================';
@@ -673,6 +729,8 @@ PRINT N'========================================================================
 EXEC sp_MSforeachtable "ALTER TABLE ? NOCHECK CONSTRAINT all";
 GO
 
+IF OBJECT_ID(N'[notification_reads]') IS NOT NULL DELETE FROM [notification_reads];
+IF OBJECT_ID(N'[notifications]') IS NOT NULL DELETE FROM [notifications];
 DELETE FROM [overdrive_logs];
 DELETE FROM [defect_logs];
 DELETE FROM [qc_inspections];
@@ -1115,8 +1173,20 @@ VALUES
 SET IDENTITY_INSERT [audit_logs] OFF;
 GO
 
+-- 20. NẠP CHUÔNG THÔNG BÁO NHIỆM VỤ MẪU THEO VAI TRÒ (Loại trừ ADMIN — khớp dữ liệu Seed Iter 1..3)
+SET IDENTITY_INSERT [notifications] ON;
+INSERT INTO [notifications] ([notification_id], [target_role], [event_type], [title], [message], [reference_code], [space_key], [action_url], [created_by], [created_at])
+VALUES
+(1, N'PLANNER', N'ORDER_CONFIRMED', N'Đơn hàng mới NIT-2026-OCT-770301 cần lập BOM', N'Kinh doanh vừa xác nhận đơn hàng NIT-2026-OCT-770301 (Nitori Co., Ltd). Vui lòng thiết lập định mức BOM và đối chiếu vật tư.', N'NIT-2026-OCT-770301', N'SPACE-PO-770301', N'/orders/spaces/SPACE-PO-770301', 3, DATEADD(minute, -50, GETUTCDATE())),
+(2, N'OWNER', N'PR_CREATED', N'Phiếu mua hàng PR-20261104-001 chờ phê duyệt', N'Phát hiện thiếu vật tư bản lề giảm chấn cho đơn IKE-2026-OCT-990102 sau khi xử lý BOM. Chủ xưởng vui lòng xem xét và phê duyệt phiếu PR-20261104-001.', N'PR-20261104-001', N'SPACE-PO-990102', N'/purchasing/requisitions', 5, DATEADD(minute, -40, GETUTCDATE())),
+(3, N'WAREHOUSE', N'PO_ISSUED', N'Đơn mua hàng PO-SUP-20261102-001 mới chờ nhập kho', N'Bộ phận Thu mua đã phát hành đơn mua hàng PO-SUP-20261102-001 (35 m³ Gỗ Sồi Bắc Mỹ). Thủ kho vui lòng chuẩn bị tiếp nhận nhập kho.', N'PO-SUP-20261102-001', N'SPACE-PO-880505', N'/warehouse/receipts', 6, DATEADD(minute, -30, GETUTCDATE())),
+(4, N'WAREHOUSE', N'READY_FOR_GOODS_ISSUE', N'Đơn ASH-2026-OCT-880504 đủ vật tư — chờ xuất kho', N'Đơn hàng ASH-2026-OCT-880504 đã đối chiếu & khóa đủ 100% vật tư. Thủ kho vui lòng xác nhận xuất kho cấp phát xuống xưởng.', N'ASH-2026-OCT-880504', N'SPACE-PO-880504', N'/warehouse/issues', 5, DATEADD(minute, -20, GETUTCDATE())),
+(5, N'QC', N'QC_INSPECTION_REQUIRED', N'Lô KBN-880504-MAIN-01 chờ KCS kiểm định (Công đoạn 2)', N'Lô KBN-880504-MAIN-01 (Đơn ASH-2026-OCT-880504) — 500 SP hiện đang ở công đoạn 2 (2. Cắt/Xẻ định hình chi tiết). Bộ phận KCS vui lòng kiểm tra chất lượng.', N'KBN-880504-MAIN-01', N'SPACE-PO-880504', N'/production/progress?spaceKey=SPACE-PO-880504&orderItemId=1', 8, DATEADD(minute, -10, GETUTCDATE()));
+SET IDENTITY_INSERT [notifications] OFF;
+GO
+
 PRINT N'==============================================================================================';
-PRINT N'== BÁO CÁO TỔNG HỢP DỮ LIỆU NẠP THÀNH CÔNG VÀO 32 BẢNG CSDL WMMS_DB                         ==';
+PRINT N'== BÁO CÁO TỔNG HỢP DỮ LIỆU NẠP THÀNH CÔNG VÀO 34 BẢNG CSDL WMMS_DB                         ==';
 PRINT N'==============================================================================================';
 
 SELECT N'1. Roles (Vai trò RBAC)' AS [Phân hệ], COUNT(*) AS [Số bản ghi] FROM [roles]
@@ -1140,9 +1210,11 @@ UNION ALL SELECT N'18. Production Batches (Thẻ Kanban SC-18)', COUNT(*) FROM [
 UNION ALL SELECT N'19. Batch Routing Steps (Công đoạn SC-19)', COUNT(*) FROM [batch_routing_steps]
 UNION ALL SELECT N'20. QC Inspections (Kiểm định QC SC-20)', COUNT(*) FROM [qc_inspections]
 UNION ALL SELECT N'21. Inventory Transactions (Sổ kho)', COUNT(*) FROM [inventory_transactions]
-UNION ALL SELECT N'22. Audit Logs (Nhật ký hệ thống)', COUNT(*) FROM [audit_logs];
+UNION ALL SELECT N'22. Audit Logs (Nhật ký hệ thống)', COUNT(*) FROM [audit_logs]
+UNION ALL SELECT N'23. Notifications (Chuông nhiệm vụ vai trò)', COUNT(*) FROM [notifications]
+UNION ALL SELECT N'24. Notification Reads (Trạng thái đã đọc)', COUNT(*) FROM [notification_reads];
 GO
 
 PRINT N'==============================================================================================';
-PRINT N'== HOÀN TẤT THÀNH CÔNG! CSDL 32 BẢNG ĐÃ SẴN SÀNG CHO ITERATION 1, ITERATION 2 & ITERATION 3 ==';
+PRINT N'== HOÀN TẤT THÀNH CÔNG! CSDL 34 BẢNG ĐÃ SẴN SÀNG CHO ITERATION 1, ITERATION 2 & ITERATION 3 ==';
 PRINT N'==============================================================================================';

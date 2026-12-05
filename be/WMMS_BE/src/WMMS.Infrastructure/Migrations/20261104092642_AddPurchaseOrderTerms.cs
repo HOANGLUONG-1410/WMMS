@@ -10,12 +10,11 @@ namespace WMMS.Infrastructure.Migrations
         /// <inheritdoc />
         protected override void Up(MigrationBuilder migrationBuilder)
         {
-            migrationBuilder.AddColumn<string>(
-                name: "terms",
-                table: "purchase_orders",
-                type: "nvarchar(1000)",
-                maxLength: 1000,
-                nullable: true);
+            migrationBuilder.Sql(@"
+                IF COL_LENGTH('purchase_orders', 'terms') IS NULL
+                BEGIN
+                    ALTER TABLE [purchase_orders] ADD [terms] nvarchar(1000) NULL;
+                END");
         }
 
         /// <inheritdoc />

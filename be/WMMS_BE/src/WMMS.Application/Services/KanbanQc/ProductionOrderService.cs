@@ -349,17 +349,38 @@ public class ProductionOrderService : IProductionOrderService
             await _unitOfWork.SaveChangesAsync(cancellationToken);
             await _unitOfWork.CommitTransactionAsync();
 
-            // 9. Phát thông báo SignalR thời gian thực tới toàn xưởng
+            // 9. Phát thông báo SignalR thời gian thực tới toàn xưởng & gửi nhiệm vụ KCS công đoạn đầu nếu lô đang mở IN_PROGRESS
             if (_notificationHubService != null)
             {
-                await _notificationHubService.NotifyProductionOrderReleasedAsync(
-                    orderItem.OrderItemId,
-                    poNumber,
-                    product.ProductSku,
-                    createdBatches.Count,
-                    splits.Sum(),
-                    isOverdriver,
-                    cancellationToken);
+                try
+                {
+                    await _notificationHubService.NotifyProductionOrderReleasedAsync(
+                        orderItem.OrderItemId,
+                        poNumber,
+                        product.ProductSku,
+                        createdBatches.Count,
+                        splits.Sum(),
+                        isOverdriver,
+                        cancellationToken);
+
+                    foreach (var activeBatch in createdBatches.Where(b => b.BatchStatus == BatchStatusEnum.IN_PROGRESS))
+                    {
+                        var firstStage = routingStages.OrderBy(r => r.StageSequence).FirstOrDefault();
+                        await _notificationHubService.NotifyQcInspectionRequiredAsync(
+                            activeBatch.BatchId,
+                            activeBatch.BatchCode,
+                            activeBatch.OrderItemId,
+                            activeBatch.CurrentStageSeq,
+                            firstStage?.StageName ?? $"Công đoạn {activeBatch.CurrentStageSeq}",
+                            activeBatch.BatchQty,
+                            currentUserId,
+                            cancellationToken);
+                    }
+                }
+                catch
+                {
+                    // Bỏ qua nếu kênh thông báo gặp sự cố sau khi đã lưu CSDL
+                }
             }
 
             var batchDtos = createdBatches.Select(b => MapBatchToDto(b, routingStages)).ToList();
@@ -726,6 +747,26 @@ public class ProductionOrderService : IProductionOrderService
             await _unitOfWork.SaveChangesAsync(cancellationToken);
             await _unitOfWork.CommitTransactionAsync();
 
+            if (_notificationHubService != null && nextStep != null)
+            {
+                try
+                {
+                    await _notificationHubService.NotifyQcInspectionRequiredAsync(
+                        batch.BatchId,
+                        batch.BatchCode,
+                        batch.OrderItemId,
+                        nextStep.StageSequence,
+                        nextStep.StageName,
+                        batch.BatchQty,
+                        currentUserId,
+                        cancellationToken);
+                }
+                catch
+                {
+                    // Bỏ qua lỗi phụ khi phát thông báo sau khi đã commit giao dịch
+                }
+            }
+
             return MapBatchToDto(batch);
         }
         catch
@@ -882,6 +923,29 @@ public class ProductionOrderService : IProductionOrderService
 
                 await _unitOfWork.SaveChangesAsync(cancellationToken);
                 await _unitOfWork.CommitTransactionAsync();
+
+                if (_notificationHubService != null)
+                {
+                    try
+                    {
+                        await _notificationHubService.NotifyQcInspectionCompletedAsync(
+                            batch.BatchId,
+                            batch.BatchCode,
+                            batch.OrderItemId,
+                            step.StageSequence,
+                            step.StageName,
+                            request.PassQty,
+                            0,
+                            null,
+                            false,
+                            currentUserId,
+                            cancellationToken);
+                    }
+                    catch
+                    {
+                        // Bỏ qua lỗi phụ khi phát thông báo sau khi đã commit giao dịch
+                    }
+                }
 
                 return new QcInspectionResultDto
                 {
@@ -1057,6 +1121,29 @@ public class ProductionOrderService : IProductionOrderService
                 await _unitOfWork.SaveChangesAsync(cancellationToken);
                 await _unitOfWork.CommitTransactionAsync();
 
+                if (_notificationHubService != null)
+                {
+                    try
+                    {
+                        await _notificationHubService.NotifyQcInspectionCompletedAsync(
+                            batch.BatchId,
+                            batch.BatchCode,
+                            batch.OrderItemId,
+                            step.StageSequence,
+                            step.StageName,
+                            request.PassQty,
+                            request.FailQty,
+                            subBatch?.BatchCode,
+                            disposition == DefectDispositionEnum.SCRAP_REPLENISH,
+                            currentUserId,
+                            cancellationToken);
+                    }
+                    catch
+                    {
+                        // Bỏ qua lỗi phụ khi phát thông báo sau khi đã commit giao dịch
+                    }
+                }
+
                 if (disposition == DefectDispositionEnum.SCRAP_REPLENISH)
                 {
                     return new QcInspectionResultDto
@@ -1163,6 +1250,23 @@ public class ProductionOrderService : IProductionOrderService
             await _unitOfWork.SaveChangesAsync(cancellationToken);
             await _unitOfWork.CommitTransactionAsync();
 
+            if (_notificationHubService != null)
+            {
+                try
+                {
+                    await _notificationHubService.NotifyHoldPointOverrideRequestedAsync(
+                        batch.BatchCode,
+                        holdPointSeq,
+                        "Tổ trưởng sản xuất",
+                        request.Justification.Trim(),
+                        cancellationToken);
+                }
+                catch
+                {
+                    // Bỏ qua lỗi phụ khi phát thông báo
+                }
+            }
+
             return new OverdriveOperationResultDto
             {
                 BatchId = batch.BatchId,
@@ -1233,6 +1337,24 @@ public class ProductionOrderService : IProductionOrderService
 
                 await _unitOfWork.SaveChangesAsync(cancellationToken);
                 await _unitOfWork.CommitTransactionAsync();
+
+                if (_notificationHubService != null)
+                {
+                    try
+                    {
+                        await _notificationHubService.NotifyHoldPointOverrideDecidedAsync(
+                            batch.BatchCode,
+                            batch.HoldPointStageSeq ?? 5,
+                            false,
+                            "Chủ xưởng",
+                            request.Notes ?? "Từ chối yêu cầu chạy trước (Overdrive).",
+                            cancellationToken);
+                    }
+                    catch
+                    {
+                        // Bỏ qua lỗi phụ khi phát thông báo
+                    }
+                }
 
                 return new OverdriveOperationResultDto
                 {
@@ -1347,6 +1469,38 @@ public class ProductionOrderService : IProductionOrderService
 
             await _unitOfWork.SaveChangesAsync(cancellationToken);
             await _unitOfWork.CommitTransactionAsync();
+
+            if (_notificationHubService != null)
+            {
+                try
+                {
+                    await _notificationHubService.NotifyHoldPointOverrideDecidedAsync(
+                        batch.BatchCode,
+                        holdPointSeq,
+                        true,
+                        "Chủ xưởng",
+                        resolvedJustification,
+                        cancellationToken);
+
+                    var activeStep = batch.BatchRoutingSteps.FirstOrDefault(s => s.StageSequence == batch.CurrentStageSeq);
+                    if (activeStep != null && activeStep.StepStatus != StepStatusEnum.PASSED)
+                    {
+                        await _notificationHubService.NotifyQcInspectionRequiredAsync(
+                            batch.BatchId,
+                            batch.BatchCode,
+                            batch.OrderItemId,
+                            activeStep.StageSequence,
+                            activeStep.StageName,
+                            batch.BatchQty,
+                            currentUserId,
+                            cancellationToken);
+                    }
+                }
+                catch
+                {
+                    // Bỏ qua lỗi phụ khi phát thông báo
+                }
+            }
 
             return new OverdriveOperationResultDto
             {
@@ -1504,6 +1658,41 @@ public class ProductionOrderService : IProductionOrderService
 
             await _unitOfWork.SaveChangesAsync(cancellationToken);
             await _unitOfWork.CommitTransactionAsync();
+
+            if (_notificationHubService != null && batch.BatchStatus == BatchStatusEnum.IN_PROGRESS)
+            {
+                try
+                {
+                    var orderId = batch.OrderItem?.OrderId ?? 0;
+                    var poNumber = batch.OrderItem?.CustomerOrder?.PoNumber ?? batch.BatchCode;
+                    await _notificationHubService.NotifyMaterialsIssuedToShopAsync(
+                        orderId,
+                        poNumber,
+                        batch.OrderItem?.CustomerOrder?.OrderSpace?.SpaceKey,
+                        1,
+                        1,
+                        currentUserId,
+                        cancellationToken);
+
+                    var unlockedStep = batch.BatchRoutingSteps.FirstOrDefault(s => s.StageSequence == batch.CurrentStageSeq);
+                    if (unlockedStep != null && unlockedStep.StepStatus != StepStatusEnum.PASSED)
+                    {
+                        await _notificationHubService.NotifyQcInspectionRequiredAsync(
+                            batch.BatchId,
+                            batch.BatchCode,
+                            batch.OrderItemId,
+                            unlockedStep.StageSequence,
+                            unlockedStep.StageName,
+                            batch.BatchQty,
+                            currentUserId,
+                            cancellationToken);
+                    }
+                }
+                catch
+                {
+                    // Bỏ qua lỗi phụ khi phát thông báo
+                }
+            }
 
             return new OverdriveOperationResultDto
             {
@@ -1730,14 +1919,35 @@ public class ProductionOrderService : IProductionOrderService
 
             if (_notificationHubService != null)
             {
-                await _notificationHubService.NotifyProductionOrderReleasedAsync(
-                    orderItem.OrderItemId,
-                    poNumber,
-                    product.ProductSku,
-                    1,
-                    request.ReplenishQty,
-                    isOverdriver,
-                    cancellationToken);
+                try
+                {
+                    await _notificationHubService.NotifyProductionOrderReleasedAsync(
+                        orderItem.OrderItemId,
+                        poNumber,
+                        product.ProductSku,
+                        1,
+                        request.ReplenishQty,
+                        isOverdriver,
+                        cancellationToken);
+
+                    if (replenishBatch.BatchStatus == BatchStatusEnum.IN_PROGRESS)
+                    {
+                        var firstStage = routingStages.OrderBy(r => r.StageSequence).FirstOrDefault();
+                        await _notificationHubService.NotifyQcInspectionRequiredAsync(
+                            replenishBatch.BatchId,
+                            replenishBatch.BatchCode,
+                            replenishBatch.OrderItemId,
+                            replenishBatch.CurrentStageSeq,
+                            firstStage?.StageName ?? $"Công đoạn {replenishBatch.CurrentStageSeq}",
+                            replenishBatch.BatchQty,
+                            currentUserId,
+                            cancellationToken);
+                    }
+                }
+                catch
+                {
+                    // Bỏ qua lỗi phụ khi phát thông báo
+                }
             }
 
             return MapBatchToDto(replenishBatch, routingStages);
@@ -1976,6 +2186,29 @@ public class ProductionOrderService : IProductionOrderService
 
             await _unitOfWork.SaveChangesAsync(cancellationToken);
             await _unitOfWork.CommitTransactionAsync();
+
+            if (_notificationHubService != null)
+            {
+                try
+                {
+                    await _notificationHubService.NotifyQcInspectionCompletedAsync(
+                        subBatch.BatchId,
+                        subBatch.BatchCode,
+                        subBatch.OrderItemId,
+                        step.StageSequence,
+                        step.StageName,
+                        request.PassQty,
+                        request.FailQty,
+                        null,
+                        request.FailQty > 0,
+                        currentUserId,
+                        cancellationToken);
+                }
+                catch
+                {
+                    // Bỏ qua lỗi phụ khi phát thông báo
+                }
+            }
 
             return new ReinspectSubBatchResultDto
             {
@@ -2355,6 +2588,26 @@ public class ProductionOrderService : IProductionOrderService
 
             await _unitOfWork.SaveChangesAsync(cancellationToken);
             await _unitOfWork.CommitTransactionAsync();
+
+            if (_notificationHubService != null)
+            {
+                try
+                {
+                    await _notificationHubService.NotifyQcInspectionRequiredAsync(
+                        subBatch.BatchId,
+                        subBatch.BatchCode,
+                        subBatch.OrderItemId,
+                        nextStep.StageSequence,
+                        nextStep.StageName,
+                        subBatch.BatchQty,
+                        currentUserId,
+                        cancellationToken);
+                }
+                catch
+                {
+                    // Bỏ qua lỗi phụ khi phát thông báo
+                }
+            }
 
             return new ContinueSubBatchResultDto
             {

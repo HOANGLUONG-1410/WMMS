@@ -119,71 +119,15 @@ export const DEFAULT_ORDER_SPACES: OrderSpaceSummary[] = [];
 /**
  * Dữ liệu mặc định cho bảng Employee User Directory (SCR-ADM-01 - Section III.3.1)
  */
-export const INITIAL_USERS_DIRECTORY = [
-  {
-    userId: 1,
-    fullName: 'Nguyen Van Khoa',
-    email: 'owner@nguyenkhoa.vn',
-    primaryRole: 'OWNER',
-    primaryRoleLabel: 'CHỦ XƯỞNG',
-    operationalScope: 'Bóc tách BOM, duyệt mua hàng, duyệt cấp phát',
-    status: 'ACTIVE'
-  },
-  {
-    userId: 2,
-    fullName: 'Tran Thi Mai',
-    email: 'sales@nguyenkhoa.vn',
-    primaryRole: 'SALES',
-    primaryRoleLabel: 'NHÂN VIÊN KINH DOANH',
-    operationalScope: 'Nhập PO Excel qua Staging, làm sạch dữ liệu, khởi tạo Order Space',
-    status: 'ACTIVE'
-  },
-  {
-    userId: 3,
-    fullName: 'Pham Van Tien',
-    email: 'leader@nguyenkhoa.vn',
-    primaryRole: 'LEADER',
-    primaryRoleLabel: 'QUẢN ĐỐC SẢN XUẤT',
-    operationalScope: 'Điều phối Kanban xưởng, yêu cầu vượt chốt (Overdriver)',
-    status: 'ACTIVE'
-  },
-  {
-    userId: 4,
-    fullName: 'Hoang Thi Lan',
-    email: 'qc@nguyenkhoa.vn',
-    primaryRole: 'QC',
-    primaryRoleLabel: 'NHÂN VIÊN QC',
-    operationalScope: 'Cổng chất lượng tại trạm, ghi nhận lỗi',
-    status: 'ACTIVE'
-  },
-  {
-    userId: 5,
-    fullName: 'Vu Duc Thang',
-    email: 'warehouse@nguyenkhoa.vn',
-    primaryRole: 'WAREHOUSE',
-    primaryRoleLabel: 'THỦ KHO',
-    operationalScope: 'Xác nhận nhập kho, xuất kho bàn giao xuống xưởng',
-    status: 'ACTIVE'
-  },
-  {
-    userId: 6,
-    fullName: 'Do Quang Huy',
-    email: 'purchaser@nguyenkhoa.vn',
-    primaryRole: 'PURCHASING',
-    primaryRoleLabel: 'NHÂN VIÊN MUA HÀNG',
-    operationalScope: 'Tìm nhà cung cấp, lập PO và theo dõi ngày giao (ETA)',
-    status: 'ACTIVE'
-  },
-  {
-    userId: 7,
-    fullName: 'Nguyen Van Tam',
-    email: 'tam.ex@nguyenkhoa.vn',
-    primaryRole: 'APPRENTICE',
-    primaryRoleLabel: 'NHÂN VIÊN THỬ VIỆC',
-    operationalScope: 'Quan sát tạm thời',
-    status: 'SUSPENDED'
-  }
-];
+export const INITIAL_USERS_DIRECTORY: Array<{
+  userId: number;
+  fullName: string;
+  email: string;
+  primaryRole: string;
+  primaryRoleLabel: string;
+  operationalScope: string;
+  status: string;
+}> = [];
 
 /**
  * Ma trận cấu hình phân quyền theo vai trò (Role Permission Configuration Matrix MOD-ADM-02 - Section III.3.3)
@@ -234,113 +178,27 @@ export const ROLE_PERMISSION_MATRIX_ROWS = [
 /**
  * Dữ liệu mặc định cho màn hình Immutable System Audit Logs (SCR-ADM-02 - Section III.3.4)
  */
-export const INITIAL_AUDIT_LOGS = [
-  {
-    logId: 101,
-    timestamp: '2026-10-20 09:15:22',
-    actorName: 'Nguyen Van Khoa',
-    actorRole: 'OWNER',
-    actionType: 'AUTHORIZE_OVERDRIVER',
-    targetEntity: 'Lô #LOT-880504-01',
-    stateDelta: 'LOCKED_WAITING_MAT → OVERDRIVER_RUNNING',
-    reason: '"Khách yêu cầu giao gấp (ETD: 28/10). Thiếu bản lề. Cho phép sơ chế đến Hold Point lắp ráp."'
-  },
-  {
-    logId: 102,
-    timestamp: '2026-10-20 08:30:10',
-    actorName: 'Tran Thi Mai',
-    actorRole: 'SALES',
-    actionType: 'CONFIRM_PO_STAGING',
-    targetEntity: 'Order Space #SPACE-880507',
-    stateDelta: 'STAGING_RAW → NEWLY_RECEIVED',
-    reason: '"Đã sửa 4 lỗi ô gộp. Đã đổi inch sang mm. Đã tạo Order Space cho 300 khung giường."'
-  },
-  {
-    logId: 103,
-    timestamp: '2026-10-19 16:45:00',
-    actorName: 'Nguyen Van Khoa',
-    actorRole: 'OWNER',
-    actionType: 'APPROVE_SCRAP_REPLACEMENT',
-    targetEntity: 'Đơn #PO-880506',
-    stateDelta: 'SCRAP_PENDING → SUB_BATCH_ISSUED',
-    reason: '"QC báo 3 chi tiết mộng bị gãy ở công đoạn lắp ráp. Đã phát lệnh sản xuất bù 3 chân bàn."'
-  },
-  {
-    logId: 104,
-    timestamp: '2026-10-19 14:12:44',
-    actorName: 'Vu Duc Thang',
-    actorRole: 'WAREHOUSE',
-    actionType: 'COMMIT_GOODS_RECEIPT',
-    targetEntity: 'PO-MAT-2026-042',
-    stateDelta: 'IN_TRANSIT → RECEIVED_COMMITTED',
-    reason: '"Nhận 500 tấm gỗ sồi từ NCC Hoàng Thông. Tự động phân bổ 320 tấm cho đơn 880504 theo ưu tiên ETD."'
-  },
-  {
-    logId: 105,
-    timestamp: '2026-10-19 11:05:18',
-    actorName: 'Nguyen Van Khoa',
-    actorRole: 'OWNER',
-    actionType: 'APPROVE_CONSOLIDATED_PR',
-    targetEntity: 'PR gộp ngày 2026-10-19',
-    stateDelta: 'DRAFT_PR → APPROVED_FOR_PURCHASING',
-    reason: '"Đã gom thiếu hụt vật tư của 3 đơn trong ngày. Đã phê duyệt 1.200 m ván và 4.000 vít."'
-  }
-];
+export const INITIAL_AUDIT_LOGS: Array<{
+  logId: number;
+  timestamp: string;
+  actorName: string;
+  actorRole: string;
+  actionType: string;
+  targetEntity: string;
+  stateDelta: string;
+  reason: string;
+}> = [];
 
-/**
- * Dữ liệu mặc định cho bảng Safe Excel PO Staging Grid (SCR-ORD-02 - Section III.4.2)
- */
-export const INITIAL_STAGING_GRID_ROWS = [
-  {
-    rowNumber: 1,
-    productSku: 'CHAIR-OAK-01',
-    productDescription: 'Ghế ăn gỗ sồi phong cách Bắc Âu',
-    dimensionsMm: '450 x 520 x 850',
-    finishColor: 'PU trong tự nhiên',
-    orderQty: 300,
-    targetEtd: '2026-11-15',
-    fscRequired: true,
-    technicalDrawingName: 'CAD_Chair_V2.pdf',
-    isRowValid: true,
-    cellErrors: []
-  },
-  {
-    rowNumber: 2,
-    productSku: 'TABLE-OAK-02',
-    productDescription: 'Bàn ăn chữ nhật 1,8 m',
-    dimensionsMm: '1800 x 900 x 750',
-    finishColor: 'Nhuộm màu óc chó',
-    orderQty: 80,
-    targetEtd: '2026-11-15',
-    fscRequired: true,
-    technicalDrawingName: 'CAD_Table_180.pdf',
-    isRowValid: true,
-    cellErrors: []
-  },
-  {
-    rowNumber: 3,
-    productSku: 'BENCH-OAK-03',
-    productDescription: 'Ghế băng ăn gỗ sồi nguyên khối',
-    dimensionsMm: '1400 x 380 x 450',
-    finishColor: 'PU trong tự nhiên',
-    orderQty: 100,
-    targetEtd: '2026-11-15',
-    fscRequired: true,
-    technicalDrawingName: 'CAD_Bench_140.pdf',
-    isRowValid: true,
-    cellErrors: []
-  },
-  {
-    rowNumber: 4,
-    productSku: 'STOOL-OAK-04',
-    productDescription: 'Ghế đẩu bếp nhỏ gọn',
-    dimensionsMm: '380 x 380 x 450',
-    finishColor: 'Hoàn thiện màu tự nhiên',
-    orderQty: 150,
-    targetEtd: '2026-11-20',
-    fscRequired: true,
-    technicalDrawingName: 'CAD_Stool_V1.pdf',
-    isRowValid: true,
-    cellErrors: []
-  }
-];
+export const INITIAL_STAGING_GRID_ROWS: Array<{
+  rowNumber: number;
+  productSku: string;
+  productDescription: string;
+  dimensionsMm: string;
+  finishColor: string;
+  orderQty: number;
+  targetEtd: string;
+  fscRequired: boolean;
+  technicalDrawingName: string;
+  isRowValid: boolean;
+  cellErrors: Array<{ fieldName: string; errorMessage: string }>;
+}> = [];

@@ -1,13 +1,14 @@
 namespace WMMS.Application.Interfaces.External;
 
 /// <summary>
-/// Dịch vụ phát thông báo thời gian thực (SignalR Real-time Notification) giữa các bộ phận trong nhà máy (QT-01, QT-02, QT-03, SC-17).
+/// Dịch vụ lưu trữ thông báo nhiệm vụ vào CSDL (<c>notifications</c>) và phát thông báo thời gian thực (SignalR Real-time Notification)
+/// tới đúng vai trò phụ trách kế tiếp trong dây chuyền sản xuất nhà máy (QT-01..QT-06, SC-14..SC-20b, BR-ADM-01).
 /// </summary>
 public interface INotificationHubService
 {
     /// <summary>
-    /// Phát thông báo real-time tới bộ phận Kế hoạch Vật tư (Material Planning Staff - KHVT) và Ban Giám đốc (Owner)
-    /// ngay sau khi Sales xác nhận đơn hàng từ Staging Grid và khởi tạo Order Space (QT-01, UC-33, BR-ORD-03).
+    /// Bước 1 (Sales -> Planner): Phát thông báo tới bộ phận Kế hoạch Vật tư (<c>PLANNER</c>)
+    /// ngay sau khi Sales xác nhận bóc tách đơn hàng từ Staging Grid và khởi tạo Order Space (QT-01, UC-33, BR-ORD-03).
     /// </summary>
     Task NotifyOrderSpaceCreatedAsync(
         string spaceKey,
@@ -18,7 +19,7 @@ public interface INotificationHubService
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Phát thông báo real-time khi Kỹ sư BOM chốt định mức sang trạng thái READY_FOR_PRODUCTION hoặc cảnh báo thiếu vật tư (QT-02, QT-03).
+    /// Phát thông báo khi Kỹ sư BOM chốt định mức sang trạng thái READY_FOR_PRODUCTION hoặc cảnh báo thiếu vật tư (QT-02, QT-03).
     /// </summary>
     Task NotifyBomApprovedAsync(
         long bomId,
@@ -27,8 +28,21 @@ public interface INotificationHubService
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Phát thông báo real-time khi Chủ xưởng phê duyệt hoặc từ chối PR gộp ngày (SC-15, UC-47, UC-48):
-    /// phê duyệt thông báo cho Mua hàng; từ chối thông báo lại cho KHVT kèm lý do.
+    /// Bước 2A (Planner -> Owner): Phát thông báo cho Chủ xưởng (<c>OWNER</c>) khi đối chiếu BOM/MRP phát hiện thiếu hụt vật tư
+    /// và khởi tạo/cập nhật Phiếu yêu cầu mua hàng (<c>PR</c>) chờ phê duyệt (SC-14, SC-15, UC-45).
+    /// </summary>
+    Task NotifyPurchaseRequestCreatedAsync(
+        string prCode,
+        string? poNumber,
+        string? spaceKey,
+        int shortageMaterialCount,
+        long? actorUserId = null,
+        CancellationToken cancellationToken = default)
+        => Task.CompletedTask;
+
+    /// <summary>
+    /// Bước 3A &amp; 3B (Owner -> Purchasing / Planner): Phát thông báo khi Chủ xưởng phê duyệt hoặc từ chối PR (SC-15, UC-47, UC-48):
+    /// phê duyệt nổ chuông cho Thu mua (<c>PURCHASING</c>); từ chối nổ chuông lại cho Kế hoạch vật tư (<c>PLANNER</c>) làm lại BOM.
     /// </summary>
     Task NotifyPurchaseRequestDecidedAsync(
         string prCode,
@@ -37,8 +51,7 @@ public interface INotificationHubService
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Phát thông báo real-time khi Mua hàng phát hành PO mới hoặc đổi ngày hẹn giao (SC-16, UC-52, UC-53):
-    /// Thủ kho cập nhật lịch hàng về, KHVT/Owner theo dõi tiến độ.
+    /// Bước 4 (Purchasing -> Warehouse): Phát thông báo cho Thủ kho (<c>WAREHOUSE</c>) khi Thu mua phát hành đơn PO mới hoặc đổi ETA (SC-16, UC-52).
     /// </summary>
     Task NotifyPurchaseOrderChangedAsync(
         string poCode,
@@ -48,7 +61,20 @@ public interface INotificationHubService
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Phát thông báo real-time khi Thủ kho bấm Commit phiếu nhập kho GRN &amp; kích hoạt Auto-Allocation (SC-17, UC-57, BR-WHS-01).
+    /// Bước 5A (Planner -> Warehouse): Phát thông báo cho Thủ kho (<c>WAREHOUSE</c>) khi đối chiếu tồn kho khóa đủ 100% vật tư
+    /// để Thủ kho vào màn hình Xuất kho cấp phát bấm xác nhận xuất xuống xưởng (SC-14, UC-59).
+    /// </summary>
+    Task NotifyOrderReadyForGoodsIssueAsync(
+        string poNumber,
+        string? spaceKey,
+        int readyItemsCount,
+        long? actorUserId = null,
+        CancellationToken cancellationToken = default)
+        => Task.CompletedTask;
+
+    /// <summary>
+    /// Bước 5B (GRN -> Warehouse): Phát thông báo khi Thủ kho bấm Commit phiếu nhập kho GRN &amp; kích hoạt Auto-Allocation (SC-17, UC-57);
+    /// nếu có đơn hàng vừa đủ 100% vật tư, nhắc Thủ kho (<c>WAREHOUSE</c>) bấm xác nhận xuất kho cấp phát.
     /// </summary>
     Task NotifyGoodsReceiptCommittedAsync(
         string grnCode,
@@ -58,7 +84,21 @@ public interface INotificationHubService
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Phát thông báo real-time khi Quản đốc / Line Leader phát hành Lệnh sản xuất &amp; Tách lô Kanban (SC-19, UC-62).
+    /// Bước 6 (Warehouse -> Leader): Phát thông báo xuống Tổ trưởng sản xuất (<c>LEADER</c>) ngay sau khi Thủ kho bấm xác nhận xuất kho cấp phát vật tư
+    /// (<c>ISSUED_TO_SHOP</c>) để bắt đầu sản xuất hoặc mở khóa tiếp tục gia công (UC-59, BR-PRD-01).
+    /// </summary>
+    Task NotifyMaterialsIssuedToShopAsync(
+        long orderId,
+        string poNumber,
+        string? spaceKey,
+        int issuedLinesCount,
+        int unlockedBatchesCount,
+        long? actorUserId = null,
+        CancellationToken cancellationToken = default)
+        => Task.CompletedTask;
+
+    /// <summary>
+    /// Bước 7A (Leader -> QC): Phát thông báo khi Tổ trưởng phát hành Lệnh sản xuất &amp; Tách lô Kanban (SC-19, UC-62).
     /// </summary>
     Task NotifyProductionOrderReleasedAsync(
         long orderItemId,
@@ -70,7 +110,40 @@ public interface INotificationHubService
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Phát thông báo real-time khi Tổ trưởng SX gửi yêu cầu ghi đè điểm dừng Hold Point (SC-20, KBN02).
+    /// Bước 7B (Leader -> QC): Phát thông báo cho bộ phận Kiểm định KCS (<c>QC</c>) khi lô sản xuất vào công đoạn cần kiểm tra chất lượng
+    /// (SC-19, SC-20, BR-008, QT-05).
+    /// </summary>
+    Task NotifyQcInspectionRequiredAsync(
+        long batchId,
+        string batchCode,
+        long orderItemId,
+        int stageSequence,
+        string stageName,
+        int batchQty,
+        long? actorUserId = null,
+        CancellationToken cancellationToken = default)
+        => Task.CompletedTask;
+
+    /// <summary>
+    /// Bước 8 (QC -> Leader / Owner): Phát thông báo cho Tổ trưởng (<c>LEADER</c>) khi KCS hoàn tất nghiệm thu công đoạn
+    /// để tiếp tục sản xuất / xử lý lô phụ, hoặc thông báo Chủ xưởng (<c>OWNER</c>) khi phát sinh phế phẩm cần duyệt bù (SC-20b, KBN01).
+    /// </summary>
+    Task NotifyQcInspectionCompletedAsync(
+        long batchId,
+        string batchCode,
+        long orderItemId,
+        int stageSequence,
+        string stageName,
+        int passQty,
+        int failQty,
+        string? spawnedSubBatchCode,
+        bool requiresScrapReplenishment,
+        long? actorUserId = null,
+        CancellationToken cancellationToken = default)
+        => Task.CompletedTask;
+
+    /// <summary>
+    /// Phát thông báo real-time khi Tổ trưởng SX gửi yêu cầu ghi đè điểm dừng Hold Point / Overdrive tới Chủ xưởng (<c>OWNER</c>) (SC-20, KBN02).
     /// </summary>
     Task NotifyHoldPointOverrideRequestedAsync(
         string batchCode,
@@ -80,7 +153,7 @@ public interface INotificationHubService
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Phát thông báo real-time khi Chủ xưởng phê duyệt hoặc từ chối ghi đè điểm dừng Hold Point (SC-20, KBN02).
+    /// Phát thông báo real-time khi Chủ xưởng phê duyệt hoặc từ chối ghi đè điểm dừng Hold Point / Overdrive cho Tổ trưởng (<c>LEADER</c>) (SC-20, KBN02).
     /// </summary>
     Task NotifyHoldPointOverrideDecidedAsync(
         string batchCode,

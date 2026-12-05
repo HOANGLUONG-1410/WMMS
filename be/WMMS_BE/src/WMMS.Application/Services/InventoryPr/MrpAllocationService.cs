@@ -1,6 +1,7 @@
 using System.Text.Json;
 using WMMS.Application.Common.Helpers;
 using WMMS.Application.DTOs.InventoryPr;
+using WMMS.Application.Interfaces.External;
 using WMMS.Application.Interfaces.Repositories;
 using WMMS.Application.Interfaces.Services;
 using WMMS.Domain.Constants;
@@ -35,6 +36,7 @@ public class MrpAllocationService : IMrpAllocationService
     private readonly IBomRepository _bomRepository;
     private readonly ISystemConfigRepository _systemConfigRepository;
     private readonly IUnitOfWork _unitOfWork;
+    private readonly INotificationHubService? _notificationHubService;
 
     public MrpAllocationService(
         IOrderItemRepository orderItemRepository,
@@ -43,7 +45,8 @@ public class MrpAllocationService : IMrpAllocationService
         IPurchaseRequestRepository purchaseRequestRepository,
         IBomRepository bomRepository,
         ISystemConfigRepository systemConfigRepository,
-        IUnitOfWork unitOfWork)
+        IUnitOfWork unitOfWork,
+        INotificationHubService? notificationHubService = null)
     {
         _orderItemRepository = orderItemRepository;
         _materialStockRepository = materialStockRepository;
@@ -52,6 +55,7 @@ public class MrpAllocationService : IMrpAllocationService
         _bomRepository = bomRepository;
         _systemConfigRepository = systemConfigRepository;
         _unitOfWork = unitOfWork;
+        _notificationHubService = notificationHubService;
     }
 
     /// <inheritdoc />
@@ -631,6 +635,47 @@ public class MrpAllocationService : IMrpAllocationService
             await _unitOfWork.SaveChangesAsync(cancellationToken);
             await _unitOfWork.CommitTransactionAsync();
 
+            if (_notificationHubService != null && issuedDtos.Count > 0)
+            {
+                try
+                {
+                    await _notificationHubService.NotifyMaterialsIssuedToShopAsync(
+                        orderId,
+                        order.PoNumber ?? $"ORDER-{orderId}",
+                        order.OrderSpace?.SpaceKey,
+                        issuedDtos.Count,
+                        unlockedBatchesCount,
+                        currentUserId,
+                        cancellationToken);
+
+                    // Nếu có lô sản xuất vừa được mở khóa sang IN_PROGRESS, thông báo luôn cho bộ phận KCS kiểm định công đoạn hiện tại
+                    foreach (var unlockedBatch in batches.Where(b =>
+                                 fullyIssuedOrderItemIds.Contains(b.OrderItemId) &&
+                                 b.BatchStatus == BatchStatusEnum.IN_PROGRESS &&
+                                 b.GoodsIssuedUnlocked))
+                    {
+                        var activeStep = unlockedBatch.BatchRoutingSteps
+                            .FirstOrDefault(s => s.StageSequence == unlockedBatch.CurrentStageSeq);
+                        if (activeStep != null && activeStep.StepStatus != StepStatusEnum.PASSED)
+                        {
+                            await _notificationHubService.NotifyQcInspectionRequiredAsync(
+                                unlockedBatch.BatchId,
+                                unlockedBatch.BatchCode,
+                                unlockedBatch.OrderItemId,
+                                activeStep.StageSequence,
+                                activeStep.StageName,
+                                unlockedBatch.BatchQty,
+                                currentUserId,
+                                cancellationToken);
+                        }
+                    }
+                }
+                catch
+                {
+                    // Không làm gián đoạn kết quả xuất kho nếu phát thông báo phụ gặp sự cố
+                }
+            }
+
             return new IssueOrderAllocationsResultDto
             {
                 OrderId = orderId,
@@ -937,6 +982,24 @@ public class MrpAllocationService : IMrpAllocationService
 
             await _unitOfWork.SaveChangesAsync(cancellationToken);
             await _unitOfWork.CommitTransactionAsync();
+
+            if (_notificationHubService != null && !string.IsNullOrWhiteSpace(createdPrCode))
+            {
+                try
+                {
+                    await _notificationHubService.NotifyPurchaseRequestCreatedAsync(
+                        createdPrCode,
+                        poNumber,
+                        orderItem.CustomerOrder?.OrderSpace?.SpaceKey,
+                        detailsDtoList.Count(d => d.ShortageQty > 0m),
+                        currentUserId,
+                        cancellationToken);
+                }
+                catch
+                {
+                    // Bỏ qua lỗi phụ khi phát thông báo sau khi giao dịch CSDL đã commit
+                }
+            }
 
             bool isFullyCovered = totalShortage == 0m;
             string msg = isFullyCovered
@@ -1604,6 +1667,36 @@ public class MrpAllocationService : IMrpAllocationService
 
             await _unitOfWork.SaveChangesAsync(cancellationToken);
             await _unitOfWork.CommitTransactionAsync();
+
+            if (_notificationHubService != null)
+            {
+                try
+                {
+                    if (!string.IsNullOrWhiteSpace(consolidatedPrCode) && queuedShortageCount > 0)
+                    {
+                        await _notificationHubService.NotifyPurchaseRequestCreatedAsync(
+                            consolidatedPrCode,
+                            order?.PoNumber,
+                            space?.SpaceKey,
+                            queuedShortageCount,
+                            currentUserId,
+                            cancellationToken);
+                    }
+                    else if (waitingMaterialItemsCount == 0 && fullyAllocatedItemsCount > 0)
+                    {
+                        await _notificationHubService.NotifyOrderReadyForGoodsIssueAsync(
+                            order?.PoNumber ?? $"ORDER-{itemsWithBom[0].OrderId}",
+                            space?.SpaceKey,
+                            fullyAllocatedItemsCount,
+                            currentUserId,
+                            cancellationToken);
+                    }
+                }
+                catch
+                {
+                    // Không làm ảnh hưởng kết quả đối chiếu MRP sau khi đã commit giao dịch
+                }
+            }
 
             return new AutoAllocationResultDto
             {
