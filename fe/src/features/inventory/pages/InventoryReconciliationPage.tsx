@@ -372,9 +372,14 @@ export default function InventoryReconciliationPage() {
 
     const isFullyReserved =
       hasAnyAllocation && (list.length === 0 || totalAllocatableNow === 0);
+    const hasUncoveredShortage = list.some(
+      (m) => Number(m.uncoveredShortageQty ?? m.netShortageQty ?? 0) > 0,
+    );
     const canExecuteAllocation =
       list.length > 0 &&
-      (!hasAnyAllocation || totalAllocatableNow > 0 || totalNetShortage > 0);
+      (mrpData?.canExecuteAllocation !== undefined
+        ? Boolean(mrpData.canExecuteAllocation)
+        : !hasAnyAllocation || totalAllocatableNow > 0 || hasUncoveredShortage);
 
     return {
       totalReserved,
@@ -387,7 +392,7 @@ export default function InventoryReconciliationPage() {
       isBlocked,
       blockReason,
     };
-  }, [mrpData?.materialRequirements, spaceAllocations]);
+  }, [mrpData?.materialRequirements, mrpData?.canExecuteAllocation, spaceAllocations]);
 
   // Hủy giữ chỗ toàn bộ vật tư của Không gian đơn hàng (Release Allocations)
   const handleReleaseAllocations = async () => {
@@ -907,9 +912,8 @@ export default function InventoryReconciliationPage() {
                 </button>
               )}
 
-              {/* Nút Thực thi Khóa giữ chỗ & Gom PR (Primary xanh) — hiện khi chưa giữ chỗ hoặc vẫn còn nhu cầu khóa thêm / gom PR */}
-              {(!spaceAllocationSummary.hasAnyAllocation ||
-                spaceAllocationSummary.canExecuteAllocation) && (
+              {/* Nút Thực thi Khóa giữ chỗ & Gom PR (Primary xanh) — tự đóng khi đã giữ chỗ xong & toàn bộ thiếu hụt đã nằm trong PR mở/đã duyệt; tự mở lại khi PR bị từ chối */}
+              {spaceAllocationSummary.canExecuteAllocation ? (
                 <button
                   type="button"
                   onClick={handleExecuteAutoAllocation}
@@ -942,7 +946,15 @@ export default function InventoryReconciliationPage() {
                     </>
                   )}
                 </button>
-              )}
+              ) : (mrpData?.materialRequirements?.length || 0) > 0 ? (
+                <button
+                  type="button"
+                  disabled
+                  className="px-4 py-2 bg-slate-100 text-slate-500 border border-slate-200 text-xs font-bold rounded-lg cursor-not-allowed flex items-center gap-2"
+                >
+                  <span>Đã khóa giữ chỗ</span>
+                </button>
+              ) : null}
             </div>
           </div>
         )}

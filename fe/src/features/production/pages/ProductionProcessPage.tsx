@@ -27,7 +27,6 @@ import type {
   OrderProductionProgressDto,
   ProductionBatchDto,
   RecordQcInspectionDto,
-  ReinspectSubBatchDto,
   RequestOverdriveDto,
 } from "../types";
 
@@ -306,17 +305,6 @@ export default function ProductionProcessPage() {
     defectCode: "",
     defectName: "",
     disposition: "REWORK_SUB_CARD",
-    notes: "",
-  });
-
-  // Modal 3: Nghiệm thu lại Lô phụ (Re-inspect Sub-batch)
-  const [reinspectModalStep, setReinspectModalStep] =
-    useState<BatchRoutingStepDto | null>(null);
-  const [reinspectForm, setReinspectForm] = useState<ReinspectSubBatchDto>({
-    batchStepId: 0,
-    inspectedQty: 0,
-    passQty: 0,
-    failQty: 0,
     notes: "",
   });
 
@@ -725,6 +713,7 @@ export default function ProductionProcessPage() {
   }, [activeBatch, activeStep]);
 
   const isBatchDone = activeBatch?.batchStatus === "DONE";
+  const isBatchClosedZeroQty = isBatchDone && (activeBatch?.batchQty ?? 0) === 0;
   const isBatchLocked = activeBatch?.batchStatus === "LOCKED";
   const isBatchHoldBlocked = activeBatch?.batchStatus === "HOLD_POINT_BLOCKED";
 
@@ -903,20 +892,9 @@ export default function ProductionProcessPage() {
     }
   };
 
-  // Mở modal Nghiệm thu KCS Lô chính (tuân thủ quy tắc 100% InspectedQty == BatchQty)
+  // Mở modal Nghiệm thu KCS (áp dụng thống nhất cho Lô chính, Lô sản xuất bù và Lô phụ sửa chữa để luôn chọn được giữa 2 phương án xử lý khi có lỗi)
   const handleOpenQcModal = (step: BatchRoutingStepDto) => {
     if (!activeBatch) return;
-    if (isSubBatch) {
-      setReinspectModalStep(step);
-      setReinspectForm({
-        batchStepId: step.batchStepId,
-        inspectedQty: activeBatch.batchQty,
-        passQty: activeBatch.batchQty,
-        failQty: 0,
-        notes: `KCS nghiệm thu lại thẻ nhánh phụ ${activeBatch.batchCode} tại ${step.stageName}.`,
-      });
-      return;
-    }
 
     setQcModalStep(step);
     setQcForm({
@@ -927,7 +905,9 @@ export default function ProductionProcessPage() {
       defectCode: "",
       defectName: "",
       disposition: "REWORK_SUB_CARD",
-      notes: `KCS nghiệm thu cổng ${step.qualityGateCode || step.stageName}`,
+      notes: isSubBatch
+        ? `KCS nghiệm thu lại lô phụ ${activeBatch.batchCode} tại ${step.stageName}`
+        : `KCS nghiệm thu cổng ${step.qualityGateCode || step.stageName}`,
     });
   };
 
@@ -949,11 +929,10 @@ export default function ProductionProcessPage() {
     try {
       const res = await productionApi.qcInspect(activeBatch.batchId, {
         ...qcForm,
-        defectCode:
-          qcForm.failQty > 0 ? qcForm.defectCode?.trim() || "DEF-ERR-01" : null,
+        defectCode: null,
         defectName:
           qcForm.failQty > 0
-            ? qcForm.defectName?.trim() || "Lỗi gia công chi tiết cần sửa chữa"
+            ? qcForm.defectName?.trim() || "Lỗi gia công chi tiết cần xử lý"
             : null,
       });
       setToastBanner({
@@ -966,46 +945,6 @@ export default function ProductionProcessPage() {
       await loadBatches(activeSpaceKey);
     } catch (err) {
       let msg = "Không thể ghi nhận kết quả KCS.";
-      if (isAxiosError(err)) {
-        msg = err.response?.data?.message || err.message || msg;
-      }
-      setToastBanner({ type: "error", text: msg });
-    } finally {
-      setIsSubmittingAction(false);
-    }
-  };
-
-  // Submit Nghiệm thu lại Lô phụ (Re-inspect Sub-batch)
-  const handleSubmitReinspectSubBatch = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!activeBatch || !reinspectModalStep) return;
-
-    if (
-      reinspectForm.passQty + reinspectForm.failQty !==
-      reinspectForm.inspectedQty
-    ) {
-      setToastBanner({
-        type: "error",
-        text: "Tổng Số lượng đạt và Số lượng lỗi phải khớp 100% sản lượng thẻ nhánh phụ.",
-      });
-      return;
-    }
-
-    setIsSubmittingAction(true);
-    setToastBanner(null);
-    try {
-      const res = await productionApi.reinspectSubBatch(
-        activeBatch.batchId,
-        reinspectForm,
-      );
-      setToastBanner({
-        type: res.passQty > 0 ? "success" : "info",
-        text: res.message,
-      });
-      setReinspectModalStep(null);
-      await loadBatches(activeSpaceKey);
-    } catch (err) {
-      let msg = "Không thể nghiệm thu lại thẻ nhánh phụ.";
       if (isAxiosError(err)) {
         msg = err.response?.data?.message || err.message || msg;
       }
@@ -1263,7 +1202,12 @@ export default function ProductionProcessPage() {
     }
   };
 
-  const activeBatchStatusMeta = getBatchStatusMeta(activeBatch?.batchStatus);
+  const activeBatchStatusMeta = isBatchClosedZeroQty
+    ? {
+        label: "ĐÃ ĐÓNG LÔ (0 SP HỎNG / TÁCH HẾT)",
+        badgeClass: "bg-rose-100 text-rose-800 border-rose-200",
+      }
+    : getBatchStatusMeta(activeBatch?.batchStatus);
   const passedStepsCount = activeBatch
     ? activeBatch.steps.filter((s) => s.stepStatus === "PASSED").length
     : 0;
@@ -1490,11 +1434,13 @@ export default function ProductionProcessPage() {
                     / {activeBatch.steps.length} công đoạn
                   </div>
                   <div className="text-xs text-slate-500 mt-1 truncate">
-                    {isBatchDone
-                      ? "Đã hoàn tất 100% và nhập kho thành phẩm"
-                      : activeStep
-                        ? `Hiện tại: S-${activeStep.stageSequence.toString().padStart(2, "0")} ${activeStep.stageName}`
-                        : "Đang xử lý"}
+                    {isBatchClosedZeroQty
+                      ? "Lô đã đóng do hỏng hết / đã tách xử lý (0 SP đạt chuẩn)"
+                      : isBatchDone
+                        ? "Đã hoàn tất 100% và nhập kho thành phẩm"
+                        : activeStep
+                          ? `Hiện tại: S-${activeStep.stageSequence.toString().padStart(2, "0")} ${activeStep.stageName}`
+                          : "Đang xử lý"}
                   </div>
                 </>
               ) : (
@@ -1795,13 +1741,33 @@ export default function ProductionProcessPage() {
                     </span>
                   </div>
                   <div>
-                    Tách từ Lô chính:{" "}
-                    <strong className="font-mono">
-                      {parentMainBatch?.batchCode ||
-                        `#${activeBatch.parentBatchId}`}
-                    </strong>{" "}
-                    {parentMainBatch &&
-                      `(${fmtNum(parentMainBatch.batchQty)} sản phẩm đạt • Đang ở công đoạn S-${parentMainBatch.currentStageSeq} • Trạng thái: ${(parentMainBatch as { batchStatusLabel?: string }).batchStatusLabel || getBatchStatusMeta(parentMainBatch.batchStatus).label})`}
+                    {parentMainBatch ? (
+                      <>
+                        Tách từ Lô gốc:{" "}
+                        <strong className="font-mono">
+                          {parentMainBatch.batchCode}
+                        </strong>{" "}
+                        {`(${fmtNum(parentMainBatch.batchQty)} sản phẩm đạt • Đang ở công đoạn S-${parentMainBatch.currentStageSeq} • Trạng thái: ${(parentMainBatch as { batchStatusLabel?: string }).batchStatusLabel || getBatchStatusMeta(parentMainBatch.batchStatus).label})`}
+                      </>
+                    ) : activeBatch.parentBatchId ? (
+                      <>
+                        Tách từ Lô gốc:{" "}
+                        <strong className="font-mono">
+                          #{activeBatch.parentBatchId}
+                        </strong>
+                      </>
+                    ) : (
+                      <>
+                        Phát hành độc lập từ Trạm 1 để bù sản lượng phế phẩm cho
+                        mục đơn hàng{" "}
+                        <strong className="font-mono">
+                          #{activeBatch.orderItemId}
+                        </strong>
+                        {searchParams.get("sku")
+                          ? ` (${searchParams.get("sku")})`
+                          : ""}
+                      </>
+                    )}
                   </div>
                 </div>
                 {parentMainBatch && (
@@ -1951,8 +1917,32 @@ export default function ProductionProcessPage() {
             {/* PHẦN 2: KHUNG HIGHLIGHTED THEO TRẠNG THÁI LÔ & NGƯỜI ĐƯỢC ỦY QUYỀN */}
             {activeStep && (
               <>
-                {/* TRẠNG THÁI A: LÔ ĐÃ HOÀN TẤT (DONE) */}
-                {isBatchDone && (
+                {/* TRẠNG THÁI A: LÔ ĐÃ HOÀN TẤT (DONE) HOẶC ĐÃ ĐÓNG DO HỎNG HẾT (0 SP) */}
+                {isBatchDone && isBatchClosedZeroQty && (
+                  <div className="p-6 rounded-xl border-2 border-rose-300 bg-gradient-to-r from-rose-50 via-red-50/40 to-white shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                    <div className="space-y-1.5">
+                      <span className="px-2.5 py-0.5 bg-rose-600 text-white text-xs font-extrabold uppercase rounded-full">
+                        ✕ Lô đã đóng (Không còn sản phẩm đạt chuẩn)
+                      </span>
+                      <h3 className="text-xl font-extrabold text-slate-900">
+                        Lô{" "}
+                        <span className="font-mono text-rose-700">
+                          {activeBatch.batchCode}
+                        </span>{" "}
+                        đã dừng xử lý do hỏng hết hoặc đã tách hết sang lô phụ (0 SP)
+                      </h3>
+                      <p className="text-xs text-slate-600">
+                        Sản lượng đạt chuẩn:{" "}
+                        <strong className="text-rose-700">0 SP</strong> • Lô này{" "}
+                        <strong>không được nhập kho thành phẩm</strong>. Vui lòng
+                        theo dõi các lô phụ sửa chữa hoặc lô sản xuất bù để đủ
+                        100% sản lượng đơn hàng.
+                      </p>
+                    </div>
+                  </div>
+                )}
+
+                {isBatchDone && !isBatchClosedZeroQty && (
                   <div className="p-6 rounded-xl border-2 border-emerald-300 bg-gradient-to-r from-emerald-50 via-teal-50/50 to-white shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-4">
                     <div className="space-y-1.5">
                       <span className="px-2.5 py-0.5 bg-emerald-600 text-white text-xs font-extrabold uppercase rounded-full">
@@ -2926,48 +2916,29 @@ export default function ProductionProcessPage() {
                       {fmtNum(qcForm.failQty)} / {fmtNum(qcForm.inspectedQty)}{" "}
                       sản phẩm lỗi):
                     </div>
-                    <div className="grid grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-700 mb-1">
-                          Mã lỗi vi phạm
-                        </label>
-                        <input
-                          type="text"
-                          placeholder="Ví dụ: ERR_CUT_01"
-                          value={qcForm.defectCode || ""}
-                          onChange={(e) =>
-                            setQcForm((prev) => ({
-                              ...prev,
-                              defectCode: e.target.value,
-                            }))
-                          }
-                          className="w-full px-3 py-1.5 border border-slate-300 bg-white rounded-lg text-xs"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-700 mb-1">
-                          Phương án xử lý
-                        </label>
-                        <select
-                          value={qcForm.disposition}
-                          onChange={(e) =>
-                            setQcForm((prev) => ({
-                              ...prev,
-                              disposition: e.target.value,
-                            }))
-                          }
-                          className="w-full px-3 py-1.5 border border-slate-300 bg-white rounded-lg text-xs font-semibold"
-                        >
-                          <option value="REWORK_SUB_CARD">
-                            Tách lô phụ sửa chữa ({fmtNum(qcForm.failQty)} sản
-                            phẩm)
-                          </option>
-                          <option value="SCRAP_REPLENISH">
-                            Hủy phế phẩm &amp; phát hành lô sản xuất bù (
-                            {fmtNum(qcForm.failQty)} sản phẩm)
-                          </option>
-                        </select>
-                      </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Phương án xử lý
+                      </label>
+                      <select
+                        value={qcForm.disposition}
+                        onChange={(e) =>
+                          setQcForm((prev) => ({
+                            ...prev,
+                            disposition: e.target.value,
+                          }))
+                        }
+                        className="w-full px-3 py-1.5 border border-slate-300 bg-white rounded-lg text-xs font-semibold"
+                      >
+                        <option value="REWORK_SUB_CARD">
+                          Tách lô phụ sửa chữa ({fmtNum(qcForm.failQty)} sản
+                          phẩm)
+                        </option>
+                        <option value="SCRAP_REPLENISH">
+                          Hủy phế phẩm &amp; phát hành lô sản xuất bù (
+                          {fmtNum(qcForm.failQty)} sản phẩm)
+                        </option>
+                      </select>
                     </div>
                     <div>
                       <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -3018,146 +2989,6 @@ export default function ProductionProcessPage() {
                     className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg cursor-pointer text-xs disabled:opacity-50"
                   >
                     {isSubmittingAction ? "Đang lưu..." : "Xác nhận Nghiệm thu"}
-                  </button>
-                </div>
-              </form>
-            </div>
-          </div>
-        )}
-
-        {/* MODAL 3: NGHIỆM THU LẠI LÔ PHỤ (REINSPECT SUB-BATCH) */}
-        {reinspectModalStep && activeBatch && (
-          <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
-            <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4">
-              <div className="flex items-center justify-between border-b border-slate-200 pb-3">
-                <h3 className="text-base font-bold text-slate-900">
-                  Nghiệm thu lại Lô phụ • {activeBatch.batchCode}
-                </h3>
-                <button
-                  type="button"
-                  onClick={() => setReinspectModalStep(null)}
-                  className="text-slate-400 hover:text-slate-600 text-lg font-bold cursor-pointer"
-                >
-                  ×
-                </button>
-              </div>
-
-              <form
-                onSubmit={handleSubmitReinspectSubBatch}
-                className="space-y-4 text-sm"
-              >
-                <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-900">
-                  Nghiệm thu lại 100% sản lượng lô phụ sau sửa chữa/bù phôi tại
-                  công đoạn{" "}
-                  <strong>
-                    S-{reinspectModalStep.stageSequence} (
-                    {reinspectModalStep.stageName})
-                  </strong>
-                  .
-                </div>
-
-                <div className="grid grid-cols-3 gap-3">
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">
-                      Tổng kiểm định
-                    </label>
-                    <input
-                      type="number"
-                      value={reinspectForm.inspectedQty}
-                      readOnly
-                      className="w-full px-3 py-2 border border-slate-300 bg-slate-100 text-slate-700 rounded-lg font-bold cursor-not-allowed"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-bold text-emerald-700 mb-1">
-                      Số lượng ĐẠT
-                    </label>
-                    <input
-                      type="number"
-                      min={0}
-                      max={reinspectForm.inspectedQty}
-                      value={reinspectForm.passQty}
-                      onChange={(e) => {
-                        const v = Math.max(
-                          0,
-                          Math.min(
-                            reinspectForm.inspectedQty,
-                            Number(e.target.value),
-                          ),
-                        );
-                        setReinspectForm((prev) => ({
-                          ...prev,
-                          passQty: v,
-                          failQty: reinspectForm.inspectedQty - v,
-                        }));
-                      }}
-                      className="w-full px-3 py-2 border border-emerald-300 bg-emerald-50 text-emerald-900 rounded-lg font-bold"
-                      required
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-bold text-rose-700 mb-1">
-                      Không thể khắc phục
-                    </label>
-                    <input
-                      type="number"
-                      min={0}
-                      max={reinspectForm.inspectedQty}
-                      value={reinspectForm.failQty}
-                      onChange={(e) => {
-                        const v = Math.max(
-                          0,
-                          Math.min(
-                            reinspectForm.inspectedQty,
-                            Number(e.target.value),
-                          ),
-                        );
-                        setReinspectForm((prev) => ({
-                          ...prev,
-                          failQty: v,
-                          passQty: reinspectForm.inspectedQty - v,
-                        }));
-                      }}
-                      className="w-full px-3 py-2 border border-rose-300 bg-rose-50 text-rose-900 rounded-lg font-bold"
-                      required
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Ghi chú nghiệm thu lại
-                  </label>
-                  <textarea
-                    rows={2}
-                    maxLength={500}
-                    value={reinspectForm.notes || ""}
-                    onChange={(e) =>
-                      setReinspectForm((prev) => ({
-                        ...prev,
-                        notes: e.target.value,
-                      }))
-                    }
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs"
-                  />
-                </div>
-
-                <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-200">
-                  <button
-                    type="button"
-                    onClick={() => setReinspectModalStep(null)}
-                    className="px-4 py-2 border border-slate-300 text-slate-700 font-semibold rounded-lg hover:bg-slate-50 cursor-pointer text-xs"
-                  >
-                    Hủy
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={isSubmittingAction}
-                    className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg cursor-pointer text-xs disabled:opacity-50"
-                  >
-                    {isSubmittingAction
-                      ? "Đang lưu..."
-                      : "Xác nhận Nghiệm thu lại"}
                   </button>
                 </div>
               </form>

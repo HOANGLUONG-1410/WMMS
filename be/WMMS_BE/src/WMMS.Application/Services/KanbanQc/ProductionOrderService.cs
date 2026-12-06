@@ -1547,6 +1547,56 @@ public class ProductionOrderService : IProductionOrderService
             throw new DomainException("Lô sản xuất đã hoàn thành, không thể mở khóa.", "BATCH_ALREADY_DONE");
         }
 
+        // Kiểm tra điều kiện đủ nguyên vật liệu trước khi xác nhận xuất kho & mở khóa cho Lô phụ / Lô sản xuất bù (BR-008, UC-59)
+        if (batch.BatchType is BatchTypeEnum.REPLENISH_LOT or BatchTypeEnum.REWORK_SUB_CARD)
+        {
+            var orderItem = await _orderItemRepository.GetByIdWithFullMrpGraphAsync(batch.OrderItemId, cancellationToken);
+            var bom = orderItem?.BomHeader;
+            if (orderItem != null && bom != null && bom.BomDetails.Count > 0)
+            {
+                var allItemBatches = await _batchRepository.GetByOrderItemIdAsync(orderItem.OrderItemId, cancellationToken);
+                var totalReplenishLotsQty = allItemBatches
+                    .Where(b => b.BatchType == BatchTypeEnum.REPLENISH_LOT)
+                    .Sum(b => b.BatchRoutingSteps.OrderBy(s => s.StageSequence).FirstOrDefault()?.TargetQty ?? b.BatchQty);
+
+                var activeAllocations = orderItem.MaterialAllocations
+                    .Where(a => a.AllocationStatus != AllocationStatusEnum.RELEASED)
+                    .ToList();
+
+                var missingMaterials = new List<string>();
+                foreach (var g in bom.BomDetails.GroupBy(d => d.MaterialId))
+                {
+                    var baseDemand = g.Sum(d => d.GrossTotalDemand > 0m
+                        ? d.GrossTotalDemand
+                        : (d.NetQtyPerUnit * orderItem.OrderedQty) * (1m + bom.ScrapRatePercent / 100m));
+                    var extraDemand = batch.BatchType == BatchTypeEnum.REPLENISH_LOT && totalReplenishLotsQty > 0
+                        ? g.Sum(d => (d.NetQtyPerUnit * totalReplenishLotsQty) * (1m + bom.ScrapRatePercent / 100m))
+                        : 0m;
+                    var requiredTotal = Math.Round(baseDemand + extraDemand, 4);
+
+                    var alloc = activeAllocations.FirstOrDefault(a => a.MaterialId == g.Key);
+                    var effectiveRequired = alloc != null ? Math.Max(requiredTotal, alloc.RequiredQty) : requiredTotal;
+                    var coveredQty = alloc != null ? alloc.IssuedQty + alloc.ReservedQty : 0m;
+
+                    if (coveredQty + 0.0001m < effectiveRequired)
+                    {
+                        var mat = g.First().Material;
+                        var matName = mat?.MaterialName ?? $"Vật tư #{g.Key}";
+                        var uom = mat?.UnitOfMeasure ?? string.Empty;
+                        var shortage = Math.Round(effectiveRequired - coveredQty, 4);
+                        missingMaterials.Add($"{matName} (thiếu {shortage:0.####} {uom})".Trim());
+                    }
+                }
+
+                if (missingMaterials.Count > 0)
+                {
+                    throw new DomainException(
+                        $"Không thể xác nhận xuất kho mở khóa lô phụ '{batch.BatchCode}' vì chưa đủ nguyên vật liệu: {string.Join(", ", missingMaterials)}. Vui lòng nhập kho mua bù và giữ chỗ đủ vật tư trước khi mở khóa.",
+                        "INSUFFICIENT_MATERIAL_FOR_SUB_BATCH_UNLOCK");
+                }
+            }
+        }
+
         await _unitOfWork.BeginTransactionAsync();
         try
         {
@@ -1707,6 +1757,14 @@ public class ProductionOrderService : IProductionOrderService
 
         // Kiểm tra giới hạn số lượng bù và chốt chặn xuất kho vật tư bù (BR-008)
         var existingOrderBatches = await _batchRepository.GetByOrderItemIdAsync(orderItem.OrderItemId, cancellationToken);
+        bool hasMainBatch = existingOrderBatches.Any(b => b.BatchType == BatchTypeEnum.MAIN_CARD);
+        if (!hasMainBatch)
+        {
+            throw new DomainException(
+                $"Hạng mục sản phẩm '{product.ProductName}' chưa được phát hành lệnh sản xuất chính (MAIN_CARD), không thể phát hành lô sản xuất bù phế phẩm.",
+                "MAIN_BATCH_NOT_ISSUED");
+        }
+
         var currentActiveAndDoneQty = existingOrderBatches
             .Where(b => b.BatchQty > 0)
             .Sum(b => b.BatchQty);

@@ -14,6 +14,8 @@ export default function ReplacementApprovalPage() {
 
   const [report, setReport] = useState<ScrapVarianceReportDto | null>(null);
   const [onlyScrapped, setOnlyScrapped] = useState(false);
+  const [searchKeyword, setSearchKeyword] = useState("");
+  const [lastApprovedOrderItemId, setLastApprovedOrderItemId] = useState<number | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [banner, setBanner] = useState<{
     type: "success" | "error";
@@ -48,9 +50,45 @@ export default function ReplacementApprovalPage() {
   }, [loadData]);
 
   const items = report?.items || [];
-  const filteredItems = onlyScrapped
-    ? items.filter((x) => x.totalScrappedQty > 0 || x.isExceedingPlannedScrap)
-    : items;
+  const normalizedKeyword = searchKeyword.trim().toLowerCase();
+  const filteredItems = items
+    .filter((x) => {
+      if (
+        onlyScrapped &&
+        !(
+          x.totalScrappedQty > 0 ||
+          x.isExceedingPlannedScrap ||
+          (x.totalReplenishedQty ?? 0) > 0 ||
+          x.canIssueReplenishLot
+        )
+      ) {
+        return false;
+      }
+      if (!normalizedKeyword) return true;
+      return (
+        (x.poNumber || "").toLowerCase().includes(normalizedKeyword) ||
+        (x.productCode || "").toLowerCase().includes(normalizedKeyword) ||
+        (x.productName || "").toLowerCase().includes(normalizedKeyword)
+      );
+    })
+    .sort((a, b) => {
+      // 1. Dòng vừa mới duyệt luôn ghim ngay dòng đầu tiên để người dùng thấy trạng thái "Đã duyệt"
+      if (a.orderItemId === lastApprovedOrderItemId) return -1;
+      if (b.orderItemId === lastApprovedOrderItemId) return 1;
+      // 2. Dòng đang chờ duyệt phát hành lô bù
+      const aCan = a.canIssueReplenishLot ? 1 : 0;
+      const bCan = b.canIssueReplenishLot ? 1 : 0;
+      if (aCan !== bCan) return bCan - aCan;
+      // 3. Dòng đã duyệt phát hành lô bù
+      const aRep = (a.totalReplenishedQty ?? 0) > 0 ? 1 : 0;
+      const bRep = (b.totalReplenishedQty ?? 0) > 0 ? 1 : 0;
+      if (aRep !== bRep) return bRep - aRep;
+      // 4. Dòng có phế phẩm hoặc vượt định mức BOM
+      const aScrap = a.totalScrappedQty > 0 || a.isExceedingPlannedScrap ? 1 : 0;
+      const bScrap = b.totalScrappedQty > 0 || b.isExceedingPlannedScrap ? 1 : 0;
+      if (aScrap !== bScrap) return bScrap - aScrap;
+      return a.orderItemId - b.orderItemId;
+    });
 
   const totalScrappedUnits = items.reduce(
     (sum, x) => sum + (x.totalScrappedQty || 0),
@@ -59,11 +97,15 @@ export default function ReplacementApprovalPage() {
   const itemsWithScrap = items.filter((x) => x.totalScrappedQty > 0).length;
 
   const handleOpenApproveModal = (item: OrderItemScrapVarianceDto) => {
+    const qtyToIssue = Math.max(
+      1,
+      item.remainingToReplenishQty ?? item.totalScrappedQty,
+    );
     setSelectedItem(item);
-    setReplenishQty(Math.max(1, item.totalScrappedQty));
+    setReplenishQty(qtyToIssue);
     setReason(
       item.totalScrappedQty > 0
-        ? `Chủ xưởng phê duyệt phát hành lô sản xuất bù ${item.totalScrappedQty} SP bị phế phẩm không thể sửa (SCRAP) cho đơn ${item.poNumber}.`
+        ? `Chủ xưởng phê duyệt phát hành lô sản xuất bù ${qtyToIssue} SP bị phế phẩm không thể sửa (SCRAP) cho đơn ${item.poNumber}.`
         : `Chủ xưởng phê duyệt bổ sung lô sản xuất bù hao hụt cho ${item.productCode} (${item.poNumber}).`,
     );
   };
@@ -74,6 +116,36 @@ export default function ReplacementApprovalPage() {
     setIsSubmitting(true);
     setBanner(null);
     try {
+      // 1. Duyệt cấp bù vật tư phế phẩm: giữ chỗ vật tư nếu kho còn, hoặc tự động gom vào Phiếu PR mua bù nếu kho thiếu
+      let materialSummary = "";
+      try {
+        const mrpRes = await dashboardApi.approveScrapReplenishment(
+          selectedItem.orderItemId,
+          {
+            approvalNote: reason.trim() || undefined,
+            autoCreatePrIfShortage: true,
+          },
+        );
+        const mrpData = mrpRes.data;
+        if (mrpData?.isFullyCoveredByStock) {
+          materialSummary =
+            " Đã tự động giữ chỗ đủ vật tư bù trong kho (chờ Thủ kho xuất phôi).";
+        } else if (mrpData?.purchaseRequestCode) {
+          materialSummary = ` Kho thiếu vật tư bù — đã tự động gom vào Phiếu yêu cầu mua hàng ${mrpData.purchaseRequestCode} để đặt mua bù.`;
+        } else if (mrpData?.message) {
+          materialSummary = ` ${mrpData.message}`;
+        }
+      } catch (mrpErr) {
+        // Nếu không phải lỗi BOM chưa thiết lập/không còn thiếu thì vẫn tiếp tục phát hành lô bù (lô sẽ ở trạng thái LOCKED chờ kho)
+        if (isAxiosError(mrpErr)) {
+          const code = mrpErr.response?.data?.code;
+          if (code && code !== "NO_SCRAP_DETECTED") {
+            throw mrpErr;
+          }
+        }
+      }
+
+      // 2. Phát hành thẻ Lô sản xuất bù (REPLENISH_LOT)
       const res = await dashboardApi.issueReplenishLot({
         orderItemId: selectedItem.orderItemId,
         replenishQty,
@@ -81,10 +153,12 @@ export default function ReplacementApprovalPage() {
       });
       setBanner({
         type: "success",
-        text:
+        text: `${
           res.message ||
-          `Đã phát hành lô sản xuất bù ${res.data?.batchCode || ""} (${replenishQty} SP) thành công!`,
+          `Đã phát hành lô sản xuất bù ${res.data?.batchCode || ""} (${replenishQty} SP) thành công!`
+        }${materialSummary}`,
       });
+      setLastApprovedOrderItemId(selectedItem.orderItemId);
       setSelectedItem(null);
       await loadData();
     } catch (err) {
@@ -212,15 +286,24 @@ export default function ReplacementApprovalPage() {
           <h2 className="text-base font-extrabold text-slate-900">
             Danh sách đề xuất &amp; theo dõi phát hành lô bù
           </h2>
-          <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
+          <div className="flex flex-wrap items-center gap-3">
             <input
-              type="checkbox"
-              checked={onlyScrapped}
-              onChange={(e) => setOnlyScrapped(e.target.checked)}
-              className="rounded border-slate-300 text-blue-600"
+              type="text"
+              value={searchKeyword}
+              onChange={(e) => setSearchKeyword(e.target.value)}
+              placeholder="Tìm mã PO, SKU hoặc tên sản phẩm..."
+              className="px-3 py-1.5 text-xs border border-slate-300 rounded-lg w-60 focus:outline-none focus:ring-2 focus:ring-blue-500"
             />
-            <span>Chỉ hiện mục có phế phẩm hoặc vượt hao hụt BOM</span>
-          </label>
+            <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={onlyScrapped}
+                onChange={(e) => setOnlyScrapped(e.target.checked)}
+                className="rounded border-slate-300 text-blue-600"
+              />
+              <span>Chỉ hiện mục có phế phẩm hoặc vượt hao hụt BOM</span>
+            </label>
+          </div>
         </div>
 
         <div className="overflow-x-auto">
@@ -293,13 +376,31 @@ export default function ReplacementApprovalPage() {
                       </span>
                     </td>
                     <td className="py-3.5 px-4 text-right whitespace-nowrap">
-                      <button
-                        type="button"
-                        onClick={() => handleOpenApproveModal(item)}
-                        className="px-3 py-1.5 text-xs font-bold bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-lg transition cursor-pointer"
-                      >
-                        Duyệt phát hành lô bù
-                      </button>
+                      {item.canIssueReplenishLot ? (
+                        <button
+                          type="button"
+                          onClick={() => handleOpenApproveModal(item)}
+                          className="px-3 py-1.5 text-xs font-bold bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-lg transition cursor-pointer"
+                        >
+                          Duyệt phát hành lô bù
+                        </button>
+                      ) : (item.totalReplenishedQty ?? 0) > 0 ? (
+                        <button
+                          type="button"
+                          disabled
+                          className="px-3 py-1.5 text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-lg opacity-80 cursor-not-allowed"
+                        >
+                          Đã duyệt
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled
+                          className="px-3 py-1.5 text-xs font-bold bg-slate-100 text-slate-400 border border-slate-200 rounded-lg cursor-not-allowed"
+                        >
+                          Không cần bù
+                        </button>
+                      )}
                     </td>
                   </tr>
                 ))
@@ -353,10 +454,14 @@ export default function ReplacementApprovalPage() {
                   type="number"
                   min={1}
                   required
+                  readOnly
+                  disabled
                   value={replenishQty}
-                  onChange={(e) => setReplenishQty(Number(e.target.value))}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg font-bold text-slate-900"
+                  className="w-full px-3 py-2 border border-slate-200 bg-slate-100 rounded-lg font-bold text-slate-700 cursor-not-allowed"
                 />
+                <p className="text-[11px] text-slate-500 mt-1">
+                  Số lượng cố định theo đúng sản lượng thiếu hụt cần bù đủ 100% đơn hàng (không cho chỉnh sửa).
+                </p>
               </div>
 
               <div>

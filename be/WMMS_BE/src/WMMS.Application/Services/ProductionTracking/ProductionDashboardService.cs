@@ -179,7 +179,19 @@ public class ProductionDashboardService : IProductionDashboardService
                     .Where(b => b.BatchType == BatchTypeEnum.REPLENISH_LOT)
                     .Sum(GetInitialBatchQty);
 
-                var irrecoverableScrapQty = Math.Max(totalReplenishScrapQty, Math.Max(0, totalDefectQty - totalReworkQty));
+                var irrecoverableScrapQty = mainBatches.Count > 0
+                    ? Math.Max(totalReplenishScrapQty, Math.Max(0, totalDefectQty - totalReworkQty))
+                    : Math.Max(0, totalDefectQty - totalReworkQty);
+
+                var currentActiveAndDoneQty = batches
+                    .Where(b => b.BatchQty > 0)
+                    .Sum(b => b.BatchQty);
+
+                var remainingToReplenishQty = mainBatches.Count > 0
+                    ? Math.Max(0, item.OrderedQty - currentActiveAndDoneQty)
+                    : 0;
+
+                bool canIssueReplenishLot = remainingToReplenishQty > 0;
 
                 decimal actualDefectRatePercent = totalInitialQty > 0
                     ? Math.Round((decimal)totalDefectQty * 100m / totalInitialQty, 2)
@@ -193,9 +205,13 @@ public class ProductionDashboardService : IProductionDashboardService
                 var isExceeding = actualDefectRatePercent > plannedScrapPercent;
 
                 string evaluation;
-                if (batches.Count == 0)
+                if (mainBatches.Count == 0)
                 {
                     evaluation = "Chưa phát hành lô sản xuất (chưa phát sinh dữ liệu hao hụt thực tế).";
+                }
+                else if (totalReplenishScrapQty > 0 && remainingToReplenishQty == 0)
+                {
+                    evaluation = $"ĐÃ PHÁT HÀNH ĐỦ LÔ BÙ ({totalReplenishScrapQty} SP): Tổng sản lượng đã đủ {currentActiveAndDoneQty}/{item.OrderedQty} SP.";
                 }
                 else if (isExceeding)
                 {
@@ -219,6 +235,9 @@ public class ProductionDashboardService : IProductionDashboardService
                     TotalDefectQty = totalDefectQty,
                     TotalReworkQty = totalReworkQty,
                     TotalScrappedQty = irrecoverableScrapQty,
+                    TotalReplenishedQty = totalReplenishScrapQty,
+                    RemainingToReplenishQty = remainingToReplenishQty,
+                    CanIssueReplenishLot = canIssueReplenishLot,
                     PlannedBomScrapRatePercent = plannedScrapPercent,
                     ActualDefectRatePercent = actualDefectRatePercent,
                     ActualIrrecoverableScrapRatePercent = actualIrrecoverableScrapRatePercent,
@@ -229,22 +248,30 @@ public class ProductionDashboardService : IProductionDashboardService
             }
         }
 
-        var avgPlanned = itemVariances.Count > 0
-            ? Math.Round(itemVariances.Average(x => x.PlannedBomScrapRatePercent), 2)
+        // Ưu tiên hiển thị ở đầu danh sách: (1) Đang chờ duyệt bù -> (2) Đã duyệt phát hành lô bù -> (3) Có phế phẩm/vượt định mức -> (4) Còn lại
+        var orderedItemVariances = itemVariances
+            .OrderByDescending(x => x.CanIssueReplenishLot)
+            .ThenByDescending(x => x.TotalReplenishedQty > 0)
+            .ThenByDescending(x => x.TotalScrappedQty > 0 || x.IsExceedingPlannedScrap)
+            .ThenBy(x => x.OrderItemId)
+            .ToList();
+
+        var avgPlanned = orderedItemVariances.Count > 0
+            ? Math.Round(orderedItemVariances.Average(x => x.PlannedBomScrapRatePercent), 2)
             : 0m;
-        var avgActual = itemVariances.Count > 0
-            ? Math.Round(itemVariances.Average(x => x.ActualDefectRatePercent), 2)
+        var avgActual = orderedItemVariances.Count > 0
+            ? Math.Round(orderedItemVariances.Average(x => x.ActualDefectRatePercent), 2)
             : 0m;
 
         return new ScrapVarianceReportDto
         {
             GeneratedAt = DateTime.UtcNow,
-            TotalAnalyzedOrderItems = itemVariances.Count,
+            TotalAnalyzedOrderItems = orderedItemVariances.Count,
             AveragePlannedBomScrapRatePercent = avgPlanned,
             AverageActualDefectScrapRatePercent = avgActual,
             OverallScrapVariancePercent = Math.Round(avgActual - avgPlanned, 2),
-            ExceededThresholdItemsCount = itemVariances.Count(x => x.IsExceedingPlannedScrap),
-            Items = itemVariances
+            ExceededThresholdItemsCount = orderedItemVariances.Count(x => x.IsExceedingPlannedScrap),
+            Items = orderedItemVariances
         };
     }
 

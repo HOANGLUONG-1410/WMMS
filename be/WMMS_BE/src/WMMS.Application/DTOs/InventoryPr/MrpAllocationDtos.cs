@@ -72,6 +72,9 @@ public class MrpMaterialRequirementLineDto
     /// <summary>Lượng thiếu hụt ròng (Net Shortage) = max(0, TotalGrossDemandQty - AlreadyReservedForTargetQty - AllocatableNowQty).</summary>
     public decimal NetShortageQty { get; set; }
 
+    /// <summary>Lượng thiếu hụt ròng CHƯA được đưa vào bất kỳ Phiếu PR đang mở (PENDING_APPROVAL/APPROVED/PO_ISSUED) nào.</summary>
+    public decimal UncoveredShortageQty { get; set; }
+
     /// <summary>Số lượng đề xuất đặt mua trên PR tổng hợp (NetShortageQty + bù mức tồn kho an toàn SafetyStockQty nếu thiếu).</summary>
     public decimal SuggestedPrOrderQty { get; set; }
 
@@ -115,6 +118,12 @@ public class MrpAnalysisResultDto
     /// <summary>READY_TO_PRODUCE (Đủ 100% vật tư) hoặc WAITING_FOR_MATERIAL (Thiếu vật tư cần gom PR).</summary>
     public string OverallReadinessStatus { get; set; } = "WAITING_FOR_MATERIAL";
     public string OverallReadinessStatusLabel => WmmsStatusLabelHelper.ToOverallReadinessLabel(OverallReadinessStatus);
+
+    /// <summary>Đang có Phiếu PR chờ duyệt / đã duyệt / đã phát hành PO bao phủ phần thiếu hụt của đơn hàng này.</summary>
+    public bool HasPendingOrApprovedPr { get; set; }
+
+    /// <summary>Cho phép bấm nút "Thực thi Khóa giữ chỗ &amp; Gom PR" (true khi còn vật tư có thể khóa ngay hoặc còn thiếu hụt chưa gửi PR).</summary>
+    public bool CanExecuteAllocation { get; set; } = true;
 
     public List<MrpMaterialRequirementLineDto> MaterialRequirements { get; set; } = new();
 }

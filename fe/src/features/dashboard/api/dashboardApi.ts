@@ -127,6 +127,29 @@ export const dashboardApi = {
     return fileName;
   },
 
+  /** Chủ xưởng phê duyệt cấp bù vật tư phế phẩm (giữ chỗ kho nếu còn hoặc tự động gom PR mua bù nếu thiếu) */
+  approveScrapReplenishment: async (
+    orderItemId: number,
+    payload: { approvalNote?: string; autoCreatePrIfShortage?: boolean },
+  ): Promise<
+    ApiResponse<{
+      orderItemId: number;
+      scrappedQty: number;
+      isFullyCoveredByStock: boolean;
+      totalAllocatedFromStock: number;
+      totalShortageQty: number;
+      createdPurchaseRequestId?: number | null;
+      purchaseRequestCode?: string | null;
+      message: string;
+    }>
+  > => {
+    const res = await apiClient.post(
+      `/mrp/scrap-replenishment-requests/${orderItemId}/approve`,
+      payload,
+    );
+    return res.data;
+  },
+
   /** Phê duyệt phát hành Lệnh sản xuất bù phôi hủy / phế phẩm (SCR-PRD-05) */
   issueReplenishLot: async (
     payload: IssueReplenishLotRequestDto,

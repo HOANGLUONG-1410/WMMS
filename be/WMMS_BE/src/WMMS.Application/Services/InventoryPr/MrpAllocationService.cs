@@ -76,6 +76,7 @@ public class MrpAllocationService : IMrpAllocationService
             space: order.OrderSpace,
             etdWarningDays: warningDays);
 
+        await ApplyOpenPrCoverageAsync(result, cancellationToken);
         return result;
     }
 
@@ -97,6 +98,7 @@ public class MrpAllocationService : IMrpAllocationService
             space: space,
             etdWarningDays: warningDays);
 
+        await ApplyOpenPrCoverageAsync(result, cancellationToken);
         return result;
     }
 
@@ -107,12 +109,15 @@ public class MrpAllocationService : IMrpAllocationService
         var orderItems = await _orderItemRepository.GetAllActiveOrderItemsWithMrpGraphAsync(cancellationToken);
         var warningDays = (int)await _systemConfigRepository.GetDecimalConfigAsync(SystemConfigKeys.EtdWarningDays, 7m);
 
-        return BuildMrpAnalysisResult(
+        var result = BuildMrpAnalysisResult(
             scope: "FACTORY_ALL",
             orderItems: orderItems,
             order: null,
             space: null,
             etdWarningDays: warningDays);
+
+        await ApplyOpenPrCoverageAsync(result, cancellationToken);
+        return result;
     }
 
     /// <inheritdoc />
@@ -2086,6 +2091,71 @@ public class MrpAllocationService : IMrpAllocationService
     /// để chống mua trùng (BR-PUR-01). Không tính PR PO_ISSUED lịch sử vì PO có thể đã nhập/xuất kho xong hoặc đã bị hủy.
     /// Dùng chung cho luồng gom PR tự động và luồng cấp bù phế phẩm (SC-14b).
     /// </summary>
+    /// <summary>
+    /// Đối chiếu danh sách các Phiếu PR đang mở (PENDING_APPROVAL / APPROVED / PO_ISSUED) vào kết quả phân tích MRP
+    /// để xác định phần thiếu hụt chưa gửi PR (<c>UncoveredShortageQty</c>) và cờ đóng/mở nút "Thực thi Khóa giữ chỗ &amp; Gom PR" (<c>CanExecuteAllocation</c>).
+    /// Khi PR bị từ chối (REJECTED), phần thiếu hụt không còn được bao phủ nên <c>CanExecuteAllocation</c> tự động mở lại thành <c>true</c>.
+    /// </summary>
+    private async Task ApplyOpenPrCoverageAsync(MrpAnalysisResultDto analysis, CancellationToken cancellationToken)
+    {
+        var allPrs = await _purchaseRequestRepository.GetAllAsync(null, cancellationToken);
+        var openPrs = allPrs
+            .Where(p => p.PrStatus is PrStatusEnum.PENDING_APPROVAL or PrStatusEnum.APPROVED or PrStatusEnum.PO_ISSUED)
+            .ToList();
+
+        var covered = new Dictionary<(long MaterialId, long OrderItemId), decimal>();
+        foreach (var pr in openPrs)
+        {
+            foreach (var prItem in pr.Items)
+            {
+                if (string.IsNullOrWhiteSpace(prItem.SourceOrderIdsJson)) continue;
+                try
+                {
+                    using var doc = JsonDocument.Parse(prItem.SourceOrderIdsJson);
+                    if (doc.RootElement.ValueKind != JsonValueKind.Array) continue;
+                    foreach (var el in doc.RootElement.EnumerateArray())
+                    {
+                        if (el.TryGetProperty("OrderItemId", out var oidProp) && oidProp.TryGetInt64(out var oid))
+                        {
+                            decimal qty = 0m;
+                            if (el.TryGetProperty("ShortageQty", out var sqProp) && sqProp.TryGetDecimal(out var sq))
+                            {
+                                qty = sq;
+                            }
+                            var key = (prItem.MaterialId, oid);
+                            covered[key] = covered.GetValueOrDefault(key, 0m) + qty;
+                        }
+                    }
+                }
+                catch
+                {
+                    // Bỏ qua JSON không chuẩn
+                }
+            }
+        }
+
+        bool anyCoveredByOpenPr = false;
+        foreach (var line in analysis.MaterialRequirements)
+        {
+            decimal coveredForLine = 0m;
+            foreach (var bd in line.ItemBreakdowns)
+            {
+                coveredForLine += covered.GetValueOrDefault((line.MaterialId, bd.OrderItemId), 0m);
+            }
+
+            if (coveredForLine > 0m)
+            {
+                anyCoveredByOpenPr = true;
+            }
+
+            line.UncoveredShortageQty = Math.Max(0m, Math.Round(line.NetShortageQty - coveredForLine, 4));
+        }
+
+        analysis.HasPendingOrApprovedPr = anyCoveredByOpenPr;
+        analysis.CanExecuteAllocation = analysis.MaterialRequirements.Any(
+            m => m.AllocatableNowQty > 0m || m.UncoveredShortageQty > 0m);
+    }
+
     private async Task<Dictionary<(long MaterialId, long OrderItemId), decimal>> LoadApprovedPrCoverageAsync(CancellationToken cancellationToken)
     {
         var approvedPrs = await _purchaseRequestRepository.GetAllAsync(PrStatusEnum.APPROVED, cancellationToken);
