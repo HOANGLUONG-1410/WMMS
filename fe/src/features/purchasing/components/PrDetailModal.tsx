@@ -10,6 +10,7 @@ interface PrDetailModalProps {
   prId: number | null;
   onClose: () => void;
   onSuccess: (message: string) => void;
+  onOpenBom?: (prId: number) => void;
 }
 
 const fmtDate = (v?: string | null) => {
@@ -20,7 +21,7 @@ const fmtDate = (v?: string | null) => {
 const fmtNum = (n?: number | null) => (n ?? 0).toLocaleString("vi-VN");
 
 /** Chi tiết PR: thông tin chung, vật tư thiếu hụt; Chủ xưởng có thể duyệt / từ chối. */
-export default function PrDetailModal({ prId, onClose, onSuccess }: PrDetailModalProps) {
+export default function PrDetailModal({ prId, onClose, onSuccess, onOpenBom }: PrDetailModalProps) {
   const { currentUser } = useSession();
   const { data: pr, isLoading, isError } = usePurchaseRequestDetail(prId);
   const approveMutation = useApprovePr();
@@ -162,34 +163,47 @@ export default function PrDetailModal({ prId, onClose, onSuccess }: PrDetailModa
           )}
         </div>
 
-        <div className="px-6 py-4 border-t border-slate-200 bg-slate-50 flex items-center justify-end gap-2.5 shrink-0">
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-4 py-2.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-sm font-semibold rounded-lg transition"
-          >
-            Đóng
-          </button>
-          {canReview && (
-            <>
+        <div className="px-6 py-4 border-t border-slate-200 bg-slate-50 flex items-center justify-between gap-2.5 shrink-0">
+          <div>
+            {onOpenBom && prId !== null && (
               <button
                 type="button"
-                onClick={() => setRejectOpen(true)}
-                disabled={approveMutation.isPending}
-                className="px-4 py-2.5 bg-white hover:bg-rose-50 text-rose-600 border border-rose-300 text-sm font-semibold rounded-lg transition disabled:opacity-60"
+                onClick={() => onOpenBom(prId)}
+                className="px-4 py-2.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-sm font-semibold rounded-lg transition cursor-pointer"
               >
-                Từ chối
+                Xem BOM
               </button>
-              <button
-                type="button"
-                onClick={handleApprove}
-                disabled={approveMutation.isPending}
-                className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold rounded-lg shadow-xs transition disabled:opacity-60"
-              >
-                {approveMutation.isPending ? "Đang duyệt..." : "Duyệt phiếu"}
-              </button>
-            </>
-          )}
+            )}
+          </div>
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-2.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-sm font-semibold rounded-lg transition cursor-pointer"
+            >
+              Đóng
+            </button>
+            {canReview && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setRejectOpen(true)}
+                  disabled={approveMutation.isPending}
+                  className="px-4 py-2.5 bg-white hover:bg-rose-50 text-rose-600 border border-rose-300 text-sm font-semibold rounded-lg transition disabled:opacity-60 cursor-pointer"
+                >
+                  Từ chối
+                </button>
+                <button
+                  type="button"
+                  onClick={handleApprove}
+                  disabled={approveMutation.isPending}
+                  className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold rounded-lg shadow-xs transition disabled:opacity-60 cursor-pointer"
+                >
+                  {approveMutation.isPending ? "Đang duyệt..." : "Duyệt phiếu"}
+                </button>
+              </>
+            )}
+          </div>
         </div>
       </div>
 

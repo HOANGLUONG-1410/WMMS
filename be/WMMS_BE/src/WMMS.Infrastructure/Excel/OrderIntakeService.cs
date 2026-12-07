@@ -593,9 +593,7 @@ public class OrderIntakeService : IOrderIntakeService
                 EntityId = spaceKey,
                 BeforeState = "STAGING_RAW",
                 AfterState = $"NEWLY_RECEIVED ({afterSnapshot})",
-                Reason = string.IsNullOrWhiteSpace(request.Notes)
-                    ? $"Đã xác nhận đơn hàng và khởi tạo không gian đơn hàng cho {totalUnits} sản phẩm thuộc {validationResult.Rows.Count} mã hàng."
-                    : request.Notes.Trim(),
+                Reason = $"Đã xác nhận đơn hàng và khởi tạo không gian đơn hàng cho {totalUnits} sản phẩm thuộc {validationResult.Rows.Count} mã hàng.",
                 IpAddress = ipAddress,
                 CreatedAt = now
             }, cancellationToken);

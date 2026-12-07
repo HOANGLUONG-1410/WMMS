@@ -281,6 +281,13 @@ export default function WmmsSidebar({
   const activeSpaceFromUrl = spaceFromPath || spaceFromQuery;
   const displaySpaceKey = activeSpaceFromUrl || currentSpaceKey;
 
+  // Ngữ cảnh chi tiết Xuất kho cấp phát theo đơn hàng (/warehouse/issues/:orderId?spaceKey=...)
+  const issueOrderIdMatch = location.pathname.match(/^\/warehouse\/issues\/(\d+)/);
+  const isInWarehouseIssueDetail = Boolean(issueOrderIdMatch);
+  const issueSpaceKey = isInWarehouseIssueDetail
+    ? spaceFromQuery || `Đơn #${issueOrderIdMatch?.[1] || ""}`
+    : "";
+
   // Hiển thị cây phân cấp khi đang ở trong Space hoặc đang ở trang BOM / Đối chiếu / Tiến trình của Space
   const isSpaceContextActive =
     isInOrderSpace ||
@@ -321,6 +328,10 @@ export default function WmmsSidebar({
     item: SidebarItem;
   } | null>(null);
   const [closingOrderSnap, setClosingOrderSnap] = useState<{
+    role: RoleCode;
+    items: SidebarItem[];
+  } | null>(null);
+  const [closingWarehouseIssueSnap, setClosingWarehouseIssueSnap] = useState<{
     role: RoleCode;
     items: SidebarItem[];
   } | null>(null);
@@ -460,11 +471,37 @@ export default function WmmsSidebar({
     return () => clearTimeout(timer);
   }, [activeRole, canAccessStaging, isSpaceContextActive, displaySpaceKey]);
 
+  const warehouseIssueChildren: SidebarItem[] =
+    isInWarehouseIssueDetail && issueOrderIdMatch
+      ? [
+          {
+            id: `warehouse-issue-${issueOrderIdMatch[1]}`,
+            icon: Icons.space,
+            label: issueSpaceKey,
+            path: `${location.pathname}${location.search}`,
+            dynamicOpen: true,
+          },
+        ]
+      : [];
+
+  useEffect(() => {
+    if (warehouseIssueChildren.length > 0) {
+      setClosingWarehouseIssueSnap({
+        role: activeRole,
+        items: warehouseIssueChildren,
+      });
+      return;
+    }
+    const timer = setTimeout(() => setClosingWarehouseIssueSnap(null), 240);
+    return () => clearTimeout(timer);
+  }, [activeRole, isInWarehouseIssueDetail, issueSpaceKey, location.pathname, location.search]);
+
   // Xóa snapshot cũ ngay khi chuyển vai trò để không giữ nhầm menu của role trước đó
   useEffect(() => {
     setClosingProductSnap(null);
     setClosingSpaceSnap(null);
     setClosingOrderSnap(null);
+    setClosingWarehouseIssueSnap(null);
   }, [activeRole]);
 
   // Tự động mở lại nhánh "Danh sách đơn hàng" mỗi khi đi vào ngữ cảnh Space hoặc Đơn hàng mới
@@ -476,11 +513,30 @@ export default function WmmsSidebar({
     }
   }, [isSpaceContextActive, isInStagingPage, displaySpaceKey]);
 
+  // Tự động mở lại nhánh "Xuất kho & bàn giao" khi đi vào chi tiết xuất kho của đơn hàng
+  useEffect(() => {
+    if (isInWarehouseIssueDetail) {
+      setCollapsedMap((prev) =>
+        prev["/warehouse/issues"] ? { ...prev, "/warehouse/issues": false } : prev,
+      );
+    }
+  }, [isInWarehouseIssueDetail, issueSpaceKey]);
+
   const effectiveOrderChildren =
     orderChildren.length > 0
       ? orderChildren
       : closingOrderSnap && closingOrderSnap.role === activeRole
         ? closingOrderSnap.items
+        : undefined;
+
+  const effectiveWarehouseIssueChildren =
+    warehouseIssueChildren.length > 0
+      ? warehouseIssueChildren
+      : closingWarehouseIssueSnap && closingWarehouseIssueSnap.role === activeRole
+        ? closingWarehouseIssueSnap.items.map((item) => ({
+            ...item,
+            dynamicOpen: false,
+          }))
         : undefined;
 
   const getSidebarSections = (): SidebarSection[] => {
@@ -594,7 +650,12 @@ export default function WmmsSidebar({
             items: [
               { icon: Icons.inventory, label: "Kho vật tư", path: "/inventory/stock" },
               { icon: Icons.orders, label: "Nhập kho & xác nhận", path: "/warehouse/receipts" },
-              { icon: Icons.space, label: "Xuất kho & bàn giao", path: "/warehouse/issues" },
+              {
+                icon: Icons.space,
+                label: "Xuất kho & bàn giao",
+                path: "/warehouse/issues",
+                children: effectiveWarehouseIssueChildren,
+              },
             ],
           },
           {
@@ -694,6 +755,18 @@ export default function WmmsSidebar({
       return location.pathname === "/orders" || location.pathname === "/orders/";
     }
 
+    // 3b. Trang Xuất kho & bàn giao: tách rõ danh sách (/warehouse/issues) và trang chi tiết (/warehouse/issues/:orderId)
+    if (path === "/warehouse/issues") {
+      return (
+        location.pathname === "/warehouse/issues" ||
+        location.pathname === "/warehouse/issues/"
+      );
+    }
+    if (path.startsWith("/warehouse/issues/")) {
+      const targetPathname = path.split("?")[0];
+      return location.pathname === targetPathname;
+    }
+
     // 4. Các đường dẫn thông thường khác
     return location.pathname === path || (path !== "/" && location.pathname.startsWith(path + "/"));
   };
@@ -719,7 +792,12 @@ export default function WmmsSidebar({
 
     const hasChildren = Boolean(item.children && item.children.length > 0);
     const isOrdersRoot = isTopLevel && item.path === "/orders";
-    const isContextOpen = isOrdersRoot ? orderChildren.length > 0 : hasChildren;
+    const isWarehouseIssuesRoot = isTopLevel && item.path === "/warehouse/issues";
+    const isContextOpen = isOrdersRoot
+      ? orderChildren.length > 0
+      : isWarehouseIssuesRoot
+        ? warehouseIssueChildren.length > 0
+        : hasChildren;
     const isExpanded = isContextOpen && !collapsedMap[nodeKey];
 
     const toggleCollapse = (e: React.MouseEvent) => {

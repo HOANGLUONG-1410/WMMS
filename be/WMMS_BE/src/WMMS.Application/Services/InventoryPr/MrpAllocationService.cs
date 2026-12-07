@@ -512,6 +512,23 @@ public class MrpAllocationService : IMrpAllocationService
 
         var materialIds = activeReserved.Select(a => a.MaterialId).Distinct().ToList();
         var stockMap = await _materialStockRepository.GetByMaterialIdsAsync(materialIds, cancellationToken);
+        var orderItemsWithBom = await _orderItemRepository.GetByOrderIdWithFullMrpGraphAsync(orderId, cancellationToken);
+
+        // Tính định mức Net (không tính hao hụt) cho từng cặp (OrderItemId, MaterialId) để lần xuất kho ban đầu
+        // chỉ xuất đúng lượng thực cần xuống xưởng; phần hao hụt giữ lại ở kho và chỉ xuất thêm khi xưởng gặp lỗi/cấp bù.
+        var bomNetQtyMap = new Dictionary<(long OrderItemId, long MaterialId), decimal>();
+        foreach (var oi in orderItemsWithBom)
+        {
+            if (oi.BomHeader?.BomDetails == null || oi.BomHeader.BomDetails.Count == 0) continue;
+            foreach (var g in oi.BomHeader.BomDetails.GroupBy(d => d.MaterialId))
+            {
+                var rawNet = g.Sum(d => d.NetQtyPerUnit * oi.OrderedQty);
+                var uom = g.First().Material?.UnitOfMeasure;
+                var netQty = UomConversionHelper.RoundQuantityByUom(rawNet, uom);
+                bomNetQtyMap[(oi.OrderItemId, g.Key)] = netQty;
+            }
+        }
+
         var now = DateTime.UtcNow;
         var issuedDtos = new List<MaterialOrderAllocationDto>();
         var transactions = new List<InventoryTransaction>();
@@ -522,30 +539,70 @@ public class MrpAllocationService : IMrpAllocationService
         {
             foreach (var alloc in activeReserved)
             {
-                var qtyToIssue = alloc.ReservedQty;
+                decimal qtyToIssue;
+                decimal wastageToRelease = 0m;
+
+                if (bomNetQtyMap.TryGetValue((alloc.OrderItemId, alloc.MaterialId), out var bomNetQty)
+                    && bomNetQty > 0m
+                    && alloc.IssuedQty < bomNetQty)
+                {
+                    // Xuất kho ban đầu: chỉ xuất tối đa bằng định mức thực Net (không xuất trước phần hao hụt)
+                    var remainingNetNeed = Math.Max(0m, Math.Round(bomNetQty - alloc.IssuedQty, 4));
+                    qtyToIssue = Math.Min(alloc.ReservedQty, remainingNetNeed);
+                    wastageToRelease = Math.Max(0m, Math.Round(alloc.ReservedQty - qtyToIssue, 4));
+                }
+                else
+                {
+                    // Trường hợp xuất cấp bù phế phẩm (đã xuất đủ Net trước đó) hoặc không có BOM: xuất toàn bộ phần đang giữ chỗ
+                    qtyToIssue = alloc.ReservedQty;
+                }
 
                 if (stockMap.TryGetValue(alloc.MaterialId, out var stock))
                 {
-                    stock.IssueAllocatedStock(qtyToIssue);
+                    if (qtyToIssue > 0m)
+                    {
+                        stock.IssueAllocatedStock(qtyToIssue);
+                    }
+                    if (wastageToRelease > 0m)
+                    {
+                        // Giải phóng phần dự phòng hao hụt chưa dùng về lại tồn kho khả dụng (vẫn nằm nguyên trong kho)
+                        stock.ReleaseAllocation(wastageToRelease);
+                    }
                     await _materialStockRepository.UpdateAsync(stock);
                 }
 
                 alloc.IssuedQty = Math.Round(alloc.IssuedQty + qtyToIssue, 4);
                 alloc.ReservedQty = 0m;
-                // Chỉ đánh dấu ISSUED_TO_SHOP khi đã xuất đủ RequiredQty; nếu xuất dở dang giữ RESERVED để GRN tiếp tục phân bổ phần thiếu
-                alloc.AllocationStatus = alloc.IssuedQty >= alloc.RequiredQty
-                    ? AllocationStatusEnum.ISSUED_TO_SHOP
-                    : AllocationStatusEnum.RESERVED;
+
+                if (bomNetQtyMap.TryGetValue((alloc.OrderItemId, alloc.MaterialId), out var netTarget)
+                    && netTarget > 0m
+                    && alloc.IssuedQty >= netTarget
+                    && wastageToRelease > 0m)
+                {
+                    // Đã xuất đủ 100% định mức thực (không hao hụt) -> đồng bộ RequiredQty = IssuedQty để không báo thiếu giả
+                    alloc.RequiredQty = alloc.IssuedQty;
+                    alloc.AllocationStatus = AllocationStatusEnum.ISSUED_TO_SHOP;
+                }
+                else
+                {
+                    // Chỉ đánh dấu ISSUED_TO_SHOP khi đã xuất đủ RequiredQty; nếu xuất dở dang giữ RESERVED để GRN tiếp tục phân bổ phần thiếu
+                    alloc.AllocationStatus = alloc.IssuedQty >= alloc.RequiredQty
+                        ? AllocationStatusEnum.ISSUED_TO_SHOP
+                        : AllocationStatusEnum.RESERVED;
+                }
                 await _materialAllocationRepository.UpdateAsync(alloc);
 
-                transactions.Add(new InventoryTransaction
+                if (qtyToIssue > 0m)
                 {
-                    MaterialId = alloc.MaterialId,
-                    TxType = InventoryTransactionTypeEnum.OUT_ISSUE,
-                    Quantity = qtyToIssue,
-                    ReferenceCode = order.PoNumber ?? $"ORDER-{orderId}",
-                    CreatedAt = now
-                });
+                    transactions.Add(new InventoryTransaction
+                    {
+                        MaterialId = alloc.MaterialId,
+                        TxType = InventoryTransactionTypeEnum.OUT_ISSUE,
+                        Quantity = qtyToIssue,
+                        ReferenceCode = order.PoNumber ?? $"ORDER-{orderId}",
+                        CreatedAt = now
+                    });
+                }
 
                 totalIssuedQty += qtyToIssue;
                 issuedDtos.Add(MapAllocationDto(alloc, alloc.OrderItem));

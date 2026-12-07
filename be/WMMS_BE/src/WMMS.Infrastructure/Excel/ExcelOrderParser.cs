@@ -60,6 +60,7 @@ public class ExcelOrderParser : IExcelOrderParser
         var headerRow = 1;
         var dataStartRow = 2;
         var colMap = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var ignoredCols = new HashSet<int>();
 
         for (var r = 1; r <= Math.Min(10, maxRow); r++)
         {
@@ -105,21 +106,35 @@ public class ExcelOrderParser : IExcelOrderParser
                     }
                 }
 
-                if (cellText.StartsWith("Customer", StringComparison.OrdinalIgnoreCase) ||
-                         cellText.StartsWith("Buyer", StringComparison.OrdinalIgnoreCase) ||
-                         cellText.StartsWith("Client", StringComparison.OrdinalIgnoreCase))
+                if (string.IsNullOrWhiteSpace(result.DetectedCustomerName) &&
+                    (cellText.StartsWith("Customer", StringComparison.OrdinalIgnoreCase) ||
+                     cellText.StartsWith("Buyer", StringComparison.OrdinalIgnoreCase) ||
+                     cellText.StartsWith("Client", StringComparison.OrdinalIgnoreCase) ||
+                     cellText.StartsWith("Bill To", StringComparison.OrdinalIgnoreCase) ||
+                     cellText.StartsWith("Sold To", StringComparison.OrdinalIgnoreCase) ||
+                     cellText.StartsWith("Khách hàng", StringComparison.OrdinalIgnoreCase) ||
+                     cellText.StartsWith("Khach hang", StringComparison.OrdinalIgnoreCase)))
                 {
-                    var parts = cellText.Split(':', StringSplitOptions.RemoveEmptyEntries);
-                    if (parts.Length > 1 && !string.IsNullOrWhiteSpace(parts[^1]))
+                    var colonIdx = cellText.IndexOf(':');
+                    var afterColon = colonIdx >= 0 && colonIdx + 1 < cellText.Length
+                        ? cellText[(colonIdx + 1)..].Trim()
+                        : string.Empty;
+
+                    if (!string.IsNullOrWhiteSpace(afterColon))
                     {
-                        result.DetectedCustomerName = parts[^1].Trim();
+                        result.DetectedCustomerName = afterColon;
                     }
-                    else if (c + 1 <= maxCol)
+                    else
                     {
-                        var nextCell = GetCellString(worksheet, r, c + 1);
-                        if (!string.IsNullOrWhiteSpace(nextCell))
+                        // Quét tối đa 3 ô kế tiếp bên phải (hỗ trợ ô gộp / merged cell) để lấy tên khách hàng
+                        for (var nextCol = c + 1; nextCol <= Math.Min(c + 3, maxCol); nextCol++)
                         {
-                            result.DetectedCustomerName = nextCell;
+                            var nextCell = GetCellString(worksheet, r, nextCol);
+                            if (!string.IsNullOrWhiteSpace(nextCell))
+                            {
+                                result.DetectedCustomerName = nextCell.Trim();
+                                break;
+                            }
                         }
                     }
                 }
@@ -141,6 +156,14 @@ public class ExcelOrderParser : IExcelOrderParser
                 if (lower.Contains("hs code") || lower == "hs" || (upperCell == "hs" && lower == "code"))
                 {
                     strippedFields.Add("HS Code");
+                    ignoredCols.Add(c);
+                    continue;
+                }
+                if (lower.Contains("note") || lower.Contains("remark") || lower.Contains("ghi chú") ||
+                    lower.Contains("ghi chu") || lower.Contains("lưu ý") || lower.Contains("comment"))
+                {
+                    strippedFields.Add("Ghi chú (Notes)");
+                    ignoredCols.Add(c);
                     continue;
                 }
 
@@ -244,7 +267,7 @@ public class ExcelOrderParser : IExcelOrderParser
             {
                 for (var c = dimCol + 1; c <= Math.Min(dimCol + 3, maxCol); c++)
                 {
-                    if (colMap.ContainsValue(c))
+                    if (colMap.ContainsValue(c) || ignoredCols.Contains(c))
                     {
                         continue;
                     }
@@ -283,7 +306,11 @@ public class ExcelOrderParser : IExcelOrderParser
 
                 var lower = text.ToLowerInvariant();
                 if (lower.StartsWith("total") || lower.StartsWith("q'ty") || lower.StartsWith("the etd") ||
-                    lower.StartsWith("etd :") || lower.StartsWith("etd:") || lower == "submit" || lower == "cancel")
+                    lower.StartsWith("etd :") || lower.StartsWith("etd:") || lower == "submit" || lower == "cancel" ||
+                    lower.StartsWith("note:") || lower.StartsWith("note ") || lower == "note" ||
+                    lower.StartsWith("notes:") || lower.StartsWith("notes ") || lower == "notes" ||
+                    lower.StartsWith("remark") || lower.StartsWith("ghi chú") || lower.StartsWith("ghi chu") ||
+                    lower.StartsWith("lưu ý"))
                 {
                     if (r < footerStartRow)
                     {
