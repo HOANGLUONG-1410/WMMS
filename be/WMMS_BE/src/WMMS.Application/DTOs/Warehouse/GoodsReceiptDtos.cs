@@ -109,3 +109,91 @@ public class OpenPurchaseOrderDto
     public DateTime ExpectedArrivalDate { get; set; }
     public List<OpenPurchaseOrderLineDto> Lines { get; set; } = new();
 }
+
+/// <summary>Bộ lọc truy vấn lịch sử phiếu nhập kho theo PO &amp; ngày nhận (SC-17, UC-56).</summary>
+public class GoodsReceiptHistoryFilterDto
+{
+    /// <summary>Lọc theo ID đơn mua hàng (PO).</summary>
+    public long? PoId { get; set; }
+
+    /// <summary>Từ khóa tìm theo mã GRN, mã PO hoặc tên nhà cung cấp.</summary>
+    public string? Search { get; set; }
+
+    /// <summary>Từ ngày nhận hàng.</summary>
+    public DateTime? FromDate { get; set; }
+
+    /// <summary>Đến ngày nhận hàng.</summary>
+    public DateTime? ToDate { get; set; }
+
+    public int Page { get; set; } = 1;
+    public int PageSize { get; set; } = 20;
+}
+
+/// <summary>Chi tiết một dòng vật tư đã nhập trong một lần nhận hàng (GRN).</summary>
+public class GoodsReceiptHistoryLineDto
+{
+    public long MaterialId { get; set; }
+    public string MaterialCode { get; set; } = string.Empty;
+    public string MaterialName { get; set; } = string.Empty;
+    public string UnitOfMeasure { get; set; } = string.Empty;
+    public decimal ReceivedQty { get; set; }
+}
+
+/// <summary>Thông tin một phiếu nhập kho (GRN) kèm ngày nhận thực tế và danh sách vật tư đã nhận (SC-17, UC-56).</summary>
+public class GoodsReceiptHistoryDto
+{
+    public long GrnId { get; set; }
+    public string GrnCode { get; set; } = string.Empty;
+    public long PoId { get; set; }
+    public string PoCode { get; set; } = string.Empty;
+    public string SupplierName { get; set; } = string.Empty;
+    public string PoStatus { get; set; } = string.Empty;
+    public string PoStatusLabel => WmmsStatusLabelHelper.ToPoStatusLabel(PoStatus);
+    public long WarehouseKeeperId { get; set; }
+    public string WarehouseKeeperName { get; set; } = string.Empty;
+    public DateTime CommittedAt { get; set; }
+    public DateTime ReceivedDate => CommittedAt.Date;
+    public decimal TotalReceivedQty { get; set; }
+    public List<GoodsReceiptHistoryLineDto> Lines { get; set; } = new();
+}
+
+/// <summary>Bộ lọc lịch sử nhập &amp; xuất vật liệu kho theo từng ngày (SC-17, UC-56, UC-59).</summary>
+public class WarehouseHistoryFilterDto
+{
+    /// <summary>Lọc theo loại giao dịch: IN_RECEIPT (nhập kho) hoặc OUT_ISSUE (xuất kho). Để trống để lấy cả hai.</summary>
+    public string? TxType { get; set; }
+
+    /// <summary>Từ khóa tìm theo mã phiếu GRN, mã đơn PO/khách, mã hoặc tên vật tư.</summary>
+    public string? Search { get; set; }
+
+    public DateTime? FromDate { get; set; }
+    public DateTime? ToDate { get; set; }
+    public int Page { get; set; } = 1;
+    public int PageSize { get; set; } = 20;
+}
+
+/// <summary>Một dòng log nhập hoặc xuất vật liệu trong lịch sử kho hàng ngày (SC-17, UC-56, UC-59).</summary>
+public class WarehouseHistoryEntryDto
+{
+    public long TransactionId { get; set; }
+    public DateTime CreatedAt { get; set; }
+    public string TxType { get; set; } = string.Empty;
+    public string TxTypeLabel { get; set; } = string.Empty;
+    public string ReferenceCode { get; set; } = string.Empty;
+    public string? PoCode { get; set; }
+    public long MaterialId { get; set; }
+    public string MaterialCode { get; set; } = string.Empty;
+    public string MaterialName { get; set; } = string.Empty;
+    public string UnitOfMeasure { get; set; } = string.Empty;
+    public decimal Quantity { get; set; }
+    public string? ActorName { get; set; }
+}
+
+/// <summary>Nhóm lịch sử nhập &amp; xuất vật liệu theo từng ngày (SC-17, UC-56, UC-59).</summary>
+public class WarehouseDailyHistoryGroupDto
+{
+    public DateTime Date { get; set; }
+    public int TotalReceiptsCount { get; set; }
+    public int TotalIssuesCount { get; set; }
+    public List<WarehouseHistoryEntryDto> Items { get; set; } = new();
+}

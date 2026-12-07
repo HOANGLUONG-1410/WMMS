@@ -2,11 +2,34 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tansta
 import { warehouseApi } from "../api/warehouseApi";
 import type {
   CommitGoodsReceiptPayload,
+  GoodsReceiptHistoryFilter,
+  GoodsReceiptHistoryItem,
   GoodsReceiptResult,
   IssueOrderOption,
   OpenPurchaseOrder,
   OrderAllocation,
+  PagedResult,
+  WarehouseDailyHistoryGroup,
+  WarehouseHistoryFilter,
 } from "../types";
+
+export function useGoodsReceiptHistory(filter: GoodsReceiptHistoryFilter) {
+  return useQuery<PagedResult<GoodsReceiptHistoryItem>>({
+    queryKey: ["warehouse", "goods-receipts-history", filter],
+    queryFn: () => warehouseApi.getGoodsReceiptHistory(filter),
+    placeholderData: keepPreviousData,
+    staleTime: 1000 * 15,
+  });
+}
+
+export function useWarehouseDailyHistory(filter: WarehouseHistoryFilter) {
+  return useQuery<PagedResult<WarehouseDailyHistoryGroup>>({
+    queryKey: ["warehouse", "daily-history", filter],
+    queryFn: () => warehouseApi.getWarehouseDailyHistory(filter),
+    placeholderData: keepPreviousData,
+    staleTime: 1000 * 15,
+  });
+}
 
 export function useOpenPurchaseOrders(search: string) {
   return useQuery<OpenPurchaseOrder[]>({

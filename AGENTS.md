@@ -53,9 +53,8 @@ answer in a few hundred tokens instead of thousands. This is not optional.
 <!-- <<< projectmem local isolation bridge <<< -->
 
 <!-- >>> backend & testing scope bridge >>> -->
-## Backend-Only Scope & External Testing Rule (MANDATORY)
-- **Chỉ làm việc trong `be/` (`WMMS_BE`)**: Toàn bộ chức năng backend chỉ thêm/sửa trong `be/`.
-- **Tuyệt đối không đụng vào `fe/`**: Frontend được quản trị riêng biệt, không chỉnh sửa file hay cấu hình bên `fe/`.
+## Full-Stack Scope & External Testing Rule (MANDATORY)
+- **Phạm vi phát triển (`be/` & `fe/`)**: Được phép thêm/sửa code cả Backend (`be/` - `WMMS_BE`) và Frontend (`fe/`).
 - **Thư mục kiểm thử biệt lập**: Toàn bộ Unit Test, Integration Test và Mock Data được chạy và lưu trữ độc lập tại thư mục bên ngoài (`app test AI`), tuyệt đối không tạo file test hoặc file rác trong repo `be/`.
 <!-- <<< backend & testing scope bridge <<< -->
 

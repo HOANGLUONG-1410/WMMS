@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using WMMS.Application.Common.Models;
 using WMMS.Application.DTOs.Warehouse;
 using WMMS.Application.Interfaces.External;
 using WMMS.Application.Interfaces.Services;
@@ -559,6 +560,247 @@ public class GoodsReceiptService : IGoodsReceiptService
                 RemainingQty = Math.Max(0m, d.OrderedQty - d.ReceivedQty)
             }).ToList()
         }).ToList();
+    }
+
+    /// <inheritdoc />
+    public async Task<PagedResult<GoodsReceiptHistoryDto>> GetGoodsReceiptHistoryAsync(
+        GoodsReceiptHistoryFilterDto filter, CancellationToken cancellationToken = default)
+    {
+        var page = Math.Max(1, filter.Page);
+        var pageSize = Math.Clamp(filter.PageSize, 1, 100);
+
+        var query = _context.GoodsReceipts
+            .AsNoTracking()
+            .Include(g => g.PurchaseOrder).ThenInclude(p => p.Supplier)
+            .Include(g => g.WarehouseKeeper)
+            .AsQueryable();
+
+        if (filter.PoId.HasValue && filter.PoId.Value > 0)
+        {
+            query = query.Where(g => g.PoId == filter.PoId.Value);
+        }
+
+        if (!string.IsNullOrWhiteSpace(filter.Search))
+        {
+            var kw = filter.Search.Trim().ToLower();
+            query = query.Where(g =>
+                g.GrnCode.ToLower().Contains(kw) ||
+                g.PurchaseOrder.PoCode.ToLower().Contains(kw) ||
+                g.PurchaseOrder.Supplier.SupplierName.ToLower().Contains(kw));
+        }
+
+        if (filter.FromDate.HasValue)
+        {
+            var from = filter.FromDate.Value.Date;
+            query = query.Where(g => g.CommittedAt >= from);
+        }
+
+        if (filter.ToDate.HasValue)
+        {
+            var toEnd = filter.ToDate.Value.Date.AddDays(1).AddTicks(-1);
+            query = query.Where(g => g.CommittedAt <= toEnd);
+        }
+
+        var totalCount = await query.CountAsync(cancellationToken);
+
+        var receipts = await query
+            .OrderByDescending(g => g.CommittedAt)
+            .ThenByDescending(g => g.GrnId)
+            .Skip((page - 1) * pageSize)
+            .Take(pageSize)
+            .ToListAsync(cancellationToken);
+
+        var grnCodes = receipts.Select(r => r.GrnCode).Distinct().ToList();
+        var txByGrn = grnCodes.Count == 0
+            ? new Dictionary<string, List<GoodsReceiptHistoryLineDto>>()
+            : (await _context.InventoryTransactions
+                .AsNoTracking()
+                .Include(t => t.Material)
+                .Where(t => t.TxType == InventoryTransactionTypeEnum.IN_RECEIPT
+                    && t.ReferenceCode != null
+                    && grnCodes.Contains(t.ReferenceCode))
+                .OrderBy(t => t.TransactionId)
+                .ToListAsync(cancellationToken))
+                .GroupBy(t => t.ReferenceCode!)
+                .ToDictionary(
+                    g => g.Key,
+                    g => g.Select(t => new GoodsReceiptHistoryLineDto
+                    {
+                        MaterialId = t.MaterialId,
+                        MaterialCode = t.Material.MaterialCode,
+                        MaterialName = t.Material.MaterialName,
+                        UnitOfMeasure = t.Material.UnitOfMeasure,
+                        ReceivedQty = t.Quantity
+                    }).ToList());
+
+        var items = receipts.Select(r =>
+        {
+            var lines = txByGrn.GetValueOrDefault(r.GrnCode) ?? new List<GoodsReceiptHistoryLineDto>();
+            return new GoodsReceiptHistoryDto
+            {
+                GrnId = r.GrnId,
+                GrnCode = r.GrnCode,
+                PoId = r.PoId,
+                PoCode = r.PurchaseOrder.PoCode,
+                SupplierName = r.PurchaseOrder.Supplier.SupplierName,
+                PoStatus = r.PurchaseOrder.PoStatus.ToString(),
+                WarehouseKeeperId = r.WarehouseKeeperId,
+                WarehouseKeeperName = r.WarehouseKeeper.FullName,
+                CommittedAt = r.CommittedAt,
+                TotalReceivedQty = lines.Sum(l => l.ReceivedQty),
+                Lines = lines
+            };
+        }).ToList();
+
+        return new PagedResult<GoodsReceiptHistoryDto>
+        {
+            Items = items,
+            TotalCount = totalCount,
+            PageNumber = page,
+            PageSize = pageSize
+        };
+    }
+
+    /// <inheritdoc />
+    public async Task<PagedResult<WarehouseDailyHistoryGroupDto>> GetWarehouseDailyHistoryAsync(
+        WarehouseHistoryFilterDto filter, CancellationToken cancellationToken = default)
+    {
+        var page = Math.Max(1, filter.Page);
+        var pageSize = Math.Clamp(filter.PageSize, 1, 100);
+
+        var query = _context.InventoryTransactions
+            .AsNoTracking()
+            .Include(t => t.Material)
+            .Where(t => t.TxType == InventoryTransactionTypeEnum.IN_RECEIPT
+                     || t.TxType == InventoryTransactionTypeEnum.OUT_ISSUE);
+
+        if (!string.IsNullOrWhiteSpace(filter.TxType)
+            && Enum.TryParse<InventoryTransactionTypeEnum>(filter.TxType.Trim(), true, out var parsedType)
+            && (parsedType == InventoryTransactionTypeEnum.IN_RECEIPT || parsedType == InventoryTransactionTypeEnum.OUT_ISSUE))
+        {
+            query = query.Where(t => t.TxType == parsedType);
+        }
+
+        if (!string.IsNullOrWhiteSpace(filter.Search))
+        {
+            var kw = filter.Search.Trim().ToLower();
+            query = query.Where(t =>
+                (t.ReferenceCode != null && t.ReferenceCode.ToLower().Contains(kw)) ||
+                t.Material.MaterialCode.ToLower().Contains(kw) ||
+                t.Material.MaterialName.ToLower().Contains(kw));
+        }
+
+        if (filter.FromDate.HasValue)
+        {
+            var from = filter.FromDate.Value.Date;
+            query = query.Where(t => t.CreatedAt >= from);
+        }
+
+        if (filter.ToDate.HasValue)
+        {
+            var toEnd = filter.ToDate.Value.Date.AddDays(1).AddTicks(-1);
+            query = query.Where(t => t.CreatedAt <= toEnd);
+        }
+
+        var distinctDatesQuery = query
+            .Select(t => t.CreatedAt.Date)
+            .Distinct();
+
+        var totalDates = await distinctDatesQuery.CountAsync(cancellationToken);
+        var pagedDates = await distinctDatesQuery
+            .OrderByDescending(d => d)
+            .Skip((page - 1) * pageSize)
+            .Take(pageSize)
+            .ToListAsync(cancellationToken);
+
+        if (pagedDates.Count == 0)
+        {
+            return new PagedResult<WarehouseDailyHistoryGroupDto>
+            {
+                Items = new List<WarehouseDailyHistoryGroupDto>(),
+                TotalCount = totalDates,
+                PageNumber = page,
+                PageSize = pageSize
+            };
+        }
+
+        var minDate = pagedDates.Min();
+        var maxDateEnd = pagedDates.Max().AddDays(1).AddTicks(-1);
+
+        var txs = await query
+            .Where(t => t.CreatedAt >= minDate && t.CreatedAt <= maxDateEnd)
+            .OrderByDescending(t => t.CreatedAt)
+            .ThenByDescending(t => t.TransactionId)
+            .ToListAsync(cancellationToken);
+
+        var grnCodes = txs
+            .Where(t => t.TxType == InventoryTransactionTypeEnum.IN_RECEIPT && !string.IsNullOrWhiteSpace(t.ReferenceCode))
+            .Select(t => t.ReferenceCode!)
+            .Distinct()
+            .ToList();
+
+        var grnMetaByCode = grnCodes.Count == 0
+            ? new Dictionary<string, (string PoCode, string ActorName)>()
+            : (await _context.GoodsReceipts
+                .AsNoTracking()
+                .Include(g => g.PurchaseOrder)
+                .Include(g => g.WarehouseKeeper)
+                .Where(g => grnCodes.Contains(g.GrnCode))
+                .ToListAsync(cancellationToken))
+                .ToDictionary(g => g.GrnCode, g => (PoCode: g.PurchaseOrder.PoCode, ActorName: g.WarehouseKeeper.FullName));
+
+        var dateSet = pagedDates.ToHashSet();
+        var groups = txs
+            .Where(t => dateSet.Contains(t.CreatedAt.Date))
+            .GroupBy(t => t.CreatedAt.Date)
+            .OrderByDescending(g => g.Key)
+            .Select(g =>
+            {
+                var entries = g.Select(t =>
+                {
+                    var isReceipt = t.TxType == InventoryTransactionTypeEnum.IN_RECEIPT;
+                    string? poCode = null;
+                    string? actorName = null;
+                    if (isReceipt && t.ReferenceCode != null && grnMetaByCode.TryGetValue(t.ReferenceCode, out var meta))
+                    {
+                        poCode = meta.PoCode;
+                        actorName = meta.ActorName;
+                    }
+
+                    return new WarehouseHistoryEntryDto
+                    {
+                        TransactionId = t.TransactionId,
+                        CreatedAt = t.CreatedAt,
+                        TxType = t.TxType.ToString(),
+                        TxTypeLabel = isReceipt ? "Nhập vật liệu (GRN)" : "Xuất vật liệu sản xuất",
+                        ReferenceCode = t.ReferenceCode ?? string.Empty,
+                        PoCode = poCode,
+                        MaterialId = t.MaterialId,
+                        MaterialCode = t.Material.MaterialCode,
+                        MaterialName = t.Material.MaterialName,
+                        UnitOfMeasure = t.Material.UnitOfMeasure,
+                        Quantity = t.Quantity,
+                        ActorName = actorName
+                    };
+                }).ToList();
+
+                return new WarehouseDailyHistoryGroupDto
+                {
+                    Date = g.Key,
+                    TotalReceiptsCount = entries.Count(e => e.TxType == nameof(InventoryTransactionTypeEnum.IN_RECEIPT)),
+                    TotalIssuesCount = entries.Count(e => e.TxType == nameof(InventoryTransactionTypeEnum.OUT_ISSUE)),
+                    Items = entries
+                };
+            })
+            .ToList();
+
+        return new PagedResult<WarehouseDailyHistoryGroupDto>
+        {
+            Items = groups,
+            TotalCount = totalDates,
+            PageNumber = page,
+            PageSize = pageSize
+        };
     }
 
     private static void ValidateRequest(CommitGoodsReceiptRequestDto request)
