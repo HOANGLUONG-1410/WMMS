@@ -38,7 +38,6 @@ interface StageCardContentProps {
   index: number;
   totalCount: number;
   isOverlay?: boolean;
-  onToggleHoldPoint?: (index: number) => void;
   onDeleteStep?: (index: number) => void;
 }
 
@@ -47,18 +46,13 @@ function StageCardContent({
   index,
   totalCount,
   isOverlay = false,
-  onToggleHoldPoint,
   onDeleteStep,
 }: StageCardContentProps) {
-  const isHold = stage.isHoldPoint;
-
   return (
     <div
       className={`px-4 py-3 rounded-lg border flex items-center justify-between gap-3 select-none touch-none ${
         isOverlay
           ? "bg-white border-blue-500 ring-2 ring-blue-500/20 shadow-xl cursor-grabbing"
-          : isHold
-          ? "border-rose-400 bg-rose-50/30 shadow-2xs hover:bg-rose-50/50 cursor-grab"
           : "border-slate-200 bg-white hover:bg-slate-50 hover:border-slate-300 cursor-grab"
       }`}
     >
@@ -99,19 +93,6 @@ function StageCardContent({
       >
         <button
           type="button"
-          onClick={() => onToggleHoldPoint?.(index)}
-          title="Bấm để chuyển giữa Chuẩn và Hold Point quan trọng"
-          className={`px-2.5 py-1 text-xs font-bold rounded-md transition cursor-pointer ${
-            isHold
-              ? "bg-amber-100 text-amber-800 border border-amber-300"
-              : "bg-slate-100 text-slate-600 hover:bg-slate-200"
-          }`}
-        >
-          {isHold ? "Hold Point (Khóa phụ kiện)" : "Chuẩn"}
-        </button>
-
-        <button
-          type="button"
           onClick={() => onDeleteStep?.(index)}
           disabled={totalCount <= 1}
           title={totalCount <= 1 ? "Cần ít nhất 1 công đoạn" : "Xóa công đoạn này"}
@@ -128,7 +109,6 @@ interface SortableStageItemProps {
   stage: RoutingStageDto;
   index: number;
   totalCount: number;
-  onToggleHoldPoint: (index: number) => void;
   onDeleteStep: (index: number) => void;
 }
 
@@ -136,7 +116,6 @@ function SortableStageItem({
   stage,
   index,
   totalCount,
-  onToggleHoldPoint,
   onDeleteStep,
 }: SortableStageItemProps) {
   const {
@@ -175,7 +154,6 @@ function SortableStageItem({
         stage={stage}
         index={index}
         totalCount={totalCount}
-        onToggleHoldPoint={onToggleHoldPoint}
         onDeleteStep={onDeleteStep}
       />
     </div>
@@ -221,14 +199,6 @@ export default function DynamicRoutingModal({
   }, [isOpen, stages]);
 
   if (!isOpen) return null;
-
-  const handleToggleHoldPoint = (index: number) => {
-    setLocalStages((prev) =>
-      prev.map((stg, idx) =>
-        idx === index ? { ...stg, isHoldPoint: !stg.isHoldPoint } : stg,
-      ),
-    );
-  };
 
   const handleDragStart = (event: DragStartEvent) => {
     setActiveId(event.active.id);
@@ -305,7 +275,7 @@ export default function DynamicRoutingModal({
               Cấu hình chuỗi công đoạn sản xuất
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Thiết lập trình tự trạm làm việc và các điểm chặn kiểm soát (Hold Point)
+              Thiết lập trình tự các trạm làm việc trong quy trình sản xuất
             </p>
           </div>
           <button
@@ -370,7 +340,6 @@ export default function DynamicRoutingModal({
                     stage={stg}
                     index={idx}
                     totalCount={localStages.length}
-                    onToggleHoldPoint={handleToggleHoldPoint}
                     onDeleteStep={handleDeleteStep}
                   />
                 ))}

@@ -257,6 +257,10 @@ public class ScrapReplenishmentResultDto
     public string ProductName { get; set; } = string.Empty;
     public int ScrappedQty { get; set; }
     public bool IsFullyCoveredByStock { get; set; }
+    /// <summary>True nếu toàn bộ lượng sản phẩm hỏng được bù đủ từ định mức hao hụt ban đầu của BOM (không cần lấy thêm tồn kho / mua thêm).</summary>
+    public bool IsCoveredByInitialScrapAllowance { get; set; }
+    /// <summary>Tổng lượng nguyên liệu được bù từ định mức hao hụt đã tính ban đầu của BOM.</summary>
+    public decimal TotalCoveredByInitialScrap { get; set; }
     public long? CreatedPurchaseRequestId { get; set; }
     public string? PurchaseRequestCode { get; set; }
     public decimal TotalAllocatedFromStock { get; set; }
@@ -277,6 +281,12 @@ public class ScrapMaterialAllocationDetailDto
     public string MaterialGroupLabel => WmmsStatusLabelHelper.ToMaterialGroupLabel(MaterialGroup);
     public string UnitOfMeasure { get; set; } = string.Empty;
     public decimal GrossRequiredQty { get; set; }
+    /// <summary>Định mức hao hụt ban đầu còn dư của BOM (BaseGross - BaseNet - phần đã dùng ở các lô bù trước).</summary>
+    public decimal InitialScrapAllowanceQty { get; set; }
+    /// <summary>Lượng nguyên liệu được bù trực tiếp từ định mức hao hụt ban đầu của BOM.</summary>
+    public decimal CoveredByInitialScrapQty { get; set; }
+    /// <summary>Lượng nguyên liệu cần cấp thêm từ kho / nhập mua sau khi trừ định mức hao hụt ban đầu.</summary>
+    public decimal NetAdditionalRequiredQty { get; set; }
     public decimal AllocatedFromStockQty { get; set; }
     public decimal ShortageQty { get; set; }
     public string AllocationStatus { get; set; } = string.Empty;
@@ -299,6 +309,10 @@ public class ScrapReplenishmentPreviewDto
     public bool HasReplenishLotIssued { get; set; }
     public List<string> ReplenishLotBatchCodes { get; set; } = new();
     public bool IsFullyCoveredByStock { get; set; }
+    /// <summary>True nếu toàn bộ lượng sản phẩm hỏng được bù đủ từ định mức hao hụt ban đầu của BOM.</summary>
+    public bool IsCoveredByInitialScrapAllowance { get; set; }
+    /// <summary>Tổng lượng nguyên liệu được bù từ định mức hao hụt đã tính ban đầu của BOM.</summary>
+    public decimal TotalCoveredByInitialScrap { get; set; }
     public decimal TotalAllocatedFromStock { get; set; }
     public decimal TotalShortageQty { get; set; }
     public string Recommendation { get; set; } = string.Empty;

@@ -188,7 +188,7 @@ export default function ExecutiveDashboardPage() {
               Lô bị chặn / Thẻ phụ
             </span>
             <span className="px-2 py-0.5 text-[11px] font-bold rounded-md bg-amber-50 text-amber-700 border border-amber-200">
-              Hold Point
+              Tạm khóa
             </span>
           </div>
           <div className="text-2xl font-extrabold text-amber-700 mt-2">
@@ -381,8 +381,8 @@ export default function ExecutiveDashboardPage() {
             Mật độ bán thành phẩm đang gia công (WIP) theo trạm
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            Theo dõi phân bố thẻ lô đang sản xuất hoặc bị chặn Hold Point tại
-            các công đoạn trên xưởng.
+            Theo dõi phân bố thẻ lô đang sản xuất hoặc đang tạm khóa chờ vật tư
+            tại các công đoạn trên xưởng.
           </p>
         </div>
 
@@ -417,7 +417,7 @@ export default function ExecutiveDashboardPage() {
                 </div>
                 {st.blockedBatchesCount > 0 && (
                   <div className="mt-1.5 text-xs font-bold text-rose-600">
-                    ⚠ {st.blockedBatchesCount} lô đang bị chặn / Hold Point
+                    ⚠ {st.blockedBatchesCount} lô đang tạm khóa chờ vật tư
                   </div>
                 )}
               </div>

@@ -1062,10 +1062,10 @@ public class BomRoutingService : IBomRoutingService
             new()
             {
                 QualityGateCode = "QC-GATE-04",
-                QualityGateName = "Cổng KCS bắt buộc Kết cấu khung & Mộng dán keo (Hold Point Assembly Gate)",
+                QualityGateName = "Cổng KCS Kết cấu khung & Mộng dán keo (Assembly Gate)",
                 StageSequence = 5,
-                IsHoldPoint = true,
-                InspectionType = "Cổng kiểm định bắt buộc (Hold Point)",
+                IsHoldPoint = false,
+                InspectionType = "Cổng kiểm định chất lượng",
                 InspectionCriteria = "Độ vuông góc chéo sai lệch <= 1.0mm, keo ghép mộng ngấu đều, kết cấu chịu lực đạt chuẩn trước khi chuyển sang sơn."
             },
             new()
@@ -1097,7 +1097,7 @@ public class BomRoutingService : IBomRoutingService
             new() { StageSequence = 2, StageName = "2. Cắt/Xẻ định hình chi tiết", IsHoldPoint = false, WorkstationCode = "WC-01-SAW", QualityGateName = "Tự kiểm tra trên chuyền" },
             new() { StageSequence = 3, StageName = "3. Bào 4 mặt & Chà nhám phẳng mịn", IsHoldPoint = false, WorkstationCode = "WC-02-SAND", QualityGateName = "Tự kiểm tra trên chuyền" },
             new() { StageSequence = 4, StageName = "4. Khoan lỗ chốt & Phay mộng âm dương", IsHoldPoint = false, WorkstationCode = "WC-03-CNC", QualityGateName = "Tự kiểm tra trên chuyền" },
-            new() { StageSequence = 5, StageName = "5. Lắp ráp kết cấu & Vào mộng dán keo ép vam", IsHoldPoint = true, WorkstationCode = "WC-04-ASSY", QualityGateName = "Cổng kiểm soát Hold Point (Kiểm định bắt buộc)" },
+            new() { StageSequence = 5, StageName = "5. Lắp ráp kết cấu & Vào mộng dán keo ép vam", IsHoldPoint = false, WorkstationCode = "WC-04-ASSY", QualityGateName = "Cổng kiểm định lắp ráp kết cấu" },
             new() { StageSequence = 6, StageName = "6. Phun sơn lót PU & Sơn phủ hoàn thiện", IsHoldPoint = false, WorkstationCode = "WC-05-PAINT", QualityGateName = "Tự kiểm tra trên chuyền" },
             new() { StageSequence = 7, StageName = "7. Kiểm tra xuất xưởng KCS & Đóng thùng carton", IsHoldPoint = false, WorkstationCode = "WC-06-PACK", QualityGateName = "Cổng kiểm định đóng gói thành phẩm" }
         };

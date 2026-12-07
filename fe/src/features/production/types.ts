@@ -171,6 +171,10 @@ export interface OverdriveOperationResultDto {
   isOverdriver: boolean;
   holdPointStageSeq?: number | null;
   batchStatus: ProductionBatchStatus | string;
+  spawnedBatchId?: number | null;
+  spawnedBatchCode?: string | null;
+  unlockedQty?: number;
+  remainingLockedQty?: number;
   message: string;
 }
 

@@ -21,7 +21,7 @@ export const DEFAULT_BENCHMARK_ROUTING: RoutingStageDto[] = [
     stageId: 5,
     stageSequence: 5,
     stageName: "5. Lắp ráp kết cấu & Bắt phụ kiện bản lề/ray trượt",
-    isHoldPoint: true,
+    isHoldPoint: false,
   },
   { stageId: 6, stageSequence: 6, stageName: "6. Sơn lót & Sơn phủ hoàn thiện PU", isHoldPoint: false },
   { stageId: 7, stageSequence: 7, stageName: "7. Kiểm tra xuất xưởng & Đóng gói carton", isHoldPoint: false },

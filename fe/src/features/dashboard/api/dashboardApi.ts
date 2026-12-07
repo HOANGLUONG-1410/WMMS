@@ -127,6 +127,44 @@ export const dashboardApi = {
     return fileName;
   },
 
+  /** Xem trước đối chiếu nhu cầu làm lại phế phẩm với định mức hao hụt ban đầu & tồn kho */
+  getScrapReplenishmentPreview: async (
+    orderItemId: number,
+    scrappedQty?: number,
+  ): Promise<
+    ApiResponse<{
+      orderItemId: number;
+      scrappedQty: number;
+      isFullyCoveredByStock: boolean;
+      isCoveredByInitialScrapAllowance?: boolean;
+      totalCoveredByInitialScrap?: number;
+      totalAllocatedFromStock: number;
+      totalShortageQty: number;
+      recommendation: string;
+      materialRequirements: Array<{
+        materialId: number;
+        materialCode: string;
+        materialName: string;
+        unitOfMeasure: string;
+        grossRequiredQty: number;
+        initialScrapAllowanceQty?: number;
+        coveredByInitialScrapQty?: number;
+        netAdditionalRequiredQty?: number;
+        allocatedFromStockQty: number;
+        shortageQty: number;
+        allocationStatus: string;
+      }>;
+    }>
+  > => {
+    const res = await apiClient.get(
+      `/mrp/order-items/${orderItemId}/scrap-replenishment-preview`,
+      {
+        params: scrappedQty && scrappedQty > 0 ? { scrappedQty } : undefined,
+      },
+    );
+    return res.data;
+  },
+
   /** Chủ xưởng phê duyệt cấp bù vật tư phế phẩm (giữ chỗ kho nếu còn hoặc tự động gom PR mua bù nếu thiếu) */
   approveScrapReplenishment: async (
     orderItemId: number,
@@ -136,6 +174,8 @@ export const dashboardApi = {
       orderItemId: number;
       scrappedQty: number;
       isFullyCoveredByStock: boolean;
+      isCoveredByInitialScrapAllowance?: boolean;
+      totalCoveredByInitialScrap?: number;
       totalAllocatedFromStock: number;
       totalShortageQty: number;
       createdPurchaseRequestId?: number | null;

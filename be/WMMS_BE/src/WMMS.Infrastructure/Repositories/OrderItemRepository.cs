@@ -177,6 +177,7 @@ public class OrderItemRepository : IOrderItemRepository
                         .ThenInclude(m => m.MaterialStock)
             .Include(oi => oi.MaterialAllocations)
             .Include(oi => oi.ProductionBatches)
+                .ThenInclude(b => b.BatchRoutingSteps)
             .AsSplitQuery();
     }
 

@@ -78,6 +78,12 @@ public class PurchaseRequestDetailDto : PurchaseRequestListItemDto
     /// <summary>Danh sách Order Space đóng góp nhu cầu cho PR (SCR-18 Field #3).</summary>
     public List<string> ContributingSpaceKeys { get; set; } = new();
 
+    /// <summary>Đánh dấu PR này là phiếu mua bù nguyên vật liệu cho lô sản xuất bù phế phẩm đã vào sản xuất (chỉ cho phép phê duyệt, không cho từ chối).</summary>
+    public bool IsScrapReplenishmentPr { get; set; }
+
+    /// <summary>Cho phép Chủ xưởng từ chối PR này hay không (false nếu là phiếu mua bù lô hỏng đã vào sản xuất).</summary>
+    public bool CanReject { get; set; } = true;
+
     public List<PurchaseRequestItemDto> Items { get; set; } = new();
 }
 
