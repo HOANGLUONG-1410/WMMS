@@ -72,6 +72,7 @@ export interface DistributeMaterialLinePayloadDto {
   orderedQty: number;
   unitPrice: number;
   expectedArrivalDate?: string;
+  latestArrivalDate?: string;
   materialName?: string;
   materialCode?: string;
   materialGroup?: string;
@@ -206,13 +207,20 @@ export const purchasingApi = {
         expectedDeliveryDate: l.expectedArrivalDate,
       })),
       supplierTerms: uniqueSupplierIds.map((supplierId) => {
-        const fallbackLineEta = realLines
-          .filter((l) => l.supplierId === supplierId && l.expectedArrivalDate)
-          .map((l) => l.expectedArrivalDate as string)
+        const supplierLines = realLines.filter((l) => l.supplierId === supplierId);
+        const latestDeadline = supplierLines
+          .map((l) => l.latestArrivalDate)
+          .filter((d): d is string => Boolean(d))
+          .sort()
+          .pop();
+        const fallbackLineEta = supplierLines
+          .map((l) => l.expectedArrivalDate)
+          .filter((d): d is string => Boolean(d))
           .sort()[0];
         return {
           supplierId,
           expectedArrivalDate:
+            latestDeadline ||
             payload.promisedEtaDate ||
             fallbackLineEta ||
             new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10),
