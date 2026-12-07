@@ -64,7 +64,6 @@ export default function GeneratePoModal({
     Record<number, number>
   >({});
   const [etaByItem, setEtaByItem] = useState<Record<number, string>>({});
-  const [deadlineEtaDate, setDeadlineEtaDate] = useState(getDefaultFutureDate(7));
   const [hasSubmitted, setHasSubmitted] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
 
@@ -77,7 +76,6 @@ export default function GeneratePoModal({
     setHasSubmitted(false);
     setSelectedSuppliersByItem({});
     setEtaByItem({});
-    setDeadlineEtaDate(getDefaultFutureDate(7));
 
     Promise.all([
       purchasingApi.getApprovedRequisitions(),
@@ -202,11 +200,6 @@ export default function GeneratePoModal({
       return;
     }
 
-    if (!deadlineEtaDate || deadlineEtaDate < todayStr) {
-      setErrorMsg("Hạn chót giao hàng chung không được bỏ trống hoặc nằm trong quá khứ.");
-      return;
-    }
-
     const invalidEtaItem = materialItems.find((it) => {
       const d = etaByItem[it.prItemId] || defaultEta;
       return !d || d < todayStr;
@@ -218,21 +211,13 @@ export default function GeneratePoModal({
       return;
     }
 
-    const lateEtaItem = materialItems.find((it) => {
-      const d = etaByItem[it.prItemId] || defaultEta;
-      return d >= deadlineEtaDate;
-    });
-    if (lateEtaItem) {
-      setErrorMsg(
-        `Ngày sớm nhất nhà phân phối giao được của vật liệu "${lateEtaItem.materialName}" phải sớm hơn hạn chót giao hàng chung (${deadlineEtaDate}).`,
-      );
-      return;
-    }
+    const lineEtas = materialItems.map((it) => etaByItem[it.prItemId] || defaultEta);
+    const maxLineEta = lineEtas.reduce((max, cur) => (cur > max ? cur : max), defaultEta);
 
     setIsSubmitting(true);
     try {
       const createdOrders = await purchasingApi.distributeMaterialsToSuppliers({
-        promisedEtaDate: deadlineEtaDate,
+        promisedEtaDate: maxLineEta,
         lines: materialItems.map((it) => ({
           prId: it.prId,
           prItemId: it.prItemId,
@@ -410,36 +395,22 @@ export default function GeneratePoModal({
 
                       {(() => {
                         const itemEta = etaByItem[item.prItemId] || defaultEta;
-                        const isLaterThanDeadline = Boolean(
-                          deadlineEtaDate && itemEta >= deadlineEtaDate,
-                        );
                         return (
-                          <div className="mt-2.5 space-y-1">
-                            <div className="flex items-center justify-between gap-2">
-                              <label className="text-xs font-semibold text-slate-600 whitespace-nowrap">
-                                Ngày sớm nhất NCC giao được:
-                              </label>
-                              <DateInputDdMmYyyy
-                                min={todayStr}
-                                value={itemEta}
-                                onChange={(val) =>
-                                  handleEtaChangeForItem(
-                                    item.prItemId,
-                                    val,
-                                  )
-                                }
-                                className={`px-2.5 py-1.5 text-xs rounded-lg focus:outline-none text-slate-900 ${
-                                  isLaterThanDeadline
-                                    ? "border-2 border-rose-500 bg-rose-50/40 focus:ring-2 focus:ring-rose-500"
-                                    : "border border-slate-300 bg-white focus:ring-2 focus:ring-blue-500"
-                                }`}
-                              />
-                            </div>
-                            {isLaterThanDeadline && (
-                              <p className="text-[11px] font-bold text-rose-600 text-right">
-                                Phải sớm hơn hạn chót giao hàng chung ({formatDateDdMmYyyy(deadlineEtaDate)})
-                              </p>
-                            )}
+                          <div className="mt-2.5 flex items-center justify-between gap-2">
+                            <label className="text-xs font-semibold text-slate-600 whitespace-nowrap">
+                              Ngày sớm nhất NCC giao được:
+                            </label>
+                            <DateInputDdMmYyyy
+                              min={todayStr}
+                              value={itemEta}
+                              onChange={(val) =>
+                                handleEtaChangeForItem(
+                                  item.prItemId,
+                                  val,
+                                )
+                              }
+                              className="px-2.5 py-1.5 text-xs rounded-lg focus:outline-none text-slate-900 border border-slate-300 bg-white focus:ring-2 focus:ring-blue-500"
+                            />
                           </div>
                         );
                       })()}
@@ -486,27 +457,6 @@ export default function GeneratePoModal({
               </div>
             </div>
           )}
-
-          {/* Hạn chót giao hàng chung */}
-          <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <label className="block text-sm font-bold text-slate-800">
-                Hạn chót giao hàng chung
-              </label>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Ngày sớm nhất từng nhà phân phối giao được phải luôn sớm hơn mốc hạn chót này.
-              </p>
-            </div>
-            <DateInputDdMmYyyy
-              min={todayStr}
-              value={deadlineEtaDate}
-              onChange={(val) => {
-                setDeadlineEtaDate(val);
-                setErrorMsg("");
-              }}
-              className="w-full sm:w-52 px-3.5 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 font-semibold text-slate-900 shrink-0"
-            />
-          </div>
 
           {errorMsg && (
             <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-sm font-semibold">
