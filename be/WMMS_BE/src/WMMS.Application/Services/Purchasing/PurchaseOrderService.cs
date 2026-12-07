@@ -1177,6 +1177,16 @@ public class PurchaseOrderService : IPurchaseOrderService
                 """);
         }
 
+        var earliestDeliveryDate = details
+            .Where(d => d.ExpectedDeliveryDate.HasValue)
+            .Select(d => d.ExpectedDeliveryDate!.Value.Date)
+            .DefaultIfEmpty(po.ExpectedArrivalDate.Date)
+            .Min();
+        var latestDeliveryDate = po.ExpectedArrivalDate.Date;
+        var deliveryTimeText = earliestDeliveryDate < latestDeliveryDate
+            ? $"Từ {earliestDeliveryDate:dd/MM/yyyy} đến chậm nhất {latestDeliveryDate:dd/MM/yyyy}"
+            : $"{latestDeliveryDate:dd/MM/yyyy}";
+
         var encodedSupplier = System.Net.WebUtility.HtmlEncode(supplier.SupplierName);
         var encodedPoCode = System.Net.WebUtility.HtmlEncode(po.PoCode);
         var encodedAddress = System.Net.WebUtility.HtmlEncode(deliveryAddress);
@@ -1215,7 +1225,7 @@ public class PurchaseOrderService : IPurchaseOrderService
                 </table>
 
                 <p style="margin:12px 0;font-size:15.5px;"><strong>Tổng cộng: {grandTotal:N0} VNĐ</strong></p>
-                <p style="margin:8px 0;"><strong>Thời gian giao hàng:</strong> {po.ExpectedArrivalDate:dd/MM/yyyy}</p>
+                <p style="margin:8px 0;"><strong>Thời gian giao hàng:</strong> {deliveryTimeText}</p>
                 <p style="margin:8px 0;"><strong>Địa điểm giao hàng:</strong> {encodedAddress}</p>
                 <div style="margin:8px 0;">
                     <strong>Phương thức thanh toán:</strong>

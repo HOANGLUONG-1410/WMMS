@@ -64,6 +64,7 @@ export default function GeneratePoModal({
     Record<number, number>
   >({});
   const [etaByItem, setEtaByItem] = useState<Record<number, string>>({});
+  const [latestEtaByItem, setLatestEtaByItem] = useState<Record<number, string>>({});
   const [hasSubmitted, setHasSubmitted] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
 
@@ -76,6 +77,7 @@ export default function GeneratePoModal({
     setHasSubmitted(false);
     setSelectedSuppliersByItem({});
     setEtaByItem({});
+    setLatestEtaByItem({});
 
     Promise.all([
       purchasingApi.getApprovedRequisitions(),
@@ -157,7 +159,16 @@ export default function GeneratePoModal({
     setErrorMsg("");
   };
 
+  const handleLatestEtaChangeForItem = (prItemId: number, latestDate: string) => {
+    setLatestEtaByItem((prev) => ({
+      ...prev,
+      [prItemId]: latestDate,
+    }));
+    setErrorMsg("");
+  };
+
   const defaultEta = getDefaultFutureDate(5);
+  const defaultLatestEta = getDefaultFutureDate(7);
   const todayStr = new Date().toISOString().slice(0, 10);
 
   const unselectedCount = materialItems.filter(
@@ -201,18 +212,31 @@ export default function GeneratePoModal({
     }
 
     const invalidEtaItem = materialItems.find((it) => {
-      const d = etaByItem[it.prItemId] || defaultEta;
-      return !d || d < todayStr;
+      const earliest = etaByItem[it.prItemId] || defaultEta;
+      const latest = latestEtaByItem[it.prItemId] || defaultLatestEta;
+      return !earliest || earliest < todayStr || !latest || latest < todayStr;
     });
     if (invalidEtaItem) {
       setErrorMsg(
-        `Ngày giao hàng của vật liệu "${invalidEtaItem.materialName}" không hợp lệ hoặc nằm trong quá khứ.`,
+        `Ngày giao sớm nhất và ngày giao muộn nhất của vật liệu "${invalidEtaItem.materialName}" không hợp lệ hoặc nằm trong quá khứ.`,
       );
       return;
     }
 
-    const lineEtas = materialItems.map((it) => etaByItem[it.prItemId] || defaultEta);
-    const maxLineEta = lineEtas.reduce((max, cur) => (cur > max ? cur : max), defaultEta);
+    const rangeInvalidItem = materialItems.find((it) => {
+      const earliest = etaByItem[it.prItemId] || defaultEta;
+      const latest = latestEtaByItem[it.prItemId] || defaultLatestEta;
+      return earliest > latest;
+    });
+    if (rangeInvalidItem) {
+      setErrorMsg(
+        `Ngày giao sớm nhất của vật liệu "${rangeInvalidItem.materialName}" phải sớm hơn hoặc bằng ngày giao muộn nhất.`,
+      );
+      return;
+    }
+
+    const lineLatestEtas = materialItems.map((it) => latestEtaByItem[it.prItemId] || defaultLatestEta);
+    const maxLineEta = lineLatestEtas.reduce((max, cur) => (cur > max ? cur : max), defaultLatestEta);
 
     setIsSubmitting(true);
     try {
@@ -225,6 +249,7 @@ export default function GeneratePoModal({
           orderedQty: it.remainingQty,
           unitPrice: it.unitPrice,
           expectedArrivalDate: etaByItem[it.prItemId] || defaultEta,
+          latestArrivalDate: latestEtaByItem[it.prItemId] || defaultLatestEta,
           materialName: it.materialName,
           materialCode: it.materialCode,
           materialGroup: formatMaterialGroupLabel(it.materialGroup),
@@ -395,22 +420,55 @@ export default function GeneratePoModal({
 
                       {(() => {
                         const itemEta = etaByItem[item.prItemId] || defaultEta;
+                        const itemLatestEta = latestEtaByItem[item.prItemId] || defaultLatestEta;
+                        const isRangeInvalid = itemEta > itemLatestEta;
                         return (
-                          <div className="mt-2.5 flex items-center justify-between gap-2">
-                            <label className="text-xs font-semibold text-slate-600 whitespace-nowrap">
-                              Ngày sớm nhất NCC giao được:
-                            </label>
-                            <DateInputDdMmYyyy
-                              min={todayStr}
-                              value={itemEta}
-                              onChange={(val) =>
-                                handleEtaChangeForItem(
-                                  item.prItemId,
-                                  val,
-                                )
-                              }
-                              className="px-2.5 py-1.5 text-xs rounded-lg focus:outline-none text-slate-900 border border-slate-300 bg-white focus:ring-2 focus:ring-blue-500"
-                            />
+                          <div className="mt-2.5 space-y-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <label className="text-xs font-semibold text-slate-600 whitespace-nowrap">
+                                Ngày giao sớm nhất:
+                              </label>
+                              <DateInputDdMmYyyy
+                                min={todayStr}
+                                value={itemEta}
+                                onChange={(val) =>
+                                  handleEtaChangeForItem(
+                                    item.prItemId,
+                                    val,
+                                  )
+                                }
+                                className={`px-2.5 py-1.5 text-xs rounded-lg focus:outline-none text-slate-900 ${
+                                  isRangeInvalid
+                                    ? "border-2 border-rose-500 bg-rose-50/40 focus:ring-2 focus:ring-rose-500"
+                                    : "border border-slate-300 bg-white focus:ring-2 focus:ring-blue-500"
+                                }`}
+                              />
+                            </div>
+                            <div className="flex items-center justify-between gap-2">
+                              <label className="text-xs font-semibold text-slate-600 whitespace-nowrap">
+                                Ngày giao muộn nhất (Hạn chót):
+                              </label>
+                              <DateInputDdMmYyyy
+                                min={itemEta >= todayStr ? itemEta : todayStr}
+                                value={itemLatestEta}
+                                onChange={(val) =>
+                                  handleLatestEtaChangeForItem(
+                                    item.prItemId,
+                                    val,
+                                  )
+                                }
+                                className={`px-2.5 py-1.5 text-xs rounded-lg focus:outline-none text-slate-900 ${
+                                  isRangeInvalid
+                                    ? "border-2 border-rose-500 bg-rose-50/40 focus:ring-2 focus:ring-rose-500"
+                                    : "border border-slate-300 bg-white focus:ring-2 focus:ring-blue-500"
+                                }`}
+                              />
+                            </div>
+                            {isRangeInvalid && (
+                              <p className="text-[11px] font-bold text-rose-600 text-right">
+                                Ngày giao sớm nhất phải sớm hơn hoặc bằng ngày giao muộn nhất
+                              </p>
+                            )}
                           </div>
                         );
                       })()}
@@ -447,7 +505,8 @@ export default function GeneratePoModal({
                             {it.remainingQty} {it.unitOfMeasure}
                           </strong>{" "}
                           <span className="text-slate-500">
-                            (Giao: {formatDateDdMmYyyy(etaByItem[it.prItemId] || defaultEta)})
+                            (Giao: {formatDateDdMmYyyy(etaByItem[it.prItemId] || defaultEta)} –{" "}
+                            {formatDateDdMmYyyy(latestEtaByItem[it.prItemId] || defaultLatestEta)})
                           </span>
                         </li>
                       ))}

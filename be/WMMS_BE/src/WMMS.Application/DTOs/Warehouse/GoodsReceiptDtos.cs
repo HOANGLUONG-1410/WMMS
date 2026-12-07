@@ -103,6 +103,9 @@ public class OpenPurchaseOrderDto
     public string PoStatus { get; set; } = string.Empty;
     public string PoStatusLabel => WmmsStatusLabelHelper.ToPoStatusLabel(PoStatus);
     public DateTime IssueDate { get; set; }
+    /// <summary>Ngày giao sớm nhất trong các dòng vật tư của đơn PO.</summary>
+    public DateTime? EarliestDeliveryDate { get; set; }
+    /// <summary>Ngày giao muộn nhất (Hạn chót) cam kết của đơn PO.</summary>
     public DateTime ExpectedArrivalDate { get; set; }
     public List<OpenPurchaseOrderLineDto> Lines { get; set; } = new();
 }

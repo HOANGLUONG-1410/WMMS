@@ -143,7 +143,12 @@ export default function GoodsReceiptPage() {
                   </div>
                   <div className="text-sm text-slate-700 mt-1">{po.supplierName}</div>
                   <div className="text-xs text-slate-500 mt-0.5">
-                    Dự kiến về: {fmtDate(po.expectedArrivalDate)} · {po.lines.length} vật tư
+                    Dự kiến về:{" "}
+                    {po.earliestDeliveryDate &&
+                    po.earliestDeliveryDate.slice(0, 10) !== po.expectedArrivalDate.slice(0, 10)
+                      ? `${fmtDate(po.earliestDeliveryDate)} – ${fmtDate(po.expectedArrivalDate)}`
+                      : fmtDate(po.expectedArrivalDate)}{" "}
+                    · {po.lines.length} vật tư
                   </div>
                 </button>
               ))}

@@ -487,6 +487,10 @@ public class GoodsReceiptService : IGoodsReceiptService
             SupplierName = p.Supplier.SupplierName,
             PoStatus = p.PoStatus.ToString(),
             IssueDate = p.IssueDate,
+            EarliestDeliveryDate = p.Details
+                .Where(d => d.ExpectedDeliveryDate.HasValue)
+                .Select(d => (DateTime?)d.ExpectedDeliveryDate!.Value.Date)
+                .Min() ?? p.ExpectedArrivalDate.Date,
             ExpectedArrivalDate = p.ExpectedArrivalDate,
             Lines = p.Details.Select(d => new OpenPurchaseOrderLineDto
             {
