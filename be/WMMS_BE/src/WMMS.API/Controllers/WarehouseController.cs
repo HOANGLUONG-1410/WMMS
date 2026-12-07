@@ -62,6 +62,33 @@ public class WarehouseController : MasterDataControllerBase
     }
 
     /// <summary>
+    /// SC-17 / UC-56: Tra cứu lịch sử các phiếu nhập kho (GRN) theo từng đơn PO và từng ngày nhận hàng.
+    /// </summary>
+    [HttpGet("goods-receipts")]
+    [ProducesResponseType(typeof(ApiResponse<PagedResult<GoodsReceiptHistoryDto>>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetGoodsReceiptHistoryAsync(
+        [FromQuery] GoodsReceiptHistoryFilterDto filter,
+        CancellationToken cancellationToken)
+    {
+        var result = await _goodsReceiptService.GetGoodsReceiptHistoryAsync(filter, cancellationToken);
+        return Ok(ApiResponse<PagedResult<GoodsReceiptHistoryDto>>.Ok(result, "Đã tải lịch sử nhận hàng theo phiếu nhập kho."));
+    }
+
+    /// <summary>
+    /// SC-17 / UC-56 / UC-59: Tra cứu nhật ký lịch sử nhập vật liệu (IN_RECEIPT) và xuất vật liệu (OUT_ISSUE)
+    /// được nhóm theo từng ngày thực hiện.
+    /// </summary>
+    [HttpGet("history")]
+    [ProducesResponseType(typeof(ApiResponse<PagedResult<WarehouseDailyHistoryGroupDto>>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetWarehouseDailyHistoryAsync(
+        [FromQuery] WarehouseHistoryFilterDto filter,
+        CancellationToken cancellationToken)
+    {
+        var result = await _goodsReceiptService.GetWarehouseDailyHistoryAsync(filter, cancellationToken);
+        return Ok(ApiResponse<PagedResult<WarehouseDailyHistoryGroupDto>>.Ok(result, "Đã tải lịch sử nhập xuất vật liệu theo ngày."));
+    }
+
+    /// <summary>
     /// Xác nhận xuất kho cấp phát vật tư bàn giao xuống xưởng (Goods Issue to Shopfloor).
     /// Chuyển trạng thái phân bổ từ RESERVED sang ISSUED_TO_SHOP, trừ tồn vật lý (PhysicalQty),
     /// ghi nhận sổ kho OUT_ISSUE và mở khóa chốt chặn Hold Point cho các thẻ lô sản xuất (BR-008).

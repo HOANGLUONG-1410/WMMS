@@ -1,10 +1,15 @@
 import { apiClient } from "../../../lib/axios";
 import type {
   CommitGoodsReceiptPayload,
+  GoodsReceiptHistoryFilter,
+  GoodsReceiptHistoryItem,
   GoodsReceiptResult,
   IssueOrderOption,
   OpenPurchaseOrder,
   OrderAllocation,
+  PagedResult,
+  WarehouseDailyHistoryGroup,
+  WarehouseHistoryFilter,
 } from "../types";
 
 /** API nghiệp vụ kho. Không dùng dữ liệu giả: lỗi được ném ra cho bộ xử lý lỗi toàn cục. */
@@ -15,6 +20,38 @@ export const warehouseApi = {
 
   commitGoodsReceipt: async (payload: CommitGoodsReceiptPayload): Promise<GoodsReceiptResult> =>
     (await apiClient.post("/warehouse/goods-receipts", payload)).data.data,
+
+  getGoodsReceiptHistory: async (
+    filter: GoodsReceiptHistoryFilter
+  ): Promise<PagedResult<GoodsReceiptHistoryItem>> =>
+    (
+      await apiClient.get("/warehouse/goods-receipts", {
+        params: {
+          poId: filter.poId || undefined,
+          search: filter.search || undefined,
+          fromDate: filter.fromDate || undefined,
+          toDate: filter.toDate || undefined,
+          page: filter.page ?? 1,
+          pageSize: filter.pageSize ?? 50,
+        },
+      })
+    ).data.data,
+
+  getWarehouseDailyHistory: async (
+    filter: WarehouseHistoryFilter
+  ): Promise<PagedResult<WarehouseDailyHistoryGroup>> =>
+    (
+      await apiClient.get("/warehouse/history", {
+        params: {
+          txType: filter.txType || undefined,
+          search: filter.search || undefined,
+          fromDate: filter.fromDate || undefined,
+          toDate: filter.toDate || undefined,
+          page: filter.page ?? 1,
+          pageSize: filter.pageSize ?? 15,
+        },
+      })
+    ).data.data,
 
   getOrdersForIssue: async (search?: string): Promise<IssueOrderOption[]> =>
     (

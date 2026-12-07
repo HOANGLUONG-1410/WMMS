@@ -115,3 +115,75 @@ export interface IssueOrderAllocationsResult {
   message: string;
   allocations: OrderAllocation[];
 }
+
+export interface PagedResult<T> {
+  items: T[];
+  totalCount: number;
+  pageNumber: number;
+  pageSize: number;
+  totalPages?: number;
+}
+
+export interface GoodsReceiptHistoryFilter {
+  poId?: number;
+  search?: string;
+  fromDate?: string;
+  toDate?: string;
+  page?: number;
+  pageSize?: number;
+}
+
+export interface GoodsReceiptHistoryLine {
+  materialId: number;
+  materialCode: string;
+  materialName: string;
+  unitOfMeasure: string;
+  receivedQty: number;
+}
+
+export interface GoodsReceiptHistoryItem {
+  grnId: number;
+  grnCode: string;
+  poId: number;
+  poCode: string;
+  supplierName: string;
+  poStatus: string;
+  poStatusLabel?: string;
+  warehouseKeeperId: number;
+  warehouseKeeperName: string;
+  committedAt: string;
+  receivedDate: string;
+  totalReceivedQty: number;
+  lines: GoodsReceiptHistoryLine[];
+}
+
+export interface WarehouseHistoryFilter {
+  txType?: "IN_RECEIPT" | "OUT_ISSUE" | "";
+  search?: string;
+  fromDate?: string;
+  toDate?: string;
+  page?: number;
+  pageSize?: number;
+}
+
+export interface WarehouseHistoryEntry {
+  transactionId: number;
+  createdAt: string;
+  txType: string;
+  txTypeLabel: string;
+  referenceCode: string;
+  poCode?: string | null;
+  materialId: number;
+  materialCode: string;
+  materialName: string;
+  unitOfMeasure: string;
+  quantity: number;
+  actorName?: string | null;
+}
+
+export interface WarehouseDailyHistoryGroup {
+  date: string;
+  totalReceiptsCount: number;
+  totalIssuesCount: number;
+  items: WarehouseHistoryEntry[];
+}
