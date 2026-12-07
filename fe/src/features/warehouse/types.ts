@@ -16,6 +16,7 @@ export interface OpenPurchaseOrder {
   supplierName: string;
   poStatus: string;
   issueDate: string;
+  earliestDeliveryDate?: string | null;
   expectedArrivalDate: string;
   lines: OpenPurchaseOrderLine[];
 }

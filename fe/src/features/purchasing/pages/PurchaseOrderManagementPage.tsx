@@ -258,8 +258,8 @@ export default function PurchaseOrderManagementPage() {
                   <th className="py-3.5 px-3 whitespace-nowrap">Nhóm vật tư</th>
                   <th className="py-3.5 px-3 min-w-[200px]">Tóm tắt hàng đặt</th>
                   <th className="py-3.5 px-3 whitespace-nowrap">Ngày phát hành</th>
-                  <th className="py-3.5 px-3 min-w-[170px]">Ngày giao dự kiến</th>
-                  <th className="py-3.5 px-3 whitespace-nowrap">Hạn chót</th>
+                  <th className="py-3.5 px-3 min-w-[170px]">Ngày giao sớm nhất</th>
+                  <th className="py-3.5 px-3 whitespace-nowrap">Ngày giao muộn nhất (Hạn chót)</th>
                   <th className="py-3.5 px-3 whitespace-nowrap">Trạng thái thực hiện</th>
                   <th className="py-3.5 px-4 text-right whitespace-nowrap">Thao tác</th>
                 </tr>
