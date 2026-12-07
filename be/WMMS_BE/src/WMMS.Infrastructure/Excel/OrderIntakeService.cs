@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using OfficeOpenXml;
+using WMMS.Application.Common.Models;
 using WMMS.Application.DTOs.Orders;
 using WMMS.Application.Interfaces.External;
 using WMMS.Application.Interfaces.Services;
@@ -140,6 +141,13 @@ public class OrderIntakeService : IOrderIntakeService
             customer = await _context.Customers
                 .AsNoTracking()
                 .FirstOrDefaultAsync(c => c.CustomerId == customerIdOverride.Value, cancellationToken);
+        }
+        else if (!string.IsNullOrWhiteSpace(detectedCustomerName))
+        {
+            var normalizedDetectedCustomer = detectedCustomerName.Trim().ToLower();
+            customer = await _context.Customers
+                .AsNoTracking()
+                .FirstOrDefaultAsync(c => c.CompanyName.ToLower() == normalizedDetectedCustomer, cancellationToken);
         }
 
         var validateRequest = new ValidateStagingGridRequestDto
@@ -343,18 +351,58 @@ public class OrderIntakeService : IOrderIntakeService
             validatedRows.Add(row);
         }
 
-        var canConfirm = validatedRows.Count > 0 && totalErrorCells == 0;
-        var summaryMsg = totalErrorCells == 0
-            ? $"Đã đọc thành công {validatedRows.Count} dòng sản phẩm ({matchedCatalogCount} sản phẩm có sẵn trong danh mục, {newProductCount} sản phẩm mới, 0 lỗi). Sẵn sàng xác nhận đơn hàng."
-            : $"Phát hiện {totalErrorCells} ô dữ liệu sai định dạng trên {invalidRowCount} dòng (được đánh dấu màu đỏ). Vui lòng kiểm tra và chỉnh sửa lại tệp Excel trước khi tải lên xác nhận.";
+        var trimmedPoNumber = string.IsNullOrWhiteSpace(request.PoNumber) ? string.Empty : request.PoNumber.Trim();
+        var trimmedCustomerName = string.IsNullOrWhiteSpace(request.CustomerName) ? string.Empty : request.CustomerName.Trim();
+        var resolvedCustomerId = request.CustomerId;
+
+        if (!resolvedCustomerId.HasValue && !string.IsNullOrWhiteSpace(trimmedCustomerName))
+        {
+            var customerNameLower = trimmedCustomerName.ToLower();
+            var existingCustomer = await _context.Customers
+                .AsNoTracking()
+                .FirstOrDefaultAsync(c => c.CompanyName.ToLower() == customerNameLower, cancellationToken);
+            if (existingCustomer is not null)
+            {
+                resolvedCustomerId = existingCustomer.CustomerId;
+                trimmedCustomerName = existingCustomer.CompanyName;
+            }
+        }
+
+        var missingHeaderFields = new List<string>();
+        if (string.IsNullOrWhiteSpace(trimmedPoNumber))
+        {
+            missingHeaderFields.Add("Mã đơn hàng (PO#)");
+        }
+        if (string.IsNullOrWhiteSpace(trimmedCustomerName))
+        {
+            missingHeaderFields.Add("Tên khách hàng");
+        }
+
+        var canConfirm = validatedRows.Count > 0 && totalErrorCells == 0 && missingHeaderFields.Count == 0;
+        string summaryMsg;
+        if (totalErrorCells > 0)
+        {
+            var missingSuffix = missingHeaderFields.Count > 0
+                ? $" Đồng thời tệp Excel đang thiếu: {string.Join(", ", missingHeaderFields)}."
+                : string.Empty;
+            summaryMsg = $"Phát hiện {totalErrorCells} ô dữ liệu sai định dạng trên {invalidRowCount} dòng (được đánh dấu màu đỏ). Vui lòng kiểm tra và chỉnh sửa trước khi xác nhận.{missingSuffix}";
+        }
+        else if (missingHeaderFields.Count > 0)
+        {
+            summaryMsg = $"Tệp Excel đang thiếu thông tin bắt buộc: {string.Join(", ", missingHeaderFields)}. Vui lòng kiểm tra và bổ sung trong tệp Excel trước khi tải lên xác nhận.";
+        }
+        else
+        {
+            summaryMsg = $"Đã đọc thành công {validatedRows.Count} dòng sản phẩm ({matchedCatalogCount} sản phẩm có sẵn trong danh mục, {newProductCount} sản phẩm mới, 0 lỗi) của khách hàng '{trimmedCustomerName}'. Sẵn sàng xác nhận đơn hàng.";
+        }
 
         return new StagingOrderGridResponseDto
         {
             FileName = string.IsNullOrWhiteSpace(request.FileName) ? string.Empty : request.FileName.Trim(),
             SheetName = "OrderDetails",
-            PoNumber = string.IsNullOrWhiteSpace(request.PoNumber) ? string.Empty : request.PoNumber.Trim(),
-            CustomerId = request.CustomerId,
-            CustomerName = string.IsNullOrWhiteSpace(request.CustomerName) ? string.Empty : request.CustomerName.Trim(),
+            PoNumber = trimmedPoNumber,
+            CustomerId = resolvedCustomerId,
+            CustomerName = trimmedCustomerName,
             TotalRows = validatedRows.Count,
             MatchedCatalogCount = matchedCatalogCount,
             NewProductCount = newProductCount,
@@ -592,11 +640,30 @@ public class OrderIntakeService : IOrderIntakeService
                 EntityName = $"Order Space #{spaceKey}",
                 EntityId = spaceKey,
                 BeforeState = "STAGING_RAW",
-                AfterState = $"NEWLY_RECEIVED ({afterSnapshot})",
+                AfterState = JsonSerializer.Serialize(new
+                {
+                    PoNumber = salesOrder.PoNumber,
+                    SpaceKey = orderSpace.SpaceKey,
+                    Customer = customer.CompanyName,
+                    LineItemsCount = validationResult.Rows.Count,
+                    TotalUnits = totalUnits,
+                    EtdDate = salesOrder.EtdDate.ToString("yyyy-MM-dd")
+                }),
                 Reason = $"Đã xác nhận đơn hàng và khởi tạo không gian đơn hàng cho {totalUnits} sản phẩm thuộc {validationResult.Rows.Count} mã hàng.",
                 IpAddress = ipAddress,
                 CreatedAt = now
             }, cancellationToken);
+
+            // Ghi vết chi tiết từng dòng sản phẩm Thêm / Sửa / Xóa so với file Excel gốc (GBR-05)
+            await AppendStagingDiffAuditLogsAsync(
+                request.OriginalRows,
+                validationResult.Rows,
+                salesOrder.PoNumber,
+                orderSpace.SpaceKey,
+                salesUserId,
+                ipAddress,
+                now,
+                cancellationToken);
 
             await _context.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
@@ -993,6 +1060,747 @@ public class OrderIntakeService : IOrderIntakeService
 
         await _context.SaveChangesAsync(cancellationToken);
         return await GetOrderSpaceDetailAsync(space.SpaceKey, false, cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public async Task<OrderSpaceDetailDto> AddOrderSpaceItemAsync(
+        string spaceIdOrKey,
+        UpsertOrderSpaceItemRequestDto dto,
+        long actorUserId,
+        string? ipAddress,
+        CancellationToken cancellationToken = default)
+    {
+        var (sku, desc, dims, lMm, wMm, hMm, finish, qty) = ValidateUpsertOrderItemDto(dto);
+        var space = await LoadOrderSpaceForItemMutationAsync(spaceIdOrKey, cancellationToken);
+        var order = space.CustomerOrder;
+
+        if (order.Status is OrderStatusEnum.COMPLETED or OrderStatusEnum.CANCELLED)
+        {
+            throw AppException.Conflict(
+                "Đơn hàng đã hoàn tất hoặc đã hủy nên không thể thêm sản phẩm mới.",
+                MessageCodes.Msg08DuplicateConflict);
+        }
+
+        var now = DateTime.UtcNow;
+        var product = await _context.Products
+            .FirstOrDefaultAsync(p => p.ProductSku.ToUpper() == sku, cancellationToken);
+
+        if (product is null)
+        {
+            product = new Product
+            {
+                ProductSku = sku,
+                ProductName = desc,
+                CategoryName = InferCategoryFromSku(sku),
+                DimensionsCm = dims,
+                WoodSpecies = "Gỗ sồi trắng Bắc Mỹ",
+                FinishColor = finish,
+                Status = "ACTIVE",
+                CreatedAt = now,
+                UpdatedAt = now
+            };
+            await _context.Products.AddAsync(product, cancellationToken);
+            await _context.SaveChangesAsync(cancellationToken);
+        }
+
+        var newItem = new OrderItem
+        {
+            OrderId = order.OrderId,
+            ProductId = product.ProductId,
+            OrderedQty = qty,
+            FscCertifiedReq = dto.FscCertifiedReq,
+            LengthMm = lMm,
+            WidthMm = wMm,
+            HeightMm = hMm,
+            Status = OrderItemStatusEnum.PENDING_BOM
+        };
+
+        await _context.OrderItems.AddAsync(newItem, cancellationToken);
+        order.OrderItems.Add(newItem);
+        RecalculateOrderTotalCbm(order);
+        order.UpdatedAt = now;
+
+        var afterObj = BuildOrderItemAuditSnapshot(order.PoNumber, space.SpaceKey, sku, desc, dims, finish, qty, order.EtdDate.ToString("yyyy-MM-dd"), dto.FscCertifiedReq);
+        await _context.AuditLogs.AddAsync(new AuditLog
+        {
+            UserId = actorUserId,
+            ActionType = AuditActionConstants.OrderItemAdded,
+            EntityName = nameof(OrderItem),
+            EntityId = space.SpaceKey,
+            BeforeState = null,
+            AfterState = JsonSerializer.Serialize(afterObj),
+            Reason = string.IsNullOrWhiteSpace(dto.Reason)
+                ? $"Thêm mới sản phẩm {sku} (SL: {qty}) vào đơn hàng {order.PoNumber}."
+                : dto.Reason.Trim(),
+            IpAddress = ipAddress,
+            CreatedAt = now
+        }, cancellationToken);
+
+        await _context.SaveChangesAsync(cancellationToken);
+        return await GetOrderSpaceDetailAsync(space.SpaceKey, false, cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public async Task<OrderSpaceDetailDto> UpdateOrderSpaceItemAsync(
+        string spaceIdOrKey,
+        long orderItemId,
+        UpsertOrderSpaceItemRequestDto dto,
+        long actorUserId,
+        string? ipAddress,
+        CancellationToken cancellationToken = default)
+    {
+        var (sku, desc, dims, lMm, wMm, hMm, finish, qty) = ValidateUpsertOrderItemDto(dto);
+        var space = await LoadOrderSpaceForItemMutationAsync(spaceIdOrKey, cancellationToken);
+        var order = space.CustomerOrder;
+
+        if (order.Status is OrderStatusEnum.COMPLETED or OrderStatusEnum.CANCELLED)
+        {
+            throw AppException.Conflict(
+                "Đơn hàng đã hoàn tất hoặc đã hủy nên không thể chỉnh sửa sản phẩm.",
+                MessageCodes.Msg08DuplicateConflict);
+        }
+
+        var item = order.OrderItems.FirstOrDefault(oi => oi.OrderItemId == orderItemId)
+            ?? throw AppException.NotFound($"Không tìm thấy dòng sản phẩm #{orderItemId} trong đơn hàng {order.PoNumber}.");
+
+        EnsureOrderItemEditableBeforeBomApproval(item);
+
+        var oldDims = item.LengthMm.HasValue && item.WidthMm.HasValue && item.HeightMm.HasValue
+            ? $"{item.LengthMm:0.##} x {item.WidthMm:0.##} x {item.HeightMm:0.##}"
+            : item.Product?.DimensionsCm ?? string.Empty;
+        var beforeObj = BuildOrderItemAuditSnapshot(
+            order.PoNumber,
+            space.SpaceKey,
+            item.Product?.ProductSku ?? string.Empty,
+            item.Product?.ProductName ?? string.Empty,
+            oldDims,
+            item.Product?.FinishColor ?? string.Empty,
+            item.OrderedQty,
+            order.EtdDate.ToString("yyyy-MM-dd"),
+            item.FscCertifiedReq);
+
+        var now = DateTime.UtcNow;
+        if (!string.Equals(item.Product?.ProductSku, sku, StringComparison.OrdinalIgnoreCase))
+        {
+            var targetProduct = await _context.Products
+                .FirstOrDefaultAsync(p => p.ProductSku.ToUpper() == sku, cancellationToken);
+            if (targetProduct is null)
+            {
+                targetProduct = new Product
+                {
+                    ProductSku = sku,
+                    ProductName = desc,
+                    CategoryName = InferCategoryFromSku(sku),
+                    DimensionsCm = dims,
+                    WoodSpecies = item.Product?.WoodSpecies ?? "Gỗ sồi trắng Bắc Mỹ",
+                    FinishColor = finish,
+                    Status = "ACTIVE",
+                    CreatedAt = now,
+                    UpdatedAt = now
+                };
+                await _context.Products.AddAsync(targetProduct, cancellationToken);
+                await _context.SaveChangesAsync(cancellationToken);
+            }
+            item.ProductId = targetProduct.ProductId;
+            item.Product = targetProduct;
+        }
+        else if (item.Product is not null)
+        {
+            item.Product.ProductName = desc;
+            item.Product.DimensionsCm = dims;
+            item.Product.FinishColor = finish;
+            item.Product.UpdatedAt = now;
+        }
+
+        item.OrderedQty = qty;
+        item.FscCertifiedReq = dto.FscCertifiedReq;
+        item.LengthMm = lMm;
+        item.WidthMm = wMm;
+        item.HeightMm = hMm;
+
+        RecalculateOrderTotalCbm(order);
+        order.UpdatedAt = now;
+
+        var afterObj = BuildOrderItemAuditSnapshot(order.PoNumber, space.SpaceKey, sku, desc, dims, finish, qty, order.EtdDate.ToString("yyyy-MM-dd"), dto.FscCertifiedReq);
+        await _context.AuditLogs.AddAsync(new AuditLog
+        {
+            UserId = actorUserId,
+            ActionType = AuditActionConstants.OrderItemUpdated,
+            EntityName = nameof(OrderItem),
+            EntityId = space.SpaceKey,
+            BeforeState = JsonSerializer.Serialize(beforeObj),
+            AfterState = JsonSerializer.Serialize(afterObj),
+            Reason = string.IsNullOrWhiteSpace(dto.Reason)
+                ? $"Cập nhật sản phẩm {sku} trong đơn hàng {order.PoNumber}."
+                : dto.Reason.Trim(),
+            IpAddress = ipAddress,
+            CreatedAt = now
+        }, cancellationToken);
+
+        await _context.SaveChangesAsync(cancellationToken);
+        return await GetOrderSpaceDetailAsync(space.SpaceKey, false, cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public async Task<OrderSpaceDetailDto> DeleteOrderSpaceItemAsync(
+        string spaceIdOrKey,
+        long orderItemId,
+        string? reason,
+        long actorUserId,
+        string? ipAddress,
+        CancellationToken cancellationToken = default)
+    {
+        var space = await LoadOrderSpaceForItemMutationAsync(spaceIdOrKey, cancellationToken);
+        var order = space.CustomerOrder;
+
+        if (order.Status is OrderStatusEnum.COMPLETED or OrderStatusEnum.CANCELLED)
+        {
+            throw AppException.Conflict(
+                "Đơn hàng đã hoàn tất hoặc đã hủy nên không thể xóa sản phẩm.",
+                MessageCodes.Msg08DuplicateConflict);
+        }
+
+        var item = order.OrderItems.FirstOrDefault(oi => oi.OrderItemId == orderItemId)
+            ?? throw AppException.NotFound($"Không tìm thấy dòng sản phẩm #{orderItemId} trong đơn hàng {order.PoNumber}.");
+
+        EnsureOrderItemEditableBeforeBomApproval(item);
+
+        if (order.OrderItems.Count <= 1)
+        {
+            throw new AppException(
+                "Đơn hàng phải có ít nhất 1 dòng sản phẩm, không thể xóa dòng cuối cùng.",
+                400,
+                MessageCodes.Msg13ValidationError);
+        }
+
+        var oldDims = item.LengthMm.HasValue && item.WidthMm.HasValue && item.HeightMm.HasValue
+            ? $"{item.LengthMm:0.##} x {item.WidthMm:0.##} x {item.HeightMm:0.##}"
+            : item.Product?.DimensionsCm ?? string.Empty;
+        var sku = item.Product?.ProductSku ?? string.Empty;
+        var desc = item.Product?.ProductName ?? string.Empty;
+        var beforeObj = BuildOrderItemAuditSnapshot(
+            order.PoNumber,
+            space.SpaceKey,
+            sku,
+            desc,
+            oldDims,
+            item.Product?.FinishColor ?? string.Empty,
+            item.OrderedQty,
+            order.EtdDate.ToString("yyyy-MM-dd"),
+            item.FscCertifiedReq);
+
+        // Nếu có BOM DRAFT chưa duyệt thì xóa cùng dòng sản phẩm
+        if (item.BomHeader != null)
+        {
+            _context.BomHeaders.Remove(item.BomHeader);
+        }
+
+        _context.OrderItems.Remove(item);
+        order.OrderItems.Remove(item);
+        RecalculateOrderTotalCbm(order);
+        var now = DateTime.UtcNow;
+        order.UpdatedAt = now;
+
+        await _context.AuditLogs.AddAsync(new AuditLog
+        {
+            UserId = actorUserId,
+            ActionType = AuditActionConstants.OrderItemRemoved,
+            EntityName = nameof(OrderItem),
+            EntityId = space.SpaceKey,
+            BeforeState = JsonSerializer.Serialize(beforeObj),
+            AfterState = null,
+            Reason = string.IsNullOrWhiteSpace(reason)
+                ? $"Xóa sản phẩm {sku} (SL: {item.OrderedQty}) khỏi đơn hàng {order.PoNumber}."
+                : reason.Trim(),
+            IpAddress = ipAddress,
+            CreatedAt = now
+        }, cancellationToken);
+
+        await _context.SaveChangesAsync(cancellationToken);
+        return await GetOrderSpaceDetailAsync(space.SpaceKey, false, cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public async Task<PagedResult<OrderChangeHistoryItemDto>> GetOrderChangeHistoryAsync(
+        OrderChangeHistoryFilterDto filter,
+        CancellationToken cancellationToken = default)
+    {
+        var pageNumber = Math.Max(1, filter.PageNumber);
+        var pageSize = Math.Clamp(filter.PageSize, 1, 100);
+
+        var allowedActions = new[]
+        {
+            AuditActionConstants.OrderStagingConfirmed,
+            AuditActionConstants.OrderItemAdded,
+            AuditActionConstants.OrderItemUpdated,
+            AuditActionConstants.OrderItemRemoved
+        };
+
+        var query = _context.AuditLogs
+            .AsNoTracking()
+            .Include(a => a.User)
+                .ThenInclude(u => u!.UserRoles)
+                    .ThenInclude(ur => ur.Role)
+            .Where(a => allowedActions.Contains(a.ActionType));
+
+        if (!string.IsNullOrWhiteSpace(filter.ActionType) &&
+            !filter.ActionType.Equals("ALL", StringComparison.OrdinalIgnoreCase))
+        {
+            var actionUpper = filter.ActionType.Trim().ToUpperInvariant();
+            query = query.Where(a => a.ActionType == actionUpper);
+        }
+
+        if (filter.FromDate.HasValue)
+        {
+            query = query.Where(a => a.CreatedAt >= filter.FromDate.Value);
+        }
+
+        if (filter.ToDate.HasValue)
+        {
+            var toExclusive = filter.ToDate.Value.TimeOfDay == TimeSpan.Zero
+                ? filter.ToDate.Value.Date.AddDays(1)
+                : filter.ToDate.Value;
+            query = query.Where(a => a.CreatedAt <= toExclusive);
+        }
+
+        if (!string.IsNullOrWhiteSpace(filter.SearchKeyword))
+        {
+            var kw = filter.SearchKeyword.Trim().ToLower();
+            query = query.Where(a =>
+                (a.EntityId != null && a.EntityId.ToLower().Contains(kw)) ||
+                (a.Reason != null && a.Reason.ToLower().Contains(kw)) ||
+                (a.BeforeState != null && a.BeforeState.ToLower().Contains(kw)) ||
+                (a.AfterState != null && a.AfterState.ToLower().Contains(kw)) ||
+                (a.User != null && (a.User.FullName.ToLower().Contains(kw) || a.User.Username.ToLower().Contains(kw))));
+        }
+
+        var totalCount = await query.CountAsync(cancellationToken);
+        var rawLogs = await query
+            .OrderByDescending(a => a.CreatedAt)
+            .ThenByDescending(a => a.LogId)
+            .Skip((pageNumber - 1) * pageSize)
+            .Take(pageSize)
+            .ToListAsync(cancellationToken);
+
+        var mapped = rawLogs.Select(MapAuditLogToOrderChangeHistory).ToList();
+
+        return new PagedResult<OrderChangeHistoryItemDto>
+        {
+            Items = mapped,
+            PageNumber = pageNumber,
+            PageSize = pageSize,
+            TotalCount = totalCount
+        };
+    }
+
+    private async Task<OrderSpace> LoadOrderSpaceForItemMutationAsync(string idOrKey, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(idOrKey))
+        {
+            throw new AppException("Vui lòng cung cấp mã định danh hoặc mã không gian đơn hàng.", 400, MessageCodes.Msg01RequiredField);
+        }
+
+        var trimmed = idOrKey.Trim();
+        var query = _context.OrderSpaces
+            .Include(s => s.CustomerOrder)
+                .ThenInclude(o => o.OrderItems)
+                    .ThenInclude(oi => oi.Product)
+            .Include(s => s.CustomerOrder)
+                .ThenInclude(o => o.OrderItems)
+                    .ThenInclude(oi => oi.BomHeader)
+            .Include(s => s.CustomerOrder)
+                .ThenInclude(o => o.OrderItems)
+                    .ThenInclude(oi => oi.MaterialAllocations)
+            .Include(s => s.CustomerOrder)
+                .ThenInclude(o => o.OrderItems)
+                    .ThenInclude(oi => oi.ProductionBatches)
+            .AsQueryable();
+
+        OrderSpace? space = null;
+        if (long.TryParse(trimmed, out var numericId))
+        {
+            space = await query.FirstOrDefaultAsync(s => s.SpaceId == numericId || s.OrderId == numericId, cancellationToken);
+        }
+
+        if (space is null)
+        {
+            var upperKey = trimmed.ToUpperInvariant();
+            space = await query.FirstOrDefaultAsync(
+                s => s.SpaceKey.ToUpper() == upperKey || s.CustomerOrder.PoNumber.ToUpper() == upperKey,
+                cancellationToken);
+        }
+
+        return space ?? throw AppException.NotFound($"Không tìm thấy không gian đơn hàng '{idOrKey}'.");
+    }
+
+    private static void EnsureOrderItemEditableBeforeBomApproval(OrderItem item)
+    {
+        var isBomApprovedOrWaiting = item.BomHeader?.BomStatus is
+            BomStatusEnum.READY_FOR_PRODUCTION or
+            BomStatusEnum.APPROVED or
+            BomStatusEnum.WAITING_FOR_MATERIALS;
+
+        var isItemLockedStatus = item.Status is
+            OrderItemStatusEnum.READY_PROD or
+            OrderItemStatusEnum.WAITING_MAT or
+            OrderItemStatusEnum.IN_PROD or
+            OrderItemStatusEnum.DONE;
+
+        var hasActiveAllocations = item.MaterialAllocations.Any(a => a.AllocationStatus != AllocationStatusEnum.RELEASED);
+        var hasProductionBatches = item.ProductionBatches.Any();
+
+        if (isBomApprovedOrWaiting || isItemLockedStatus || hasActiveAllocations || hasProductionBatches)
+        {
+            throw AppException.Conflict(
+                $"Không thể chỉnh sửa hoặc xóa sản phẩm '{item.Product?.ProductSku ?? $"#{item.OrderItemId}"}' vì định mức BOM đã được phê duyệt hoặc đã đưa vào phân bổ/sản xuất.",
+                MessageCodes.Msg08DuplicateConflict);
+        }
+    }
+
+    private static (string Sku, string Desc, string Dims, decimal LMm, decimal WMm, decimal HMm, string Finish, int Qty)
+        ValidateUpsertOrderItemDto(UpsertOrderSpaceItemRequestDto dto)
+    {
+        if (dto is null)
+        {
+            throw new AppException("Dữ liệu sản phẩm không được để trống.", 400, MessageCodes.Msg01RequiredField);
+        }
+
+        if (string.IsNullOrWhiteSpace(dto.ProductSku))
+        {
+            throw new AppException("Mã sản phẩm (SKU) không được để trống.", 400, MessageCodes.Msg01RequiredField);
+        }
+
+        if (string.IsNullOrWhiteSpace(dto.ProductDescription))
+        {
+            throw new AppException("Tên / mô tả sản phẩm không được để trống.", 400, MessageCodes.Msg01RequiredField);
+        }
+
+        if (string.IsNullOrWhiteSpace(dto.DimensionsMm))
+        {
+            throw new AppException("Quy cách kích thước (Dài x Rộng x Cao mm) không được để trống.", 400, MessageCodes.Msg01RequiredField);
+        }
+
+        var normalizedDim = ExcelOrderParser.NormalizeRawDimensionString(dto.DimensionsMm);
+        var match = DimensionRegex.Match(normalizedDim);
+        if (!match.Success)
+        {
+            throw new AppException("Sai định dạng kích thước. Vui lòng nhập theo mẫu: Dài x Rộng x Cao (ví dụ: 450 x 520 x 850).", 400, MessageCodes.Msg13ValidationError);
+        }
+
+        var l = decimal.Parse(match.Groups["L"].Value, CultureInfo.InvariantCulture);
+        var w = decimal.Parse(match.Groups["W"].Value, CultureInfo.InvariantCulture);
+        var h = decimal.Parse(match.Groups["H"].Value, CultureInfo.InvariantCulture);
+        if (l <= 0 || w <= 0 || h <= 0)
+        {
+            throw new AppException("Các thông số kích thước Dài, Rộng, Cao phải lớn hơn 0.", 400, MessageCodes.Msg13ValidationError);
+        }
+
+        if (string.IsNullOrWhiteSpace(dto.FinishColor))
+        {
+            throw new AppException("Vui lòng nhập màu sơn hoặc quy cách hoàn thiện bề mặt.", 400, MessageCodes.Msg01RequiredField);
+        }
+
+        if (dto.OrderedQty <= 0)
+        {
+            throw new AppException("Số lượng đặt hàng phải lớn hơn 0.", 400, MessageCodes.Msg13ValidationError);
+        }
+
+        return (
+            dto.ProductSku.Trim().ToUpperInvariant(),
+            dto.ProductDescription.Trim(),
+            $"{l:0.##} x {w:0.##} x {h:0.##}",
+            l,
+            w,
+            h,
+            dto.FinishColor.Trim(),
+            dto.OrderedQty);
+    }
+
+    private static void RecalculateOrderTotalCbm(CustomerOrder order)
+    {
+        decimal totalCbm = 0m;
+        foreach (var oi in order.OrderItems)
+        {
+            var lMm = oi.LengthMm ?? 500m;
+            var wMm = oi.WidthMm ?? 500m;
+            var hMm = oi.HeightMm ?? 800m;
+            var unitCbm = Math.Round((lMm * wMm * hMm) / 1_000_000_000m, 4);
+            totalCbm += unitCbm * oi.OrderedQty;
+        }
+        order.TotalCbm = Math.Round(totalCbm, 4);
+    }
+
+    private async Task AppendStagingDiffAuditLogsAsync(
+        List<StagingOrderRowDto>? originalRows,
+        List<StagingOrderRowDto> finalRows,
+        string poNumber,
+        string spaceKey,
+        long actorUserId,
+        string? ipAddress,
+        DateTime now,
+        CancellationToken cancellationToken)
+    {
+        if (originalRows is null || originalRows.Count == 0)
+        {
+            return;
+        }
+
+        var origMap = new Dictionary<string, StagingOrderRowDto>(StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < originalRows.Count; i++)
+        {
+            var orig = originalRows[i];
+            var key = !string.IsNullOrWhiteSpace(orig.SourceRowKey) ? orig.SourceRowKey.Trim() : $"ROW-{orig.RowNumber}";
+            origMap[key] = orig;
+        }
+
+        var matchedOrigKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var finalRow in finalRows)
+        {
+            var key = !string.IsNullOrWhiteSpace(finalRow.SourceRowKey) ? finalRow.SourceRowKey.Trim() : null;
+            if (key != null && origMap.TryGetValue(key, out var origRow))
+            {
+                matchedOrigKeys.Add(key);
+                var beforeObj = BuildOrderItemAuditSnapshot(
+                    poNumber, spaceKey, origRow.ProductSku, origRow.ProductDescription, origRow.DimensionsMm,
+                    origRow.FinishColor, origRow.OrderQty, origRow.TargetEtd, origRow.FscRequired);
+                var afterObj = BuildOrderItemAuditSnapshot(
+                    poNumber, spaceKey, finalRow.ProductSku, finalRow.ProductDescription, finalRow.DimensionsMm,
+                    finalRow.FinishColor, finalRow.OrderQty, finalRow.TargetEtd, finalRow.FscRequired);
+
+                var diffs = ComputeSnapshotFieldDiffs(
+                    JsonSerializer.Serialize(beforeObj),
+                    JsonSerializer.Serialize(afterObj));
+                if (diffs.Count > 0)
+                {
+                    await _context.AuditLogs.AddAsync(new AuditLog
+                    {
+                        UserId = actorUserId,
+                        ActionType = AuditActionConstants.OrderItemUpdated,
+                        EntityName = nameof(OrderItem),
+                        EntityId = spaceKey,
+                        BeforeState = JsonSerializer.Serialize(beforeObj),
+                        AfterState = JsonSerializer.Serialize(afterObj),
+                        Reason = $"Chỉnh sửa sản phẩm {finalRow.ProductSku} trước khi tạo không gian đơn hàng {spaceKey}.",
+                        IpAddress = ipAddress,
+                        CreatedAt = now
+                    }, cancellationToken);
+                }
+            }
+            else
+            {
+                var afterObj = BuildOrderItemAuditSnapshot(
+                    poNumber, spaceKey, finalRow.ProductSku, finalRow.ProductDescription, finalRow.DimensionsMm,
+                    finalRow.FinishColor, finalRow.OrderQty, finalRow.TargetEtd, finalRow.FscRequired);
+                await _context.AuditLogs.AddAsync(new AuditLog
+                {
+                    UserId = actorUserId,
+                    ActionType = AuditActionConstants.OrderItemAdded,
+                    EntityName = nameof(OrderItem),
+                    EntityId = spaceKey,
+                    BeforeState = null,
+                    AfterState = JsonSerializer.Serialize(afterObj),
+                    Reason = $"Thêm mới sản phẩm {finalRow.ProductSku} (SL: {finalRow.OrderQty}) trước khi tạo không gian đơn hàng {spaceKey}.",
+                    IpAddress = ipAddress,
+                    CreatedAt = now
+                }, cancellationToken);
+            }
+        }
+
+        foreach (var (origKey, origRow) in origMap)
+        {
+            if (matchedOrigKeys.Contains(origKey))
+            {
+                continue;
+            }
+
+            var beforeObj = BuildOrderItemAuditSnapshot(
+                poNumber, spaceKey, origRow.ProductSku, origRow.ProductDescription, origRow.DimensionsMm,
+                origRow.FinishColor, origRow.OrderQty, origRow.TargetEtd, origRow.FscRequired);
+            await _context.AuditLogs.AddAsync(new AuditLog
+            {
+                UserId = actorUserId,
+                ActionType = AuditActionConstants.OrderItemRemoved,
+                EntityName = nameof(OrderItem),
+                EntityId = spaceKey,
+                BeforeState = JsonSerializer.Serialize(beforeObj),
+                AfterState = null,
+                Reason = $"Xóa sản phẩm {origRow.ProductSku} (SL: {origRow.OrderQty}) khỏi đơn hàng trước khi tạo không gian {spaceKey}.",
+                IpAddress = ipAddress,
+                CreatedAt = now
+            }, cancellationToken);
+        }
+    }
+
+    private static object BuildOrderItemAuditSnapshot(
+        string poNumber,
+        string spaceKey,
+        string sku,
+        string productName,
+        string dimensionsMm,
+        string finishColor,
+        int orderedQty,
+        string targetEtd,
+        bool fscRequired) => new
+        {
+            PoNumber = poNumber?.Trim() ?? string.Empty,
+            SpaceKey = spaceKey?.Trim() ?? string.Empty,
+            ProductSku = sku?.Trim().ToUpperInvariant() ?? string.Empty,
+            ProductName = productName?.Trim() ?? string.Empty,
+            DimensionsMm = dimensionsMm?.Trim() ?? string.Empty,
+            FinishColor = finishColor?.Trim() ?? string.Empty,
+            OrderedQty = orderedQty,
+            TargetEtd = targetEtd?.Trim() ?? string.Empty,
+            FscRequired = fscRequired
+        };
+
+    private static OrderChangeHistoryItemDto MapAuditLogToOrderChangeHistory(AuditLog log)
+    {
+        var beforeDict = TryExtractJsonProps(log.BeforeState);
+        var afterDict = TryExtractJsonProps(log.AfterState);
+
+        var poNumber = afterDict.GetValueOrDefault("PoNumber") ?? beforeDict.GetValueOrDefault("PoNumber") ?? string.Empty;
+        var spaceKey = afterDict.GetValueOrDefault("SpaceKey") ?? beforeDict.GetValueOrDefault("SpaceKey") ?? log.EntityId ?? string.Empty;
+        var sku = afterDict.GetValueOrDefault("ProductSku") ?? beforeDict.GetValueOrDefault("ProductSku");
+        var productName = afterDict.GetValueOrDefault("ProductName") ?? beforeDict.GetValueOrDefault("ProductName");
+
+        var fieldChanges = log.ActionType switch
+        {
+            AuditActionConstants.OrderItemUpdated => ComputeSnapshotFieldDiffs(log.BeforeState, log.AfterState),
+            AuditActionConstants.OrderItemAdded => BuildSingleSideFieldList(afterDict, isBefore: false),
+            AuditActionConstants.OrderItemRemoved => BuildSingleSideFieldList(beforeDict, isBefore: true),
+            _ => new List<OrderChangeFieldDiffDto>()
+        };
+
+        var actionLabel = log.ActionType switch
+        {
+            AuditActionConstants.OrderStagingConfirmed => "Khởi tạo Order Space",
+            AuditActionConstants.OrderItemAdded => "Thêm sản phẩm",
+            AuditActionConstants.OrderItemUpdated => "Sửa sản phẩm",
+            AuditActionConstants.OrderItemRemoved => "Xóa sản phẩm",
+            _ => log.ActionType
+        };
+
+        var primaryRole = log.User?.UserRoles
+            .OrderBy(ur => ur.RoleId)
+            .Select(ur => ur.Role.RoleCode)
+            .FirstOrDefault() ?? string.Empty;
+
+        return new OrderChangeHistoryItemDto
+        {
+            LogId = log.LogId,
+            CreatedAt = log.CreatedAt,
+            ActionType = log.ActionType,
+            ActionLabel = actionLabel,
+            PoNumber = poNumber,
+            SpaceKey = spaceKey,
+            ActorName = log.User?.FullName ?? log.User?.Username ?? "Hệ thống",
+            ActorRole = primaryRole,
+            ProductSku = sku,
+            ProductName = productName,
+            Summary = log.Reason ?? actionLabel,
+            FieldChanges = fieldChanges,
+            BeforeStateRaw = log.BeforeState,
+            AfterStateRaw = log.AfterState
+        };
+    }
+
+    private static readonly (string Key, string Label)[] TrackedItemFields =
+    {
+        ("ProductSku", "Mã SKU"),
+        ("ProductName", "Tên sản phẩm"),
+        ("DimensionsMm", "Kích thước (mm)"),
+        ("FinishColor", "Màu / Hoàn thiện"),
+        ("OrderedQty", "Số lượng"),
+        ("TargetEtd", "Ngày ETD"),
+        ("FscRequired", "Chứng chỉ FSC")
+    };
+
+    private static List<OrderChangeFieldDiffDto> ComputeSnapshotFieldDiffs(string? beforeJson, string? afterJson)
+    {
+        var before = TryExtractJsonProps(beforeJson);
+        var after = TryExtractJsonProps(afterJson);
+        var diffs = new List<OrderChangeFieldDiffDto>();
+
+        foreach (var (key, label) in TrackedItemFields)
+        {
+            var oldVal = FormatSnapshotValue(key, before.GetValueOrDefault(key));
+            var newVal = FormatSnapshotValue(key, after.GetValueOrDefault(key));
+            if (!string.Equals(oldVal, newVal, StringComparison.OrdinalIgnoreCase))
+            {
+                diffs.Add(new OrderChangeFieldDiffDto
+                {
+                    FieldName = key,
+                    FieldLabel = label,
+                    OldValue = oldVal,
+                    NewValue = newVal
+                });
+            }
+        }
+        return diffs;
+    }
+
+    private static List<OrderChangeFieldDiffDto> BuildSingleSideFieldList(Dictionary<string, string?> dict, bool isBefore)
+    {
+        var list = new List<OrderChangeFieldDiffDto>();
+        foreach (var (key, label) in TrackedItemFields)
+        {
+            if (!dict.TryGetValue(key, out var raw) || string.IsNullOrWhiteSpace(raw)) continue;
+            var formatted = FormatSnapshotValue(key, raw);
+            list.Add(new OrderChangeFieldDiffDto
+            {
+                FieldName = key,
+                FieldLabel = label,
+                OldValue = isBefore ? formatted : null,
+                NewValue = isBefore ? null : formatted
+            });
+        }
+        return list;
+    }
+
+    private static string? FormatSnapshotValue(string key, string? raw)
+    {
+        if (raw is null) return null;
+        if (key == "FscRequired")
+        {
+            return raw.Equals("true", StringComparison.OrdinalIgnoreCase) ? "FSC 100%" : "Không";
+        }
+        return raw;
+    }
+
+    private static Dictionary<string, string?> TryExtractJsonProps(string? raw)
+    {
+        var dict = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        if (string.IsNullOrWhiteSpace(raw)) return dict;
+
+        var trimmed = raw.Trim();
+        var startIdx = trimmed.IndexOf('{');
+        var endIdx = trimmed.LastIndexOf('}');
+        if (startIdx < 0 || endIdx <= startIdx) return dict;
+
+        try
+        {
+            using var doc = JsonDocument.Parse(trimmed[startIdx..(endIdx + 1)]);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) return dict;
+            foreach (var prop in doc.RootElement.EnumerateObject())
+            {
+                dict[prop.Name] = prop.Value.ValueKind switch
+                {
+                    JsonValueKind.String => prop.Value.GetString(),
+                    JsonValueKind.Number => prop.Value.GetRawText(),
+                    JsonValueKind.True => "true",
+                    JsonValueKind.False => "false",
+                    JsonValueKind.Null => null,
+                    _ => prop.Value.GetRawText()
+                };
+            }
+        }
+        catch
+        {
+            // Bỏ qua nếu dữ liệu audit cũ không phải JSON chuẩn
+        }
+
+        return dict;
     }
 
     private static SalesOrderListItemDto MapToSalesOrderListItem(CustomerOrder order, DateTime today)

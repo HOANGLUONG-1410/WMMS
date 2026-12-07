@@ -20,6 +20,7 @@ import SystemAuditLogPage from "../features/audit-logs/pages/SystemAuditLogPage"
 import SalesOrderListPage from "../features/orders/pages/SalesOrderListPage";
 import StagingGridPage from "../features/staging/pages/StagingGridPage";
 import OrderSpaceDetailPage from "../features/orders/pages/OrderSpaceDetailPage";
+import OrderChangeHistoryPage from "../features/orders/pages/OrderChangeHistoryPage";
 import CatalogPage from "../features/catalog/pages/CatalogPage";
 import BomBuilderPage from "../features/bom/pages/BomBuilderPage";
 import PurchaseOrderManagementPage from "../features/purchasing/pages/PurchaseOrderManagementPage";
@@ -33,7 +34,6 @@ import ProductionProcessPage from "../features/production/pages/ProductionProces
 import ExecutiveDashboardPage from "../features/dashboard/pages/ExecutiveDashboardPage";
 import AnalyticsReportsPage from "../features/analytics/pages/AnalyticsReportsPage";
 import ReplacementApprovalPage from "../features/production/pages/ReplacementApprovalPage";
-import CustomerManagementPage from "../features/customers/pages/CustomerManagementPage";
 
 function RootLayout() {
   const navigate = useNavigate();
@@ -149,7 +149,7 @@ export const router = createBrowserRouter([
         element: <ProtectedRoute allowedRoles={[ROLES.SALES, ROLES.OWNER]} />,
         children: [
           { path: "/orders/staging", element: <StagingGridPage /> },
-          { path: "/customers", element: <CustomerManagementPage /> },
+          { path: "/orders/history", element: <OrderChangeHistoryPage /> },
         ],
       },
       {

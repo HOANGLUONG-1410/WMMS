@@ -265,6 +265,7 @@ export default function WmmsSidebar({
 
   const isInOrderSpace = location.pathname.startsWith("/orders/spaces");
   const isInStagingPage = location.pathname.startsWith("/orders/staging");
+  const isInOrderHistoryPage = location.pathname.startsWith("/orders/history");
   const isInBomPage = location.pathname.startsWith("/bom");
   const isInReconciliation = location.pathname.startsWith("/inventory/reconciliation");
   const isInProductionPage =
@@ -451,6 +452,11 @@ export default function WmmsSidebar({
       label: "Đơn hàng mới",
       path: "/orders/staging",
     });
+    orderChildren.push({
+      icon: Icons.audit,
+      label: "Lịch sử thay đổi",
+      path: "/orders/history",
+    });
     if (orderSpaceChildItem) {
       orderChildren.push({ ...orderSpaceChildItem, dynamicOpen: true });
     } else if (closingSpaceSnap && closingSpaceSnap.role === activeRole) {
@@ -504,14 +510,14 @@ export default function WmmsSidebar({
     setClosingWarehouseIssueSnap(null);
   }, [activeRole]);
 
-  // Tự động mở lại nhánh "Danh sách đơn hàng" mỗi khi đi vào ngữ cảnh Space hoặc Đơn hàng mới
+  // Tự động mở lại nhánh "Danh sách đơn hàng" mỗi khi đi vào ngữ cảnh Space, Đơn hàng mới hoặc Lịch sử thay đổi
   useEffect(() => {
-    if (isSpaceContextActive || isInStagingPage) {
+    if (isSpaceContextActive || isInStagingPage || isInOrderHistoryPage) {
       setCollapsedMap((prev) =>
         prev["/orders"] ? { ...prev, "/orders": false } : prev,
       );
     }
-  }, [isSpaceContextActive, isInStagingPage, displaySpaceKey]);
+  }, [isSpaceContextActive, isInStagingPage, isInOrderHistoryPage, displaySpaceKey]);
 
   // Tự động mở lại nhánh "Xuất kho & bàn giao" khi đi vào chi tiết xuất kho của đơn hàng
   useEffect(() => {
@@ -564,7 +570,6 @@ export default function WmmsSidebar({
                 path: "/orders",
                 children: effectiveOrderChildren,
               },
-              { icon: Icons.users, label: "Quản lý khách hàng", path: "/customers" },
             ],
           },
           {
@@ -602,7 +607,6 @@ export default function WmmsSidebar({
                 path: "/orders",
                 children: effectiveOrderChildren,
               },
-              { icon: Icons.users, label: "Quản lý khách hàng", path: "/customers" },
             ],
           },
         ];

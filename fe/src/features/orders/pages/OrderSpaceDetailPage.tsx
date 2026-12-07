@@ -11,6 +11,7 @@ import { useSession } from '../../auth/store/SessionContext';
 import { bomStatusLabel, lifecycleStatusLabel } from '../../../lib/statusLabels';
 import { formatDateDdMmYyyy } from '../../../lib/dateFormat';
 import { productionApi } from '../../production/api/productionApi';
+import { orderChangeApi } from '../api/orderChangeApi';
 import { useOrderSpaceDetail } from '../hooks/useOrderSpaceDetail';
 import type { OrderSpaceLineItemForBom } from '../../bom/types';
 
@@ -73,21 +74,20 @@ export default function OrderSpaceDetailPage() {
 
   const activeKey = spaceKey || currentSpaceKey || orderSpaces[0]?.spaceKey || '';
 
-  // Quyền người dùng (SALES chỉ xem thông tin đơn hàng & tiến độ, không truy cập BOM hay Đối chiếu tồn kho MRP)
+  // Quyền người dùng (chỉ SALES & OWNER được CUD sản phẩm trước khi duyệt BOM; gỡ ADMIN khỏi nghiệp vụ)
   const activeRole = currentUser?.activeRole || 'OWNER';
-  const canViewCustomer = ['OWNER', 'ADMIN', 'SALES'].includes(activeRole);
+  const canViewCustomer = ['OWNER', 'SALES'].includes(activeRole);
   const isSales = activeRole === 'SALES';
-  const canReleaseBatches = ['OWNER', 'ADMIN', 'LEADER'].includes(activeRole);
-  const canAccessBom = ['OWNER', 'PLANNER', 'ADMIN'].includes(activeRole);
+  const canEditOrderItemsRole = ['OWNER', 'SALES'].includes(activeRole);
+  const canReleaseBatches = ['OWNER', 'LEADER'].includes(activeRole);
+  const canAccessBom = ['OWNER', 'PLANNER'].includes(activeRole);
   const canAccessReconciliation = [
     'OWNER',
     'PLANNER',
     'PURCHASING',
     'WAREHOUSE',
-    'ADMIN',
   ].includes(activeRole);
   const canAccessProductionProgress = [
-    'ADMIN',
     'OWNER',
     'PLANNER',
     'LEADER',
@@ -118,6 +118,24 @@ export default function OrderSpaceDetailPage() {
     total: number;
     currentProductName: string;
   } | null>(null);
+
+  // Modal CUD dòng sản phẩm trong Order Space trước khi duyệt BOM (chỉ SALES & OWNER)
+  const [itemModalMode, setItemModalMode] = useState<'create' | 'edit' | null>(null);
+  const [editingOrderItem, setEditingOrderItem] = useState<OrderSpaceLineItemForBom | null>(null);
+  const [itemForm, setItemForm] = useState({
+    productSku: '',
+    productDescription: '',
+    dimensionsMm: '',
+    finishColor: '',
+    orderedQty: '',
+    fscCertifiedReq: true,
+    reason: '',
+  });
+  const [itemFormError, setItemFormError] = useState<string | null>(null);
+  const [isSavingItem, setIsSavingItem] = useState(false);
+  const [deleteItemTarget, setDeleteItemTarget] = useState<OrderSpaceLineItemForBom | null>(null);
+  const [deleteReason, setDeleteReason] = useState('');
+  const [isDeletingItem, setIsDeletingItem] = useState(false);
 
   const fallbackSpace = orderSpaces.find((s) => s.spaceKey === activeKey);
   const lineItems = spaceDetail?.lineItems || [];
@@ -179,6 +197,117 @@ export default function OrderSpaceDetailPage() {
     ).toUpperCase();
     return status === 'CANCELLED' || status === 'COMPLETED' || status.includes('HỦY') || status.includes('HOÀN TẤT');
   }, [spaceDetail?.orderStatus, spaceDetail?.lifecycleStatusBadge, fallbackSpace?.lifecycleStatusBadge]);
+
+  const canManageOrderItems = canEditOrderItemsRole && !isOrderClosed;
+
+  const isOrderItemEditableBeforeBom = (item: OrderSpaceLineItemForBom, batchesCount: number) => {
+    const bomStatus = (item.bomLifecycleBadge || '').toUpperCase();
+    const itemStatus = (item.itemStatus || '').toUpperCase();
+    const lockedBomStatuses = ['READY_FOR_PRODUCTION', 'APPROVED', 'WAITING_FOR_MATERIALS'];
+    const lockedItemStatuses = ['READY_PROD', 'WAITING_MAT', 'IN_PROD', 'DONE'];
+    return !lockedBomStatuses.includes(bomStatus) && !lockedItemStatuses.includes(itemStatus) && batchesCount === 0;
+  };
+
+  const openAddItemModal = () => {
+    setEditingOrderItem(null);
+    setItemForm({
+      productSku: '',
+      productDescription: '',
+      dimensionsMm: '',
+      finishColor: '',
+      orderedQty: '',
+      fscCertifiedReq: true,
+      reason: '',
+    });
+    setItemFormError(null);
+    setItemModalMode('create');
+  };
+
+  const openEditItemModal = (item: OrderSpaceLineItemForBom) => {
+    setEditingOrderItem(item);
+    setItemForm({
+      productSku: item.productSku || '',
+      productDescription: item.productName || '',
+      dimensionsMm: (item.dimensionsSpec || '').replace(/\s*mm\s*$/i, '').trim(),
+      finishColor: item.finishSpec || '',
+      orderedQty: String(item.orderedQty ?? ''),
+      fscCertifiedReq: Boolean(item.fscCertifiedReq),
+      reason: '',
+    });
+    setItemFormError(null);
+    setItemModalMode('edit');
+  };
+
+  const refreshAfterOrderItemMutation = async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['order-space-detail'] }),
+      queryClient.invalidateQueries({ queryKey: ['sales-orders'] }),
+      queryClient.invalidateQueries({ queryKey: ['order-change-history'] }),
+    ]);
+  };
+
+  const handleSubmitOrderItemModal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setItemFormError(null);
+
+    const qty = Number(itemForm.orderedQty);
+    if (!itemForm.productSku.trim() || !itemForm.productDescription.trim() || !itemForm.dimensionsMm.trim() || !itemForm.finishColor.trim()) {
+      setItemFormError('Vui lòng nhập đầy đủ Mã SKU, Tên sản phẩm, Kích thước và Quy cách hoàn thiện.');
+      return;
+    }
+    if (!Number.isInteger(qty) || qty <= 0) {
+      setItemFormError('Số lượng đặt hàng phải là số nguyên lớn hơn 0.');
+      return;
+    }
+
+    setIsSavingItem(true);
+    try {
+      const payload = {
+        productSku: itemForm.productSku.trim().toUpperCase(),
+        productDescription: itemForm.productDescription.trim(),
+        dimensionsMm: itemForm.dimensionsMm.trim(),
+        finishColor: itemForm.finishColor.trim(),
+        orderedQty: qty,
+        fscCertifiedReq: itemForm.fscCertifiedReq,
+        reason: itemForm.reason.trim() || null,
+      };
+
+      if (itemModalMode === 'create') {
+        const res = await orderChangeApi.addItem(activeKey, payload);
+        toast.success(res.message || 'Đã thêm sản phẩm vào đơn hàng.');
+      } else if (itemModalMode === 'edit' && editingOrderItem) {
+        const res = await orderChangeApi.updateItem(activeKey, editingOrderItem.orderItemId, payload);
+        toast.success(res.message || 'Đã cập nhật dòng sản phẩm.');
+      }
+
+      setItemModalMode(null);
+      setEditingOrderItem(null);
+      await refreshAfterOrderItemMutation();
+    } catch (err: unknown) {
+      const msg = err instanceof ApiError ? err.message : (err as Error)?.message || 'Không thể lưu dòng sản phẩm.';
+      setItemFormError(msg);
+      toast.error(msg);
+    } finally {
+      setIsSavingItem(false);
+    }
+  };
+
+  const handleConfirmDeleteOrderItem = async () => {
+    if (!deleteItemTarget) return;
+    setIsDeletingItem(true);
+    try {
+      const res = await orderChangeApi.deleteItem(activeKey, deleteItemTarget.orderItemId, deleteReason);
+      toast.success(res.message || 'Đã xóa dòng sản phẩm khỏi đơn hàng.');
+      setDeleteItemTarget(null);
+      setDeleteReason('');
+      await refreshAfterOrderItemMutation();
+    } catch (err: unknown) {
+      const msg = err instanceof ApiError ? err.message : (err as Error)?.message || 'Không thể xóa dòng sản phẩm.';
+      toast.error(msg);
+    } finally {
+      setIsDeletingItem(false);
+    }
+  };
 
   // Danh sách các mục đủ điều kiện để phát hành hàng loạt
   const eligibleBulkItems = useMemo(() => {
@@ -618,6 +747,18 @@ export default function OrderSpaceDetailPage() {
                 )}
               </div>
             </div>
+            {canManageOrderItems && (
+              <button
+                type="button"
+                onClick={openAddItemModal}
+                className="px-3.5 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-xs transition inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth={2.5} viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" />
+                </svg>
+                <span>Thêm sản phẩm</span>
+              </button>
+            )}
           </div>
 
           <div className="overflow-x-auto bg-white">
@@ -633,23 +774,23 @@ export default function OrderSpaceDetailPage() {
                   )}
                   <th className="py-3.5 px-3 min-w-[145px]">Bản vẽ kỹ thuật</th>
                   {!isSales && (
-                    <>
-                      <th className="py-3.5 px-3 min-w-[140px]">Trạng thái BOM</th>
-                      <th className="py-3.5 px-4 text-right min-w-[175px]">Thao tác</th>
-                    </>
+                    <th className="py-3.5 px-3 min-w-[140px]">Trạng thái BOM</th>
+                  )}
+                  {(!isSales || canManageOrderItems) && (
+                    <th className="py-3.5 px-4 text-right min-w-[175px]">Thao tác</th>
                   )}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 text-sm bg-white">
                 {isLoading ? (
                   <tr>
-                    <td colSpan={isSales ? 5 : 8} className="py-10 px-6 text-center text-slate-500">
+                    <td colSpan={isSales ? (canManageOrderItems ? 6 : 5) : 8} className="py-10 px-6 text-center text-slate-500">
                       Đang tải danh sách sản phẩm trong Không gian đơn hàng...
                     </td>
                   </tr>
                 ) : lineItems.length === 0 ? (
                   <tr>
-                    <td colSpan={isSales ? 5 : 8} className="py-10 px-6 text-center text-rose-600 font-semibold">
+                    <td colSpan={isSales ? (canManageOrderItems ? 6 : 5) : 8} className="py-10 px-6 text-center text-rose-600 font-semibold">
                       Lỗi: Không tìm thấy dữ liệu sản phẩm nào trong Không gian đơn hàng này.
                     </td>
                   </tr>
@@ -777,51 +918,87 @@ export default function OrderSpaceDetailPage() {
                           })()}
                         </td>
                         {!isSales && (
-                          <>
-                            <td className="py-4 px-3 whitespace-nowrap">
-                              <span
-                                className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-bold uppercase rounded-full border whitespace-nowrap ${badgeStyle.badge}`}
-                              >
-                                <span className={`w-1.5 h-1.5 rounded-full ${badgeStyle.dot}`} />
-                                {(item as { bomLifecycleLabel?: string; itemStatusLabel?: string }).bomLifecycleLabel ||
-                                  (item as { itemStatusLabel?: string }).itemStatusLabel ||
-                                  bomStatusLabel(statusText)}
-                              </span>
-                            </td>
-                            <td className="py-4 px-4 text-right whitespace-nowrap space-x-2">
-                              {canAccessBom && (
+                          <td className="py-4 px-3 whitespace-nowrap">
+                            <span
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-bold uppercase rounded-full border whitespace-nowrap ${badgeStyle.badge}`}
+                            >
+                              <span className={`w-1.5 h-1.5 rounded-full ${badgeStyle.dot}`} />
+                              {(item as { bomLifecycleLabel?: string; itemStatusLabel?: string }).bomLifecycleLabel ||
+                                (item as { itemStatusLabel?: string }).itemStatusLabel ||
+                                bomStatusLabel(statusText)}
+                            </span>
+                          </td>
+                        )}
+                        {(!isSales || canManageOrderItems) && (
+                          <td className="py-4 px-4 text-right whitespace-nowrap space-x-2">
+                            {canManageOrderItems && isOrderItemEditableBeforeBom(item, stats.batchesCount) && (
+                              <>
                                 <button
                                   type="button"
-                                  onClick={() =>
-                                    navigate(
-                                      `/bom?spaceKey=${encodeURIComponent(activeKey)}&orderItemId=${item.orderItemId}&sku=${encodeURIComponent(item.productSku)}`
-                                    )
-                                  }
+                                  onClick={() => openEditItemModal(item)}
                                   className="px-2.5 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
                                 >
-                                  Xem BOM →
+                                  Sửa
                                 </button>
-                              )}
-
-                              {canAccessProductionProgress && (
                                 <button
                                   type="button"
-                                  onClick={() =>
-                                    navigate(
-                                      `/production/progress?spaceKey=${encodeURIComponent(activeKey)}&orderItemId=${item.orderItemId}&sku=${encodeURIComponent(item.productSku)}`
-                                    )
+                                  disabled={lineItems.length <= 1}
+                                  onClick={() => {
+                                    setDeleteItemTarget(item);
+                                    setDeleteReason('');
+                                  }}
+                                  title={
+                                    lineItems.length <= 1
+                                      ? 'Đơn hàng phải giữ ít nhất 1 dòng sản phẩm'
+                                      : 'Xóa dòng sản phẩm này'
                                   }
-                                  className="px-2.5 py-1.5 text-xs font-bold text-blue-700 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100 transition cursor-pointer shadow-2xs"
+                                  className={`px-2.5 py-1.5 text-xs font-semibold rounded-lg border transition ${
+                                    lineItems.length <= 1
+                                      ? 'text-slate-400 bg-slate-50 border-slate-200 cursor-not-allowed'
+                                      : 'text-rose-600 bg-white border-rose-200 hover:bg-rose-50 cursor-pointer'
+                                  }`}
                                 >
-                                  Tiến trình SX →
+                                  Xóa
                                 </button>
-                              )}
+                              </>
+                            )}
 
-                              {!canAccessBom && !canAccessProductionProgress && (
-                                <span className="text-xs text-slate-400 italic">Chỉ xem</span>
-                              )}
-                            </td>
-                          </>
+                            {!isSales && canAccessBom && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  navigate(
+                                    `/bom?spaceKey=${encodeURIComponent(activeKey)}&orderItemId=${item.orderItemId}&sku=${encodeURIComponent(item.productSku)}`
+                                  )
+                                }
+                                className="px-2.5 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
+                              >
+                                Xem BOM →
+                              </button>
+                            )}
+
+                            {!isSales && canAccessProductionProgress && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  navigate(
+                                    `/production/progress?spaceKey=${encodeURIComponent(activeKey)}&orderItemId=${item.orderItemId}&sku=${encodeURIComponent(item.productSku)}`
+                                  )
+                                }
+                                className="px-2.5 py-1.5 text-xs font-bold text-blue-700 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100 transition cursor-pointer shadow-2xs"
+                              >
+                                Tiến trình SX →
+                              </button>
+                            )}
+
+                            {isSales && !isOrderItemEditableBeforeBom(item, stats.batchesCount) && (
+                              <span className="text-xs text-slate-400">Đã khóa BOM</span>
+                            )}
+
+                            {!isSales && !canAccessBom && !canAccessProductionProgress && (
+                              <span className="text-xs text-slate-400 italic">Chỉ xem</span>
+                            )}
+                          </td>
                         )}
                       </tr>
                     );
@@ -910,6 +1087,180 @@ export default function OrderSpaceDetailPage() {
           </div>
         </div>
       </div>
+
+      {/* MODAL THÊM / SỬA SẢN PHẨM TRONG ORDER SPACE (TRƯỚC KHI DUYỆT BOM — SALES & OWNER) */}
+      {canManageOrderItems && itemModalMode && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4">
+          <div className="w-full max-w-lg bg-white rounded-xl border border-slate-200 shadow-2xl overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
+              <h2 className="text-base font-bold text-slate-900">
+                {itemModalMode === 'create' ? 'Thêm sản phẩm vào đơn hàng' : 'Chỉnh sửa dòng sản phẩm'}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setItemModalMode(null)}
+                className="text-slate-400 hover:text-slate-600 text-xl font-bold leading-none px-1 cursor-pointer"
+              >
+                ×
+              </button>
+            </div>
+            <form onSubmit={handleSubmitOrderItemModal} className="p-6 space-y-4">
+              {itemFormError && (
+                <div className="px-3.5 py-2.5 rounded-lg bg-rose-50 border border-rose-200 text-sm text-rose-700">
+                  {itemFormError}
+                </div>
+              )}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-sm font-medium text-slate-700 mb-1.5">
+                    Mã SKU <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={itemForm.productSku}
+                    onChange={(e) => setItemForm((f) => ({ ...f, productSku: e.target.value }))}
+                    className="w-full px-3.5 py-2 text-sm rounded-lg border border-slate-300 font-mono text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-slate-700 mb-1.5">
+                    Số lượng đặt <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={itemForm.orderedQty}
+                    onChange={(e) => setItemForm((f) => ({ ...f, orderedQty: e.target.value }))}
+                    className="w-full px-3.5 py-2 text-sm rounded-lg border border-slate-300 text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1.5">
+                  Tên / mô tả sản phẩm <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  value={itemForm.productDescription}
+                  onChange={(e) => setItemForm((f) => ({ ...f, productDescription: e.target.value }))}
+                  className="w-full px-3.5 py-2 text-sm rounded-lg border border-slate-300 text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-sm font-medium text-slate-700 mb-1.5">
+                    Kích thước (mm) <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={itemForm.dimensionsMm}
+                    placeholder="Dài x Rộng x Cao"
+                    onChange={(e) => setItemForm((f) => ({ ...f, dimensionsMm: e.target.value }))}
+                    className="w-full px-3.5 py-2 text-sm rounded-lg border border-slate-300 text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-slate-700 mb-1.5">
+                    Quy cách hoàn thiện <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={itemForm.finishColor}
+                    onChange={(e) => setItemForm((f) => ({ ...f, finishColor: e.target.value }))}
+                    className="w-full px-3.5 py-2 text-sm rounded-lg border border-slate-300 text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-sm font-medium text-slate-700 mb-1.5">
+                    Chứng chỉ FSC
+                  </label>
+                  <select
+                    value={itemForm.fscCertifiedReq ? 'true' : 'false'}
+                    onChange={(e) => setItemForm((f) => ({ ...f, fscCertifiedReq: e.target.value === 'true' }))}
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  >
+                    <option value="true">FSC 100%</option>
+                    <option value="false">Không</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-slate-700 mb-1.5">
+                    Ghi chú lý do
+                  </label>
+                  <input
+                    type="text"
+                    value={itemForm.reason}
+                    onChange={(e) => setItemForm((f) => ({ ...f, reason: e.target.value }))}
+                    className="w-full px-3.5 py-2 text-sm rounded-lg border border-slate-300 text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+              </div>
+              <div className="pt-2 border-t border-slate-200 flex items-center justify-end gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setItemModalMode(null)}
+                  className="px-4 py-2 text-sm font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSavingItem}
+                  className="px-4 py-2 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 rounded-lg cursor-pointer"
+                >
+                  {isSavingItem ? 'Đang lưu...' : itemModalMode === 'create' ? 'Thêm mới' : 'Lưu thay đổi'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL XÁC NHẬN XÓA DÒNG SẢN PHẨM */}
+      {canManageOrderItems && deleteItemTarget && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-white rounded-xl border border-slate-200 shadow-2xl overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-200">
+              <h2 className="text-base font-bold text-slate-900">Xác nhận xóa dòng sản phẩm</h2>
+            </div>
+            <div className="p-6 space-y-3 text-sm text-slate-600">
+              <p>
+                Bạn có chắc chắn muốn xóa sản phẩm{' '}
+                <strong className="font-mono text-slate-900">{deleteItemTarget.productSku}</strong> (
+                {deleteItemTarget.productName}, SL: {fmtNum(deleteItemTarget.orderedQty)}) khỏi đơn hàng?
+              </p>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Lý do xóa</label>
+                <input
+                  type="text"
+                  value={deleteReason}
+                  onChange={(e) => setDeleteReason(e.target.value)}
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
+            </div>
+            <div className="px-6 py-3.5 border-t border-slate-200 bg-[#F8FAFC] flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setDeleteItemTarget(null)}
+                className="px-4 py-2 text-sm font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                disabled={isDeletingItem}
+                onClick={handleConfirmDeleteOrderItem}
+                className="px-4 py-2 text-sm font-semibold text-white bg-rose-600 hover:bg-rose-700 disabled:bg-rose-400 rounded-lg cursor-pointer"
+              >
+                {isDeletingItem ? 'Đang xóa...' : 'Xác nhận xóa'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* MODAL PHÁT HÀNH LỆNH SẢN XUẤT HÀNG LOẠT (BULK RELEASE) */}
       {canReleaseBatches && isBulkModalOpen && (

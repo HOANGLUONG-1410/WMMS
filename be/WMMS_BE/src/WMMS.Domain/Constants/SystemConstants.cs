@@ -93,6 +93,9 @@ public static class AuditActionConstants
     public const string OrderStagingConfirmed = "CONFIRM_PO_STAGING";
     public const string OrderSpaceInitialized = "CREATE_ORDER_SPACE";
     public const string OrderSpaceDrawingUpdated = "UPDATE_ORDER_SPACE_DRAWING";
+    public const string OrderItemAdded = "ORDER_ITEM_ADDED";
+    public const string OrderItemUpdated = "ORDER_ITEM_UPDATED";
+    public const string OrderItemRemoved = "ORDER_ITEM_REMOVED";
 
     // Phân hệ 5: Material Breakdown & BOM Preparation (BOM - QT-02, SC-10, SC-11, UC-38..UC-41)
     public const string BomCreated = "BOM_CREATED";

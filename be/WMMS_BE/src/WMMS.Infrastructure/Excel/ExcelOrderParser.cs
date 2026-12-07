@@ -12,13 +12,16 @@ namespace WMMS.Infrastructure.Excel;
 /// <summary>
 /// Bộ bóc tách file Excel PO Khách hàng độc lập (UC-30: Upload Customer PO Excel, BR-ORD-01).
 /// Phân tách rõ 4 khối dữ liệu trên sheet Excel:
-/// 1. Khối Header PO (Mã PO#, Tên khách hàng).
+/// 1. Khối Header PO (Mã PO#, Tên khách hàng ở đầu trang).
 /// 2. Khối Bảng Sản phẩm Sản xuất (hỗ trợ header gộp 2 tầng, tự động nhận diện cột FSC &amp; Finish không tiêu đề).
 /// 3. Khối Dữ liệu Thương mại / Vận tải nhạy cảm bị lọc bỏ theo BR-ORD-01 (Unit Price, Amount USD, HS Code, Container Q'ty).
-/// 4. Khối Footer Tổng kết &amp; Ngày giao hàng mục tiêu (Total CBM, Total CTN, Total Qty, The ETD).
+/// 4. Khối Footer Tổng kết, Ngày giao hàng mục tiêu &amp; Khách hàng cuối đơn (Total CBM, Total CTN, Total Qty, The ETD, Khách hàng).
 /// </summary>
 public class ExcelOrderParser : IExcelOrderParser
 {
+    private static readonly Regex CustomerLabelRegex = new(
+        @"^(?:Khách\s*hàng|Khach\s*hang|Tên\s*khách\s*hàng|Ten\s*khach\s*hang|Đơn\s*vị\s*đặt\s*hàng|Don\s*vi\s*dat\s*hang|Customer(?:\s*Name)?|Buyer(?:\s*Name)?|Client(?:\s*Name)?|Company(?:\s*Name)?|Consignee|Bill\s*To|Sold\s*To)(?:\s*[:\-]\s*(?<val>.*))?$",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
     public Task<ExcelOrderParseResultDto> ParseOrderExcelAsync(
         Stream fileStream,
         string fileName,
@@ -107,36 +110,10 @@ public class ExcelOrderParser : IExcelOrderParser
                 }
 
                 if (string.IsNullOrWhiteSpace(result.DetectedCustomerName) &&
-                    (cellText.StartsWith("Customer", StringComparison.OrdinalIgnoreCase) ||
-                     cellText.StartsWith("Buyer", StringComparison.OrdinalIgnoreCase) ||
-                     cellText.StartsWith("Client", StringComparison.OrdinalIgnoreCase) ||
-                     cellText.StartsWith("Bill To", StringComparison.OrdinalIgnoreCase) ||
-                     cellText.StartsWith("Sold To", StringComparison.OrdinalIgnoreCase) ||
-                     cellText.StartsWith("Khách hàng", StringComparison.OrdinalIgnoreCase) ||
-                     cellText.StartsWith("Khach hang", StringComparison.OrdinalIgnoreCase)))
+                    TryExtractCustomerName(worksheet, r, c, maxCol, cellText, out var headerCustomerName))
                 {
-                    var colonIdx = cellText.IndexOf(':');
-                    var afterColon = colonIdx >= 0 && colonIdx + 1 < cellText.Length
-                        ? cellText[(colonIdx + 1)..].Trim()
-                        : string.Empty;
-
-                    if (!string.IsNullOrWhiteSpace(afterColon))
-                    {
-                        result.DetectedCustomerName = afterColon;
-                    }
-                    else
-                    {
-                        // Quét tối đa 3 ô kế tiếp bên phải (hỗ trợ ô gộp / merged cell) để lấy tên khách hàng
-                        for (var nextCol = c + 1; nextCol <= Math.Min(c + 3, maxCol); nextCol++)
-                        {
-                            var nextCell = GetCellString(worksheet, r, nextCol);
-                            if (!string.IsNullOrWhiteSpace(nextCell))
-                            {
-                                result.DetectedCustomerName = nextCell.Trim();
-                                break;
-                            }
-                        }
-                    }
+                    result.DetectedCustomerName = headerCustomerName;
+                    continue;
                 }
 
                 var lower = cellText.ToLowerInvariant();
@@ -291,12 +268,12 @@ public class ExcelOrderParser : IExcelOrderParser
         }
 
         // --------------------------------------------------------------------
-        // KHỐI 4: Quét vùng Footer ở cuối bảng để lấy Total, Container Q'ty và The ETD
+        // KHỐI 4: Quét vùng Footer ở cuối bảng để lấy Total, Container Q'ty, The ETD và Khách hàng
         // --------------------------------------------------------------------
         var footerStartRow = maxRow + 1;
         for (var r = dataStartRow; r <= maxRow; r++)
         {
-            for (var c = 1; c <= Math.Min(6, maxCol); c++)
+            for (var c = 1; c <= Math.Min(8, maxCol); c++)
             {
                 var text = GetCellString(worksheet, r, c);
                 if (string.IsNullOrWhiteSpace(text))
@@ -305,7 +282,10 @@ public class ExcelOrderParser : IExcelOrderParser
                 }
 
                 var lower = text.ToLowerInvariant();
-                if (lower.StartsWith("total") || lower.StartsWith("q'ty") || lower.StartsWith("the etd") ||
+                var isCustomerRow = CustomerLabelRegex.IsMatch(text);
+
+                if (isCustomerRow ||
+                    lower.StartsWith("total") || lower.StartsWith("q'ty") || lower.StartsWith("the etd") ||
                     lower.StartsWith("etd :") || lower.StartsWith("etd:") || lower == "submit" || lower == "cancel" ||
                     lower.StartsWith("note:") || lower.StartsWith("note ") || lower == "note" ||
                     lower.StartsWith("notes:") || lower.StartsWith("notes ") || lower == "notes" ||
@@ -317,7 +297,15 @@ public class ExcelOrderParser : IExcelOrderParser
                         footerStartRow = r;
                     }
 
-                    if (lower.StartsWith("total"))
+                    if (isCustomerRow)
+                    {
+                        if (string.IsNullOrWhiteSpace(result.DetectedCustomerName) &&
+                            TryExtractCustomerName(worksheet, r, c, maxCol, text, out var footerCustomerName))
+                        {
+                            result.DetectedCustomerName = footerCustomerName;
+                        }
+                    }
+                    else if (lower.StartsWith("total"))
                     {
                         if (colMap.TryGetValue("qty", out var qCol))
                         {
@@ -507,6 +495,39 @@ public class ExcelOrderParser : IExcelOrderParser
         }
 
         return rawDate.Trim();
+    }
+
+    private static bool TryExtractCustomerName(
+        ExcelWorksheet sheet,
+        int row,
+        int col,
+        int maxCol,
+        string cellText,
+        out string customerName)
+    {
+        customerName = string.Empty;
+        var match = CustomerLabelRegex.Match(cellText.Trim());
+        if (!match.Success)
+        {
+            return false;
+        }
+
+        var inlineValue = match.Groups["val"].Value.Trim();
+        if (!string.IsNullOrWhiteSpace(inlineValue))
+        {
+            customerName = inlineValue;
+            return true;
+        }
+
+        // Quét các ô kế tiếp bên phải trên cùng dòng (hỗ trợ ô gộp / merged cell hoặc nhãn đặt ở cột B, giá trị ở cột C..H)
+        var nextVal = FindNextNonEmptyCellInRow(sheet, row, col + 1, Math.Min(col + 6, maxCol));
+        if (!string.IsNullOrWhiteSpace(nextVal) && !CustomerLabelRegex.IsMatch(nextVal))
+        {
+            customerName = nextVal.Trim();
+            return true;
+        }
+
+        return false;
     }
 
     private static string FindNextNonEmptyCellInRow(ExcelWorksheet sheet, int row, int startCol, int maxCol)

@@ -24,8 +24,7 @@ namespace WMMS.API.Controllers;
 public class OrdersController : ControllerBase
 {
     private readonly IOrderIntakeService _orderIntakeService;
-    // Tạm ẩn validator dùng cho endpoint sửa/validate inline trên Staging
-    // private readonly IValidator<ValidateStagingGridRequestDto> _validateStagingValidator;
+    private readonly IValidator<ValidateStagingGridRequestDto> _validateStagingValidator;
     private readonly IValidator<ConfirmSalesOrderRequestDto> _confirmOrderValidator;
 
     public OrdersController(
@@ -34,8 +33,7 @@ public class OrdersController : ControllerBase
         IValidator<ConfirmSalesOrderRequestDto> confirmOrderValidator)
     {
         _orderIntakeService = orderIntakeService;
-        // _validateStagingValidator = validateStagingValidator;
-        _ = validateStagingValidator;
+        _validateStagingValidator = validateStagingValidator;
         _confirmOrderValidator = confirmOrderValidator;
     }
 
@@ -115,26 +113,25 @@ public class OrdersController : ControllerBase
             stagingGrid.CanConfirm ? MessageCodes.Msg07Success : MessageCodes.Msg13ValidationError));
     }
 
-    // Tạm ẩn endpoint kiểm tra lại dữ liệu sau chỉnh sửa inline trên lưới Staging (chỉ cho phép Upload Excel & Tạo Order Space)
-    // /// <summary>
-    // /// UC-32: Kiểm tra lại toàn bộ các ô trên bảng Staging Grid sau khi Sales chỉnh sửa trực tiếp (Nút "Validate Grid Again" trên SCR-ORD-02, BR-ORD-02).
-    // /// </summary>
-    // [HttpPost("staging/validate")]
-    // [Authorize(Roles = $"{RoleConstants.Sales},{RoleConstants.Owner}")]
-    // [ProducesResponseType(typeof(ApiResponse<StagingOrderGridResponseDto>), StatusCodes.Status200OK)]
-    // [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]
-    // public async Task<IActionResult> ValidateStagingGridAsync(
-    //     [FromBody] ValidateStagingGridRequestDto request,
-    //     CancellationToken cancellationToken)
-    // {
-    //     await _validateStagingValidator.ValidateAndThrowAsync(request, cancellationToken);
-    //
-    //     var result = await _orderIntakeService.ValidateStagingGridAsync(request, cancellationToken);
-    //     return Ok(ApiResponse<StagingOrderGridResponseDto>.Ok(
-    //         result,
-    //         result.SummaryMessage,
-    //         result.CanConfirm ? MessageCodes.Msg07Success : MessageCodes.Msg13ValidationError));
-    // }
+    /// <summary>
+    /// UC-32: Kiểm tra lại toàn bộ các ô trên bảng Staging Grid sau khi Sales/Owner chỉnh sửa trực tiếp (BR-ORD-02).
+    /// </summary>
+    [HttpPost("staging/validate")]
+    [Authorize(Roles = $"{RoleConstants.Sales},{RoleConstants.Owner}")]
+    [ProducesResponseType(typeof(ApiResponse<StagingOrderGridResponseDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> ValidateStagingGridAsync(
+        [FromBody] ValidateStagingGridRequestDto request,
+        CancellationToken cancellationToken)
+    {
+        await _validateStagingValidator.ValidateAndThrowAsync(request, cancellationToken);
+
+        var result = await _orderIntakeService.ValidateStagingGridAsync(request, cancellationToken);
+        return Ok(ApiResponse<StagingOrderGridResponseDto>.Ok(
+            result,
+            result.SummaryMessage,
+            result.CanConfirm ? MessageCodes.Msg07Success : MessageCodes.Msg13ValidationError));
+    }
 
     /// <summary>
     /// UC-33: Xác nhận đơn hàng đã sạch lỗi (0 red cells), lưu vào CSDL và tự động khởi tạo Order Space độc lập (Nút "Confirm &amp; Create Order Space" trên SCR-ORD-02, BR-ORD-03).
@@ -212,6 +209,98 @@ public class OrdersController : ControllerBase
             cancellationToken);
 
         return Ok(ApiResponse<OrderSpaceDetailDto>.Ok(updated, "Đã đính kèm bản vẽ kỹ thuật cho không gian đơn hàng thành công."));
+    }
+
+    /// <summary>
+    /// Thêm mới một dòng sản phẩm vào Order Space (chỉ SALES &amp; OWNER, khi đơn chưa đóng/hủy).
+    /// </summary>
+    [HttpPost("spaces/{idOrKey}/items")]
+    [Authorize(Roles = $"{RoleConstants.Sales},{RoleConstants.Owner}")]
+    [ProducesResponseType(typeof(ApiResponse<OrderSpaceDetailDto>), StatusCodes.Status201Created)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> AddOrderSpaceItemAsync(
+        [FromRoute] string idOrKey,
+        [FromBody] UpsertOrderSpaceItemRequestDto dto,
+        CancellationToken cancellationToken)
+    {
+        var currentUserId = GetRequiredCurrentUserId();
+        var updated = await _orderIntakeService.AddOrderSpaceItemAsync(
+            idOrKey,
+            dto,
+            currentUserId,
+            GetClientIpAddress(),
+            cancellationToken);
+
+        return StatusCode(
+            StatusCodes.Status201Created,
+            ApiResponse<OrderSpaceDetailDto>.Ok(updated, "Đã thêm sản phẩm mới vào không gian đơn hàng và ghi nhận lịch sử thay đổi."));
+    }
+
+    /// <summary>
+    /// Sửa thông tin dòng sản phẩm trong Order Space khi chưa phê duyệt BOM (chỉ SALES &amp; OWNER).
+    /// </summary>
+    [HttpPut("spaces/{idOrKey}/items/{orderItemId:long}")]
+    [Authorize(Roles = $"{RoleConstants.Sales},{RoleConstants.Owner}")]
+    [ProducesResponseType(typeof(ApiResponse<OrderSpaceDetailDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> UpdateOrderSpaceItemAsync(
+        [FromRoute] string idOrKey,
+        [FromRoute] long orderItemId,
+        [FromBody] UpsertOrderSpaceItemRequestDto dto,
+        CancellationToken cancellationToken)
+    {
+        var currentUserId = GetRequiredCurrentUserId();
+        var updated = await _orderIntakeService.UpdateOrderSpaceItemAsync(
+            idOrKey,
+            orderItemId,
+            dto,
+            currentUserId,
+            GetClientIpAddress(),
+            cancellationToken);
+
+        return Ok(ApiResponse<OrderSpaceDetailDto>.Ok(updated, "Đã cập nhật dòng sản phẩm và ghi nhận lịch sử thay đổi."));
+    }
+
+    /// <summary>
+    /// Xóa một dòng sản phẩm khỏi Order Space khi chưa phê duyệt BOM (chỉ SALES &amp; OWNER).
+    /// </summary>
+    [HttpDelete("spaces/{idOrKey}/items/{orderItemId:long}")]
+    [Authorize(Roles = $"{RoleConstants.Sales},{RoleConstants.Owner}")]
+    [ProducesResponseType(typeof(ApiResponse<OrderSpaceDetailDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> DeleteOrderSpaceItemAsync(
+        [FromRoute] string idOrKey,
+        [FromRoute] long orderItemId,
+        [FromQuery] string? reason,
+        CancellationToken cancellationToken)
+    {
+        var currentUserId = GetRequiredCurrentUserId();
+        var updated = await _orderIntakeService.DeleteOrderSpaceItemAsync(
+            idOrKey,
+            orderItemId,
+            reason,
+            currentUserId,
+            GetClientIpAddress(),
+            cancellationToken);
+
+        return Ok(ApiResponse<OrderSpaceDetailDto>.Ok(updated, "Đã xóa dòng sản phẩm khỏi đơn hàng và ghi nhận lịch sử thay đổi."));
+    }
+
+    /// <summary>
+    /// Xem danh sách Lịch sử thay đổi đơn hàng (Khởi tạo Space, Thêm/Sửa/Xóa sản phẩm) từ bảng <c>audit_logs</c> bất biến (chỉ SALES &amp; OWNER).
+    /// </summary>
+    [HttpGet("change-history")]
+    [Authorize(Roles = $"{RoleConstants.Sales},{RoleConstants.Owner}")]
+    [ProducesResponseType(typeof(ApiResponse<PagedResult<OrderChangeHistoryItemDto>>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetOrderChangeHistoryAsync(
+        [FromQuery] OrderChangeHistoryFilterDto filter,
+        CancellationToken cancellationToken)
+    {
+        var result = await _orderIntakeService.GetOrderChangeHistoryAsync(filter, cancellationToken);
+        return Ok(ApiResponse<PagedResult<OrderChangeHistoryItemDto>>.Ok(result, "Đã tải lịch sử thay đổi đơn hàng."));
     }
 
     private long GetRequiredCurrentUserId()

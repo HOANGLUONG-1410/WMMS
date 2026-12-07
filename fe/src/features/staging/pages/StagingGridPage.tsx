@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { TransformWrapper, TransformComponent } from 'react-zoom-pan-pinch';
 import { HeaderTopLeft } from '../../../components/layout/WmmsAppShell';
@@ -9,15 +9,22 @@ import { useWmms } from '../../auth/hooks/WmmsContext';
 import { orderIntakeApi } from '../../../services/wmmsApi';
 import { hasCellError, validateStagingRowClient } from '../utils/stagingValidator';
 
-// Tạm ẩn hàm tạo dòng trống thủ công (chỉ cho phép Upload file Excel)
-// const createEmptyStagingRow = (rowNumber = 1) => ({ ... });
-
-interface CustomerOption {
-  customerId: number;
-  customerCode: string;
-  companyName: string;
-  country?: string;
-}
+const createEmptyStagingRow = (rowNumber = 1) => ({
+  rowNumber,
+  sourceRowKey: null as string | null,
+  productSku: '',
+  productDescription: '',
+  dimensionsMm: '',
+  finishColor: '',
+  orderQty: '',
+  targetEtd: '',
+  fscRequired: false,
+  technicalDrawingName: '',
+  productImageUrl: null,
+  technicalDrawingUrl: null,
+  cellErrors: [] as Array<{ fieldName: string; errorMessage: string }>,
+  isRowValid: false,
+});
 
 /** Nhận diện URL ảnh hợp lệ (Base64 data URI, URL tĩnh hoặc đuôi ảnh chuẩn) */
 const getRowImageUrl = (row: any): string | null => {
@@ -73,16 +80,16 @@ export default function StagingGridPage() {
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [isHoveringDropzone, setIsHoveringDropzone] = useState(false);
 
-  // Thông tin đơn hàng (PO Header — Khách hàng & Mã PO tự động lấy từ Excel, chỉ đọc)
+  // Thông tin đơn hàng (PO Header — Khách hàng & Mã PO tự động bóc tách từ Excel, chỉ đọc)
   const [poNumber, setPoNumber] = useState('');
-  const [selectedCustomerId, setSelectedCustomerId] = useState<number | ''>('');
+  const [selectedCustomerId, setSelectedCustomerId] = useState<number | null>(null);
   const [customerName, setCustomerName] = useState('');
-  const [customerCountry, setCustomerCountry] = useState('');
   const [uploadedFileName, setUploadedFileName] = useState('');
   const [sheetName, setSheetName] = useState('');
 
-  // Danh sách dòng dữ liệu trên bảng Staging (chỉ nạp từ file Excel upload, cho phép sửa inline thông tin)
+  // Danh sách dòng dữ liệu trên bảng Staging & bản gốc từ file Excel để đối chiếu lịch sử Thêm/Sửa/Xóa
   const [rows, setRows] = useState<any[]>([]);
+  const [originalRows, setOriginalRows] = useState<any[]>([]);
 
   const [bannerAlert, setBannerAlert] = useState<{
     type: 'error' | 'success' | 'info';
@@ -92,30 +99,6 @@ export default function StagingGridPage() {
   const [isValidating, setIsValidating] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
-
-  // Lấy danh sách khách hàng B2B thực tế từ Backend
-  const { data: customersRes } = useQuery({
-    queryKey: ['customers'],
-    queryFn: () => orderIntakeApi.getCustomers(),
-    retry: false,
-  });
-
-  const customerList: CustomerOption[] = (customersRes?.data as CustomerOption[]) || [];
-
-  // Nếu tên khách hàng bóc tách từ Excel trùng khít với danh mục có sẵn thì tự gắn ID
-  useEffect(() => {
-    const trimmed = customerName.trim().toLowerCase();
-    if (!trimmed || customerList.length === 0) return;
-    const exact = customerList.find(
-      (c) => c.companyName.trim().toLowerCase() === trimmed,
-    );
-    if (exact && selectedCustomerId !== exact.customerId) {
-      setSelectedCustomerId(exact.customerId);
-      if (!customerCountry.trim() && exact.country) {
-        setCustomerCountry(exact.country);
-      }
-    }
-  }, [customerList, customerName, selectedCustomerId, customerCountry]);
 
   // Lắng nghe sự kiện kéo file trên toàn cửa sổ (Window Drag & Drop)
   useEffect(() => {
@@ -164,15 +147,20 @@ export default function StagingGridPage() {
     };
   }, []);
 
-  const isNewCustomer = Boolean(customerName.trim()) && selectedCustomerId === '';
+  const isNewCustomer = Boolean(customerName.trim()) && !selectedCustomerId;
 
   // Tính tổng số ô lỗi đỏ trên toàn bộ lưới (BR-ORD-02)
   const totalErrorCells = rows.reduce(
     (sum, r) => sum + (r.cellErrors?.length || 0),
     0
   );
+  const hasMissingHeader = rows.length > 0 && (!poNumber.trim() || !customerName.trim());
   const canConfirmOrder =
-    rows.length > 0 && totalErrorCells === 0 && rows.every((r) => Boolean(r.isRowValid));
+    rows.length > 0 &&
+    Boolean(poNumber.trim()) &&
+    Boolean(customerName.trim()) &&
+    totalErrorCells === 0 &&
+    rows.every((r) => Boolean(r.isRowValid));
 
   /** Cập nhật giá trị ô khi người dùng sửa inline thông tin sản phẩm */
   const handleCellChange = (rowIndex: number, field: string, value: any) => {
@@ -182,6 +170,24 @@ export default function StagingGridPage() {
         const updatedRow = { ...row, [field]: value };
         return validateStagingRowClient(updatedRow);
       })
+    );
+  };
+
+  /** Thêm một dòng sản phẩm mới vào bảng Staging */
+  const handleAddRow = () => {
+    setRows((prev) => [...prev, createEmptyStagingRow(prev.length + 1)]);
+  };
+
+  /** Xóa một dòng sản phẩm khỏi bảng Staging */
+  const handleDeleteRowAt = (indexToRemove: number) => {
+    if (rows.length <= 1) {
+      toast.error('Đơn hàng phải giữ lại ít nhất 1 dòng sản phẩm.');
+      return;
+    }
+    setRows((prev) =>
+      prev
+        .filter((_, idx) => idx !== indexToRemove)
+        .map((r, i) => validateStagingRowClient({ ...r, rowNumber: i + 1 }))
     );
   };
 
@@ -264,31 +270,20 @@ export default function StagingGridPage() {
 
       const data = apiRes?.data;
       if (data && Array.isArray(data.rows)) {
-        setRows(data.rows.map((r: any) => validateStagingRowClient(r)));
+        const parsedRows = data.rows.map((r: any, i: number) =>
+          validateStagingRowClient({
+            ...r,
+            sourceRowKey: r.sourceRowKey || `EXCEL-ROW-${i + 1}`,
+          })
+        );
+        setRows(parsedRows);
+        setOriginalRows(parsedRows.map((r: any) => ({ ...r })));
         setSheetName(data.sheetName || 'Trang tính');
         setPoNumber(data.poNumber || '');
 
         const detectedName = String(data.customerName || '').trim();
-        if (detectedName) {
-          const matchedCustomer = customerList.find(
-            (c) =>
-              (data.customerId && c.customerId === Number(data.customerId)) ||
-              c.companyName.trim().toLowerCase() === detectedName.toLowerCase(),
-          );
-          if (matchedCustomer) {
-            setSelectedCustomerId(matchedCustomer.customerId);
-            setCustomerName(matchedCustomer.companyName);
-            setCustomerCountry(matchedCustomer.country || '');
-          } else {
-            setSelectedCustomerId('');
-            setCustomerName(detectedName);
-            setCustomerCountry('');
-          }
-        } else {
-          setSelectedCustomerId('');
-          setCustomerName('');
-          setCustomerCountry('');
-        }
+        setCustomerName(detectedName);
+        setSelectedCustomerId(data.customerId ? Number(data.customerId) : null);
 
         setBannerAlert({
           type: data.canConfirm ? 'success' : 'error',
@@ -338,12 +333,16 @@ export default function StagingGridPage() {
 
     try {
       const apiRes = await orderIntakeApi.validateStagingGrid({
-        fileName: uploadedFileName || 'Staging_Grid.xlsx',
-        poNumber: poNumber.trim() || 'PO-NEW',
-        customerId: selectedCustomerId || null,
+        fileName: uploadedFileName,
+        poNumber: poNumber.trim(),
+        customerId: selectedCustomerId,
         customerName: customerName.trim(),
         rows: revalidated,
       });
+
+      if (apiRes?.data) {
+        setSelectedCustomerId(apiRes.data.customerId ? Number(apiRes.data.customerId) : null);
+      }
 
       if (apiRes?.data?.rows) {
         setRows(
@@ -360,18 +359,24 @@ export default function StagingGridPage() {
       }
 
       const errCount = apiRes?.data?.errorCellCount ?? 0;
-      if (errCount === 0) {
+      const canConfirmServer = Boolean(apiRes?.data?.canConfirm);
+      if (errCount === 0 && canConfirmServer) {
         setBannerAlert({
           type: 'success',
-          text: `Toàn bộ ${revalidated.length} dòng sản phẩm đều hợp lệ! Đã sẵn sàng bấm "Xác nhận & Tạo Order Space".`,
+          text:
+            apiRes?.data?.summaryMessage ||
+            `Toàn bộ ${revalidated.length} dòng sản phẩm đều hợp lệ! Đã sẵn sàng bấm "Xác nhận & Tạo Order Space".`,
         });
         toast.success('Kiểm tra dữ liệu thành công!');
       } else {
+        const msg =
+          apiRes?.data?.summaryMessage ||
+          `Phát hiện ${errCount} lỗi định dạng (bôi đỏ). Vui lòng sửa trực tiếp trên ô trước khi xác nhận đơn.`;
         setBannerAlert({
           type: 'error',
-          text: `Phát hiện ${errCount} lỗi định dạng (bôi đỏ). Vui lòng sửa trực tiếp trên ô trước khi xác nhận đơn.`,
+          text: msg,
         });
-        toast.error(`Còn ${errCount} ô lỗi định dạng cần sửa.`);
+        toast.error(msg);
       }
     } catch (err: any) {
       const isNetworkError = !err?.status || err?.status === 0;
@@ -429,11 +434,11 @@ export default function StagingGridPage() {
     try {
       const apiRes = await orderIntakeApi.confirmSalesOrder({
         poNumber: poNumber.trim(),
-        customerId: selectedCustomerId ? Number(selectedCustomerId) : null,
+        customerId: selectedCustomerId,
         customerName: customerName.trim(),
-        customerCountry: customerCountry.trim() || null,
         targetEtd: finalRows[0]?.targetEtd || new Date().toISOString(),
         rows: finalRows,
+        originalRows: originalRows.length > 0 ? originalRows : undefined,
       });
 
       const createdSpace = apiRes?.data;
@@ -480,6 +485,7 @@ export default function StagingGridPage() {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['sales-orders'] }),
         queryClient.invalidateQueries({ queryKey: ['customers'] }),
+        queryClient.invalidateQueries({ queryKey: ['order-change-history'] }),
       ]);
       toast.success(`Khởi tạo Không gian đơn hàng ${spaceKey} thành công!`);
       navigate(`/orders/spaces/${spaceKey}`);
@@ -557,6 +563,8 @@ export default function StagingGridPage() {
                   ? 'Xác nhận & Tạo Order Space'
                   : totalErrorCells > 0
                   ? `Còn ${totalErrorCells} lỗi định dạng cần sửa`
+                  : hasMissingHeader
+                  ? 'Thiếu Mã PO hoặc Khách hàng trong Excel'
                   : 'Tải file Excel để tạo đơn hàng'}
               </span>
             </button>
@@ -565,32 +573,40 @@ export default function StagingGridPage() {
 
         {/* Customer & PO Metadata Card */}
         <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-xs">
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-5">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
             <div>
               <div className="flex items-center justify-between h-5 mb-1.5">
                 <label className="block text-sm font-medium text-slate-700">
                   Khách hàng <span className="text-rose-500">*</span>
                 </label>
-                {isNewCustomer && (
-                  <span className="px-2 py-0.5 text-[11px] leading-none font-bold rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-                    Khách mới
-                  </span>
-                )}
+                {customerName.trim() ? (
+                  isNewCustomer ? (
+                    <span className="px-2 py-0.5 text-[11px] leading-none font-bold rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                      Khách mới
+                    </span>
+                  ) : (
+                    <span className="px-2 py-0.5 text-[11px] leading-none font-bold rounded-full bg-blue-50 text-blue-700 border border-blue-200">
+                      Đã có trong hệ thống
+                    </span>
+                  )
+                ) : null}
               </div>
               <input
                 type="text"
                 readOnly
                 value={customerName}
                 placeholder="—"
-                title="Tên khách hàng được tự động lấy từ file Excel"
+                title="Tên khách hàng được tự động bóc tách từ file Excel"
                 className="w-full px-3.5 py-2 text-sm rounded-lg border border-slate-300 bg-slate-50 text-slate-800 font-medium focus:outline-none"
               />
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-slate-700 mb-1.5">
-                Mã đơn hàng (PO Number) <span className="text-rose-500">*</span>
-              </label>
+              <div className="flex items-center justify-between h-5 mb-1.5">
+                <label className="block text-sm font-medium text-slate-700">
+                  Mã đơn hàng (PO Number) <span className="text-rose-500">*</span>
+                </label>
+              </div>
               <input
                 type="text"
                 readOnly
@@ -601,27 +617,11 @@ export default function StagingGridPage() {
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-slate-700 mb-1.5">
-                Quốc gia xuất khẩu
-              </label>
-              <input
-                type="text"
-                readOnly={!isNewCustomer && Boolean(selectedCustomerId)}
-                value={customerCountry}
-                onChange={(e) => setCustomerCountry(e.target.value)}
-                placeholder="—"
-                className={`w-full px-3.5 py-2 text-sm rounded-lg border border-slate-300 ${
-                  !isNewCustomer && Boolean(selectedCustomerId)
-                    ? 'bg-slate-50 text-slate-700 focus:outline-none'
-                    : 'bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600'
-                }`}
-              />
-            </div>
-
-            <div>
-              <label className="block text-sm font-medium text-slate-700 mb-1.5">
-                Nhập file Excel
-              </label>
+              <div className="flex items-center justify-between h-5 mb-1.5">
+                <label className="block text-sm font-medium text-slate-700">
+                  Nhập file Excel
+                </label>
+              </div>
               <input
                 ref={fileInputRef}
                 type="file"
@@ -761,11 +761,20 @@ export default function StagingGridPage() {
               </span>
             </div>
 
-            {/* Tạm ẩn nút Thêm dòng (chỉ cho phép Upload file Excel)
-            <div className="flex items-center gap-2.5">
-              <button type="button" onClick={handleAddRow}>Thêm dòng</button>
-            </div>
-            */}
+            {rows.length > 0 && (
+              <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={handleAddRow}
+                  className="px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 flex items-center gap-1.5 cursor-pointer"
+                >
+                  <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth={2.5} viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" />
+                  </svg>
+                  <span>Thêm dòng</span>
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="overflow-x-auto bg-white">
@@ -781,15 +790,13 @@ export default function StagingGridPage() {
                   <th className="py-3.5 px-3 w-40">ETD mục tiêu <span className="text-rose-500">*</span></th>
                   <th className="py-3.5 px-3 w-32">FSC</th>
                   <th className="py-3.5 px-4 min-w-[160px]">Minh họa</th>
-                  {/* Tạm ẩn cột Xóa dòng
                   <th className="py-3.5 px-3 w-14 text-center">Xóa</th>
-                  */}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 text-sm bg-white">
                 {rows.length === 0 ? (
                   <tr>
-                    <td colSpan={9} className="py-12 px-6 text-center text-slate-500">
+                    <td colSpan={10} className="py-12 px-6 text-center text-slate-500">
                       Chưa có dữ liệu. Vui lòng bấm <span className="font-semibold text-slate-700">Tải file Excel</span> (hoặc kéo thả file .xlsx/.xls vào màn hình) để bóc tách đơn hàng.
                     </td>
                   </tr>
@@ -975,11 +982,18 @@ export default function StagingGridPage() {
                         })()}
                       </td>
 
-                      {/* Tạm ẩn nút Xóa dòng
                       <td className="py-2.5 px-3 text-center">
-                        <button type="button" onClick={() => handleDeleteRowAt(idx)}>Xóa</button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteRowAt(idx)}
+                          title="Xóa dòng này"
+                          className="text-slate-400 hover:text-rose-600 transition p-1.5 cursor-pointer"
+                        >
+                          <svg className="w-4 h-4 mx-auto" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                          </svg>
+                        </button>
                       </td>
-                      */}
                     </tr>
                   ))
                 )}

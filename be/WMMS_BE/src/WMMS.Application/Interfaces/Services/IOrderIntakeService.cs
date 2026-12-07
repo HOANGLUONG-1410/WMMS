@@ -1,3 +1,4 @@
+using WMMS.Application.Common.Models;
 using WMMS.Application.DTOs.Orders;
 
 namespace WMMS.Application.Interfaces.Services;
@@ -63,5 +64,44 @@ public interface IOrderIntakeService
         UpdateOrderSpaceDrawingDto dto,
         long actorUserId,
         string? ipAddress,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Thêm mới một dòng sản phẩm vào Order Space khi đơn hàng chưa hoàn tất/hủy (ghi vết <c>ORDER_ITEM_ADDED</c> vào <c>audit_logs</c>).
+    /// </summary>
+    Task<OrderSpaceDetailDto> AddOrderSpaceItemAsync(
+        string spaceIdOrKey,
+        UpsertOrderSpaceItemRequestDto dto,
+        long actorUserId,
+        string? ipAddress,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Cập nhật thông tin một dòng sản phẩm trong Order Space khi dòng sản phẩm chưa duyệt BOM (ghi vết <c>ORDER_ITEM_UPDATED</c> vào <c>audit_logs</c>).
+    /// </summary>
+    Task<OrderSpaceDetailDto> UpdateOrderSpaceItemAsync(
+        string spaceIdOrKey,
+        long orderItemId,
+        UpsertOrderSpaceItemRequestDto dto,
+        long actorUserId,
+        string? ipAddress,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Xóa một dòng sản phẩm khỏi Order Space khi dòng sản phẩm chưa duyệt BOM và không phải dòng cuối cùng (ghi vết <c>ORDER_ITEM_REMOVED</c> vào <c>audit_logs</c>).
+    /// </summary>
+    Task<OrderSpaceDetailDto> DeleteOrderSpaceItemAsync(
+        string spaceIdOrKey,
+        long orderItemId,
+        string? reason,
+        long actorUserId,
+        string? ipAddress,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Truy vấn lịch sử thay đổi đơn hàng &amp; sản phẩm (Khởi tạo Space, Thêm/Sửa/Xóa SP) từ bảng <c>audit_logs</c> bất biến (GBR-05).
+    /// </summary>
+    Task<PagedResult<OrderChangeHistoryItemDto>> GetOrderChangeHistoryAsync(
+        OrderChangeHistoryFilterDto filter,
         CancellationToken cancellationToken = default);
 }

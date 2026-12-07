@@ -32,6 +32,8 @@ public class StagingCellErrorDto
 public class StagingOrderRowDto
 {
     public int RowNumber { get; set; }
+    /// <summary>Khóa định danh dòng gốc từ file Excel để đối chiếu lịch sử thêm/sửa/xóa trước khi tạo Order Space.</summary>
+    public string? SourceRowKey { get; set; }
     public string ProductSku { get; set; } = string.Empty;
     public string ProductDescription { get; set; } = string.Empty;
     public string DimensionsMm { get; set; } = string.Empty;
@@ -144,6 +146,8 @@ public class ConfirmSalesOrderRequestDto
     public string? DrawingFolderUrl { get; set; }
     public string? Notes { get; set; }
     public List<StagingOrderRowDto> Rows { get; set; } = new();
+    /// <summary>Bản chụp các dòng gốc bóc tách từ file Excel ban đầu (nếu có) để ghi lịch sử Thêm/Sửa/Xóa SP khi khởi tạo Order Space.</summary>
+    public List<StagingOrderRowDto>? OriginalRows { get; set; }
 }
 
 /// <summary>
@@ -286,4 +290,63 @@ public class UpdateOrderSpaceDrawingDto
 {
     public long? OrderItemId { get; set; }
     public string DrawingUrl { get; set; } = string.Empty;
+}
+
+/// <summary>
+/// DTO Thêm mới hoặc cập nhật dòng sản phẩm trong Order Space khi chưa phê duyệt BOM (chỉ SALES &amp; OWNER).
+/// </summary>
+public class UpsertOrderSpaceItemRequestDto
+{
+    public string ProductSku { get; set; } = string.Empty;
+    public string ProductDescription { get; set; } = string.Empty;
+    public string DimensionsMm { get; set; } = string.Empty;
+    public string FinishColor { get; set; } = string.Empty;
+    public int OrderedQty { get; set; }
+    public bool FscCertifiedReq { get; set; } = true;
+    public string? Reason { get; set; }
+}
+
+/// <summary>
+/// Bộ lọc truy vấn lịch sử thay đổi đơn hàng &amp; sản phẩm trong Order Space (chỉ SALES &amp; OWNER).
+/// </summary>
+public class OrderChangeHistoryFilterDto
+{
+    public string? ActionType { get; set; }
+    public string? SearchKeyword { get; set; }
+    public DateTime? FromDate { get; set; }
+    public DateTime? ToDate { get; set; }
+    public int PageNumber { get; set; } = 1;
+    public int PageSize { get; set; } = 20;
+}
+
+/// <summary>
+/// Một trường dữ liệu bị thay đổi (Trước → Sau) trong bản ghi lịch sử thay đổi đơn hàng.
+/// </summary>
+public class OrderChangeFieldDiffDto
+{
+    public string FieldName { get; set; } = string.Empty;
+    public string FieldLabel { get; set; } = string.Empty;
+    public string? OldValue { get; set; }
+    public string? NewValue { get; set; }
+}
+
+/// <summary>
+/// Một dòng bản ghi trên màn hình Lịch sử thay đổi đơn hàng (đọc từ bảng <c>audit_logs</c> bất biến, GBR-05).
+/// </summary>
+public class OrderChangeHistoryItemDto
+{
+    public long LogId { get; set; }
+    public DateTime CreatedAt { get; set; }
+    public string ActionType { get; set; } = string.Empty;
+    public string ActionLabel { get; set; } = string.Empty;
+    public string PoNumber { get; set; } = string.Empty;
+    public string SpaceKey { get; set; } = string.Empty;
+    public string ActorName { get; set; } = string.Empty;
+    public string ActorRole { get; set; } = string.Empty;
+    public string? ProductSku { get; set; }
+    public string? ProductName { get; set; }
+    public string Summary { get; set; } = string.Empty;
+    public List<OrderChangeFieldDiffDto> FieldChanges { get; set; } = new();
+    public string? BeforeStateRaw { get; set; }
+    public string? AfterStateRaw { get; set; }
 }
