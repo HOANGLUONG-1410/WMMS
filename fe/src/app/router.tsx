@@ -26,6 +26,7 @@ import PurchaseOrderManagementPage from "../features/purchasing/pages/PurchaseOr
 import PurchaseRequestPage from "../features/purchasing/pages/PurchaseRequestPage";
 import GoodsReceiptPage from "../features/warehouse/pages/GoodsReceiptPage";
 import GoodsIssuePage from "../features/warehouse/pages/GoodsIssuePage";
+import GoodsIssueDetailPage from "../features/warehouse/pages/GoodsIssueDetailPage";
 import InventoryStockPage from "../features/inventory/pages/InventoryStockPage";
 import InventoryReconciliationPage from "../features/inventory/pages/InventoryReconciliationPage";
 import ProductionProcessPage from "../features/production/pages/ProductionProcessPage";
@@ -286,6 +287,10 @@ export const router = createBrowserRouter([
           {
             path: "/warehouse/issues",
             element: <GoodsIssuePage />,
+          },
+          {
+            path: "/warehouse/issues/:orderId",
+            element: <GoodsIssueDetailPage />,
           },
         ],
       },

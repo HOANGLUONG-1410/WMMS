@@ -202,13 +202,15 @@ public class GoodsReceiptService : IGoodsReceiptService
 
         await _context.SaveChangesAsync(ct);
 
-        // 4. Auto-Allocation theo ETD tăng dần (BR-005, BR-WHS-01)
+        // 4. Auto-Allocation ưu tiên đơn hàng nguồn của PO/PR trước, sau đó mới chia tiếp theo ETD tăng dần (BR-005, BR-WHS-01)
+        var prioritizedItemsByMaterial = await LoadSourceOrderItemIdsByMaterialAsync(po.PrId, ct);
         var allocationResults = new List<AutoAllocationResultDto>();
         foreach (var (materialId, _) in lines)
         {
             var stock = stocks[materialId];
             var material = po.Details.First(d => d.MaterialId == materialId).Material;
-            var allocatedForMaterial = await AllocateWaitingDemandAsync(stock, material, now, ct);
+            prioritizedItemsByMaterial.TryGetValue(materialId, out var prioritizedOrderItemIds);
+            var allocatedForMaterial = await AllocateWaitingDemandAsync(stock, material, prioritizedOrderItemIds, now, ct);
             if (allocatedForMaterial.Count > 0)
             {
                 allocationResults.AddRange(allocatedForMaterial);
@@ -269,11 +271,64 @@ public class GoodsReceiptService : IGoodsReceiptService
     }
 
     /// <summary>
+    /// Trích xuất danh sách <c>OrderItemId</c> nguồn gắn trong <c>SourceOrderIdsJson</c> của phiếu PR tạo nên PO đang nhập kho
+    /// nhằm đảm bảo vật tư vừa mua về ưu tiên phân bổ cho đúng đơn hàng nguồn trước khi chia cho các đơn chờ khác (SC-17, BR-WHS-01).
+    /// </summary>
+    private async Task<Dictionary<long, HashSet<long>>> LoadSourceOrderItemIdsByMaterialAsync(long prId, CancellationToken ct)
+    {
+        var map = new Dictionary<long, HashSet<long>>();
+        if (prId <= 0) return map;
+
+        var prItems = await _context.PurchaseRequestItems
+            .AsNoTracking()
+            .Where(i => i.PrId == prId && i.SourceOrderIdsJson != null)
+            .Select(i => new { i.MaterialId, i.SourceOrderIdsJson })
+            .ToListAsync(ct);
+
+        foreach (var item in prItems)
+        {
+            if (string.IsNullOrWhiteSpace(item.SourceOrderIdsJson)) continue;
+            try
+            {
+                using var doc = global::System.Text.Json.JsonDocument.Parse(item.SourceOrderIdsJson);
+                if (doc.RootElement.ValueKind != global::System.Text.Json.JsonValueKind.Array) continue;
+
+                foreach (var el in doc.RootElement.EnumerateArray())
+                {
+                    long orderItemId = 0;
+                    if (el.TryGetProperty("OrderItemId", out var p1) && p1.TryGetInt64(out var id1)) orderItemId = id1;
+                    else if (el.TryGetProperty("orderItemId", out var p2) && p2.TryGetInt64(out var id2)) orderItemId = id2;
+
+                    if (orderItemId > 0)
+                    {
+                        if (!map.TryGetValue(item.MaterialId, out var set))
+                        {
+                            set = new HashSet<long>();
+                            map[item.MaterialId] = set;
+                        }
+                        set.Add(orderItemId);
+                    }
+                }
+            }
+            catch
+            {
+                // Bỏ qua chuỗi JSON không đúng chuẩn mảng nguồn
+            }
+        }
+
+        return map;
+    }
+
+    /// <summary>
     /// Gom nhu cầu đang chờ vật tư (MaterialAllocation còn thiếu + dòng BOM WAITING_FOR_MATERIALS chưa có allocation),
-    /// sắp xếp ETD ASC rồi CreatedAt ASC và phân bổ phần tồn khả dụng mới về.
+    /// ưu tiên các dòng đơn hàng nguồn thuộc PR/PO đang nhập trước, sau đó sắp xếp ETD ASC rồi CreatedAt ASC để phân bổ tồn khả dụng mới về.
     /// </summary>
     private async Task<List<AutoAllocationResultDto>> AllocateWaitingDemandAsync(
-        MaterialStock stock, Material material, DateTime now, CancellationToken ct)
+        MaterialStock stock,
+        Material material,
+        HashSet<long>? prioritizedOrderItemIds,
+        DateTime now,
+        CancellationToken ct)
     {
         var materialId = material.MaterialId;
 
@@ -361,7 +416,8 @@ public class GoodsReceiptService : IGoodsReceiptService
         }
 
         var ordered = waiting
-            .OrderBy(a => a.OrderItem.CustomerOrder.EtdDate)
+            .OrderBy(a => prioritizedOrderItemIds != null && prioritizedOrderItemIds.Contains(a.OrderItemId) ? 0 : 1)
+            .ThenBy(a => a.OrderItem.CustomerOrder.EtdDate)
             .ThenBy(a => a.OrderItem.CustomerOrder.CreatedAt)
             .ThenBy(a => a.OrderItem.OrderItemId)
             .ToList();

@@ -8,6 +8,7 @@ import DateInputDdMmYyyy from "../../../components/ui/DateInputDdMmYyyy";
 import { usePurchaseRequests } from "../hooks/usePurchaseRequests";
 import { prStatusBadgeClass } from "../types";
 import PrDetailModal from "../components/PrDetailModal";
+import PrBomViewerModal from "../components/PrBomViewerModal";
 
 const STATUS_OPTIONS = ["PENDING_APPROVAL", "APPROVED", "REJECTED", "PO_ISSUED"];
 // Nhân viên Thu mua chỉ được xem PR đã duyệt (backend ép quy tắc này).
@@ -20,6 +21,9 @@ export default function PurchaseRequestPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const { currentUser } = useSession();
   const purchasingOnly = currentUser?.activeRole === ROLES.PURCHASING;
+  const canViewBom = ([ROLES.OWNER, ROLES.PLANNER] as string[]).includes(
+    currentUser?.activeRole || "",
+  );
   const statusOptions = purchasingOnly ? PURCHASING_STATUS_OPTIONS : STATUS_OPTIONS;
 
   const [searchInput, setSearchInput] = useState("");
@@ -30,6 +34,7 @@ export default function PurchaseRequestPage() {
   const [pageNumber, setPageNumber] = useState(1);
   const [pageSize, setPageSize] = useState(10);
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [bomPrId, setBomPrId] = useState<number | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
   // Tự động mở Modal nếu có ?prId= trên URL (khi chuyển từ Bước 1 sang)
@@ -246,15 +251,26 @@ export default function PurchaseRequestPage() {
                       </span>
                     </td>
                     <td className="py-4 px-6 text-right whitespace-nowrap">
-                      <button
-                        type="button"
-                        onClick={() => setSelectedId(pr.prId)}
-                        className="px-3.5 py-1.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs font-semibold rounded-lg shadow-2xs transition"
-                      >
-                        {currentUser?.activeRole === ROLES.OWNER && pr.prStatus === "PENDING_APPROVAL"
-                          ? "Xem & duyệt"
-                          : "Xem chi tiết"}
-                      </button>
+                      <div className="inline-flex items-center justify-end gap-2">
+                        {canViewBom && (
+                          <button
+                            type="button"
+                            onClick={() => setBomPrId(pr.prId)}
+                            className="px-3.5 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-xs font-semibold rounded-lg shadow-2xs transition cursor-pointer"
+                          >
+                            Xem BOM
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setSelectedId(pr.prId)}
+                          className="px-3.5 py-1.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs font-semibold rounded-lg shadow-2xs transition cursor-pointer"
+                        >
+                          {currentUser?.activeRole === ROLES.OWNER && pr.prStatus === "PENDING_APPROVAL"
+                            ? "Xem & duyệt"
+                            : "Xem chi tiết"}
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -309,6 +325,12 @@ export default function PurchaseRequestPage() {
         prId={selectedId}
         onClose={handleCloseModal}
         onSuccess={(msg) => setToast(msg)}
+        onOpenBom={canViewBom ? (id) => setBomPrId(id) : undefined}
+      />
+
+      <PrBomViewerModal
+        prId={bomPrId}
+        onClose={() => setBomPrId(null)}
       />
     </>
   );

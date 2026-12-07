@@ -1,11 +1,10 @@
-import { useState, useRef, useEffect, useMemo } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { TransformWrapper, TransformComponent } from 'react-zoom-pan-pinch';
 import { HeaderTopLeft } from '../../../components/layout/WmmsAppShell';
-// Tạm ẩn DateInputDdMmYyyy dùng cho sửa inline trên bảng Staging
-// import DateInputDdMmYyyy from '../../../components/ui/DateInputDdMmYyyy';
+import DateInputDdMmYyyy from '../../../components/ui/DateInputDdMmYyyy';
 import { useWmms } from '../../auth/hooks/WmmsContext';
 import { orderIntakeApi } from '../../../services/wmmsApi';
 import { hasCellError, validateStagingRowClient } from '../utils/stagingValidator';
@@ -45,9 +44,9 @@ export default function StagingGridPage() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const { setOrderSpaces, setCurrentSpaceKey, appendAuditLog } = useWmms();
 
-  // Quản lý ảnh bản vẽ từng dòng (tạm ẩn CRUD thêm/xóa ảnh)
-  // const rowImageInputRef = useRef<HTMLInputElement>(null);
-  // const activeImageRowIdxRef = useRef<number | null>(null);
+  // Quản lý ảnh bản vẽ từng dòng (chỉ cho sửa / đổi / gỡ ảnh trên dòng đã nạp từ Excel)
+  const rowImageInputRef = useRef<HTMLInputElement>(null);
+  const activeImageRowIdxRef = useRef<number | null>(null);
 
   const [hoverPreview, setHoverPreview] = useState<{
     visible: boolean;
@@ -74,17 +73,15 @@ export default function StagingGridPage() {
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [isHoveringDropzone, setIsHoveringDropzone] = useState(false);
 
-  // Thông tin đơn hàng (PO Header)
+  // Thông tin đơn hàng (PO Header — Khách hàng & Mã PO tự động lấy từ Excel, chỉ đọc)
   const [poNumber, setPoNumber] = useState('');
   const [selectedCustomerId, setSelectedCustomerId] = useState<number | ''>('');
   const [customerName, setCustomerName] = useState('');
   const [customerCountry, setCustomerCountry] = useState('');
-  const [isCustomerDropdownOpen, setIsCustomerDropdownOpen] = useState(false);
-  const customerDropdownRef = useRef<HTMLDivElement>(null);
   const [uploadedFileName, setUploadedFileName] = useState('');
   const [sheetName, setSheetName] = useState('');
 
-  // Danh sách dòng dữ liệu trên bảng Staging (chỉ nạp từ file Excel upload)
+  // Danh sách dòng dữ liệu trên bảng Staging (chỉ nạp từ file Excel upload, cho phép sửa inline thông tin)
   const [rows, setRows] = useState<any[]>([]);
 
   const [bannerAlert, setBannerAlert] = useState<{
@@ -92,8 +89,7 @@ export default function StagingGridPage() {
     text: string;
   } | null>(null);
 
-  // Tạm ẩn trạng thái kiểm tra lại lưới sau sửa inline
-  // const [isValidating, setIsValidating] = useState(false);
+  const [isValidating, setIsValidating] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
 
@@ -106,7 +102,7 @@ export default function StagingGridPage() {
 
   const customerList: CustomerOption[] = (customersRes?.data as CustomerOption[]) || [];
 
-  // Nếu người dùng đã nhập tên khách hàng trùng khít với danh sách vừa tải về thì tự gắn ID
+  // Nếu tên khách hàng bóc tách từ Excel trùng khít với danh mục có sẵn thì tự gắn ID
   useEffect(() => {
     const trimmed = customerName.trim().toLowerCase();
     if (!trimmed || customerList.length === 0) return;
@@ -120,20 +116,6 @@ export default function StagingGridPage() {
       }
     }
   }, [customerList, customerName, selectedCustomerId, customerCountry]);
-
-  // Đóng dropdown gợi ý khách hàng khi click ra ngoài
-  useEffect(() => {
-    const handleClickOutside = (e: MouseEvent) => {
-      if (
-        customerDropdownRef.current &&
-        !customerDropdownRef.current.contains(e.target as Node)
-      ) {
-        setIsCustomerDropdownOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, []);
 
   // Lắng nghe sự kiện kéo file trên toàn cửa sổ (Window Drag & Drop)
   useEffect(() => {
@@ -182,50 +164,7 @@ export default function StagingGridPage() {
     };
   }, []);
 
-  const filteredCustomers = useMemo(() => {
-    const kw = customerName.trim().toLowerCase();
-    if (!kw) return customerList;
-    return customerList.filter(
-      (c) =>
-        c.companyName.toLowerCase().includes(kw) ||
-        c.customerCode.toLowerCase().includes(kw) ||
-        (c.country || '').toLowerCase().includes(kw),
-    );
-  }, [customerList, customerName]);
-
   const isNewCustomer = Boolean(customerName.trim()) && selectedCustomerId === '';
-
-  const handleCustomerInputChange = (val: string) => {
-    setCustomerName(val);
-    setIsCustomerDropdownOpen(true);
-
-    const trimmed = val.trim().toLowerCase();
-    if (!trimmed) {
-      setSelectedCustomerId('');
-      return;
-    }
-
-    const exactMatch = customerList.find(
-      (c) =>
-        c.companyName.trim().toLowerCase() === trimmed ||
-        c.customerCode.trim().toLowerCase() === trimmed,
-    );
-    if (exactMatch) {
-      setSelectedCustomerId(exactMatch.customerId);
-      if (exactMatch.country) {
-        setCustomerCountry(exactMatch.country);
-      }
-    } else {
-      setSelectedCustomerId('');
-    }
-  };
-
-  const handleSelectCustomerOption = (c: CustomerOption) => {
-    setCustomerName(c.companyName);
-    setSelectedCustomerId(c.customerId);
-    setCustomerCountry(c.country || '');
-    setIsCustomerDropdownOpen(false);
-  };
 
   // Tính tổng số ô lỗi đỏ trên toàn bộ lưới (BR-ORD-02)
   const totalErrorCells = rows.reduce(
@@ -235,13 +174,72 @@ export default function StagingGridPage() {
   const canConfirmOrder =
     rows.length > 0 && totalErrorCells === 0 && rows.every((r) => Boolean(r.isRowValid));
 
-  // Tạm ẩn các handler CRUD trực tiếp trên lưới Staging (Sửa inline, Thêm dòng, Xóa dòng, Thêm/Xóa ảnh)
-  // const handleCellChange = ...
-  // const handleAddRow = ...
-  // const handleDeleteRowAt = ...
-  // const handleTriggerAddRowImage = ...
-  // const handleRowImageSelected = ...
-  // const handleRemoveRowImage = ...
+  /** Cập nhật giá trị ô khi người dùng sửa inline thông tin sản phẩm */
+  const handleCellChange = (rowIndex: number, field: string, value: any) => {
+    setRows((prev) =>
+      prev.map((row, idx) => {
+        if (idx !== rowIndex) return row;
+        const updatedRow = { ...row, [field]: value };
+        return validateStagingRowClient(updatedRow);
+      })
+    );
+  };
+
+  /** Kích hoạt chọn file ảnh bản vẽ cho một dòng cụ thể */
+  const handleTriggerAddRowImage = (idx: number) => {
+    activeImageRowIdxRef.current = idx;
+    if (rowImageInputRef.current) {
+      rowImageInputRef.current.value = '';
+      rowImageInputRef.current.click();
+    }
+  };
+
+  /** Xử lý khi người dùng chọn xong file ảnh cho một dòng */
+  const handleRowImageSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    const targetIdx = activeImageRowIdxRef.current;
+    if (!file || targetIdx === null || targetIdx < 0) return;
+
+    if (!file.type.startsWith('image/')) {
+      toast.error('Vui lòng chọn tệp hình ảnh (PNG, JPG, WEBP, GIF)!');
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = reader.result as string;
+      setRows((prev) =>
+        prev.map((row, i) => {
+          if (i !== targetIdx) return row;
+          return {
+            ...row,
+            productImageUrl: dataUrl,
+            technicalDrawingUrl: dataUrl,
+            technicalDrawingName: file.name,
+          };
+        })
+      );
+      toast.success(`Đã cập nhật ảnh bản vẽ cho dòng #${targetIdx + 1}!`);
+    };
+    reader.readAsDataURL(file);
+  };
+
+  /** Gỡ ảnh bản vẽ của một dòng cụ thể */
+  const handleRemoveRowImage = (idx: number) => {
+    setHoverPreview(null);
+    setRows((prev) =>
+      prev.map((row, i) => {
+        if (i !== idx) return row;
+        return {
+          ...row,
+          productImageUrl: null,
+          technicalDrawingUrl: null,
+          technicalDrawingName: '',
+        };
+      })
+    );
+    toast.info(`Đã gỡ ảnh bản vẽ dòng #${idx + 1}.`);
+  };
 
   /** Xử lý file Excel được tải lên (từ nút bấm hoặc kéo thả) */
   const processExcelFile = async (file: File) => {
@@ -257,11 +255,11 @@ export default function StagingGridPage() {
     setIsUploading(true);
 
     try {
-      // Truyền poNumber = null để BE luôn bóc tách và trả về đúng Mã đơn hàng (PO#...) từ file Excel vừa upload
+      // Truyền poNumber = null và customerId = null để BE luôn bóc tách đúng Mã PO & Tên Khách hàng từ file Excel vừa upload
       const apiRes = await orderIntakeApi.uploadExcelPoToStaging(
         file,
         null,
-        selectedCustomerId || null
+        null
       );
 
       const data = apiRes?.data;
@@ -269,21 +267,27 @@ export default function StagingGridPage() {
         setRows(data.rows.map((r: any) => validateStagingRowClient(r)));
         setSheetName(data.sheetName || 'Trang tính');
         setPoNumber(data.poNumber || '');
-        if (data.customerId || data.customerName) {
-          const detectedName = String(data.customerName || '').trim();
+
+        const detectedName = String(data.customerName || '').trim();
+        if (detectedName) {
           const matchedCustomer = customerList.find(
             (c) =>
               (data.customerId && c.customerId === Number(data.customerId)) ||
-              (detectedName &&
-                c.companyName.trim().toLowerCase() === detectedName.toLowerCase()),
+              c.companyName.trim().toLowerCase() === detectedName.toLowerCase(),
           );
           if (matchedCustomer) {
             setSelectedCustomerId(matchedCustomer.customerId);
             setCustomerName(matchedCustomer.companyName);
-            if (matchedCustomer.country) {
-              setCustomerCountry(matchedCustomer.country);
-            }
+            setCustomerCountry(matchedCustomer.country || '');
+          } else {
+            setSelectedCustomerId('');
+            setCustomerName(detectedName);
+            setCustomerCountry('');
           }
+        } else {
+          setSelectedCustomerId('');
+          setCustomerName('');
+          setCustomerCountry('');
         }
 
         setBannerAlert({
@@ -322,15 +326,93 @@ export default function StagingGridPage() {
     }
   };
 
-  // Tạm ẩn handler "Kiểm tra lại dữ liệu" sau sửa inline
-  // const handleValidateGridAgain = async () => { ... };
+  /** Nút "Kiểm tra lại dữ liệu": Gửi lên Backend hoặc kiểm tra client sau khi sửa inline */
+  const handleValidateGridAgain = async () => {
+    if (rows.length === 0) return;
+
+    setIsValidating(true);
+    const revalidated = rows.map((r, i) =>
+      validateStagingRowClient({ ...r, rowNumber: i + 1 })
+    );
+    setRows(revalidated);
+
+    try {
+      const apiRes = await orderIntakeApi.validateStagingGrid({
+        fileName: uploadedFileName || 'Staging_Grid.xlsx',
+        poNumber: poNumber.trim() || 'PO-NEW',
+        customerId: selectedCustomerId || null,
+        customerName: customerName.trim(),
+        rows: revalidated,
+      });
+
+      if (apiRes?.data?.rows) {
+        setRows(
+          apiRes.data.rows.map((r: any, i: number) => {
+            const prev = revalidated[i];
+            return validateStagingRowClient({
+              ...r,
+              productImageUrl: prev?.productImageUrl ?? r.productImageUrl,
+              technicalDrawingUrl: prev?.technicalDrawingUrl ?? r.technicalDrawingUrl,
+              technicalDrawingName: prev?.technicalDrawingName ?? r.technicalDrawingName,
+            });
+          })
+        );
+      }
+
+      const errCount = apiRes?.data?.errorCellCount ?? 0;
+      if (errCount === 0) {
+        setBannerAlert({
+          type: 'success',
+          text: `Toàn bộ ${revalidated.length} dòng sản phẩm đều hợp lệ! Đã sẵn sàng bấm "Xác nhận & Tạo Order Space".`,
+        });
+        toast.success('Kiểm tra dữ liệu thành công!');
+      } else {
+        setBannerAlert({
+          type: 'error',
+          text: `Phát hiện ${errCount} lỗi định dạng (bôi đỏ). Vui lòng sửa trực tiếp trên ô trước khi xác nhận đơn.`,
+        });
+        toast.error(`Còn ${errCount} ô lỗi định dạng cần sửa.`);
+      }
+    } catch (err: any) {
+      const isNetworkError = !err?.status || err?.status === 0;
+      if (!isNetworkError) {
+        const errorMsg =
+          err?.response?.data?.message ||
+          err?.message ||
+          'Kiểm tra dữ liệu thất bại từ máy chủ.';
+        setBannerAlert({
+          type: 'error',
+          text: errorMsg,
+        });
+        toast.error(errorMsg);
+      } else {
+        const remainingErrors = revalidated.reduce(
+          (sum, r) => sum + (r.cellErrors?.length || 0),
+          0
+        );
+        if (remainingErrors === 0) {
+          setBannerAlert({
+            type: 'success',
+            text: `Toàn bộ ${revalidated.length} dòng sản phẩm đã sạch lỗi.`,
+          });
+        } else {
+          setBannerAlert({
+            type: 'error',
+            text: `Còn ${remainingErrors} ô lỗi định dạng cần chỉnh sửa trực tiếp.`,
+          });
+        }
+      }
+    } finally {
+      setIsValidating(false);
+    }
+  };
 
   /** Nút "Confirm & Create Order Space": Xác nhận đơn và tạo Order Space */
   const handleConfirmAndCreateOrderSpace = async () => {
     if (!canConfirmOrder) return;
 
     if (!customerName.trim()) {
-      toast.error('Vui lòng nhập hoặc chọn Khách hàng!');
+      toast.error('Không tìm thấy tên Khách hàng trong file Excel. Vui lòng kiểm tra lại file PO!');
       return;
     }
 
@@ -439,16 +521,21 @@ export default function StagingGridPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
-            {/* Tạm ẩn nút Kiểm tra lại dữ liệu (không cho sửa inline trên bảng Staging)
             <button
               type="button"
-              disabled={isValidating}
+              disabled={isValidating || rows.length === 0}
               onClick={handleValidateGridAgain}
-              className="px-4 py-2.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-sm font-semibold rounded-lg shadow-xs transition flex items-center gap-2 cursor-pointer"
+              className={`px-4 py-2.5 text-sm font-semibold rounded-lg border shadow-xs transition flex items-center gap-2 ${
+                rows.length === 0 || isValidating
+                  ? 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed'
+                  : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-300 cursor-pointer'
+              }`}
             >
-              <span>Kiểm tra lại dữ liệu</span>
+              <svg className="w-4 h-4 text-slate-500" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+              </svg>
+              <span>{isValidating ? 'Đang kiểm tra...' : 'Kiểm tra lại dữ liệu'}</span>
             </button>
-            */}
 
             <button
               type="button"
@@ -469,7 +556,7 @@ export default function StagingGridPage() {
                   : canConfirmOrder
                   ? 'Xác nhận & Tạo Order Space'
                   : totalErrorCells > 0
-                  ? `Còn ${totalErrorCells} lỗi định dạng trong file Excel`
+                  ? `Còn ${totalErrorCells} lỗi định dạng cần sửa`
                   : 'Tải file Excel để tạo đơn hàng'}
               </span>
             </button>
@@ -479,7 +566,7 @@ export default function StagingGridPage() {
         {/* Customer & PO Metadata Card */}
         <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-xs">
           <div className="grid grid-cols-1 md:grid-cols-4 gap-5">
-            <div ref={customerDropdownRef} className="relative">
+            <div>
               <div className="flex items-center justify-between h-5 mb-1.5">
                 <label className="block text-sm font-medium text-slate-700">
                   Khách hàng <span className="text-rose-500">*</span>
@@ -490,84 +577,14 @@ export default function StagingGridPage() {
                   </span>
                 )}
               </div>
-              <div className="relative flex items-center">
-                <input
-                  type="text"
-                  value={customerName}
-                  onFocus={() => setIsCustomerDropdownOpen(true)}
-                  onChange={(e) => handleCustomerInputChange(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Escape') setIsCustomerDropdownOpen(false);
-                  }}
-                  placeholder="Chọn hoặc nhập tên khách hàng"
-                  className="w-full pl-3.5 pr-9 py-2 text-sm rounded-lg border border-slate-300 bg-white text-slate-800 font-medium focus:outline-none focus:ring-2 focus:ring-blue-600"
-                />
-                <button
-                  type="button"
-                  tabIndex={-1}
-                  onClick={() => setIsCustomerDropdownOpen((prev) => !prev)}
-                  aria-label="Mở danh sách khách hàng gợi ý"
-                  className="absolute inset-y-0 right-1 my-1 w-7 flex items-center justify-center rounded-md text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition-colors cursor-pointer"
-                >
-                  <svg
-                    className="w-3.5 h-3.5 block shrink-0 transition-transform duration-150"
-                    style={{
-                      transform: isCustomerDropdownOpen ? 'rotate(180deg)' : 'rotate(0deg)',
-                    }}
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth={2}
-                    viewBox="0 0 24 24"
-                  >
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M6 9l6 6 6-6" />
-                  </svg>
-                </button>
-              </div>
-
-              {isCustomerDropdownOpen && (
-                <div className="absolute z-30 mt-1 w-full max-h-60 overflow-y-auto rounded-lg border border-slate-200 bg-white shadow-lg divide-y divide-slate-100">
-                  {filteredCustomers.length > 0 ? (
-                    filteredCustomers.map((c) => {
-                      const isSelected = selectedCustomerId === c.customerId;
-                      return (
-                        <button
-                          key={c.customerId}
-                          type="button"
-                          onClick={() => handleSelectCustomerOption(c)}
-                          className={`w-full px-3.5 py-2.5 text-left text-sm flex items-center justify-between gap-2 transition cursor-pointer ${
-                            isSelected
-                              ? 'bg-blue-50 text-blue-700 font-semibold'
-                              : 'hover:bg-slate-50 text-slate-800'
-                          }`}
-                        >
-                          <div className="min-w-0">
-                            <div className="truncate">{c.companyName}</div>
-                            <div className="text-[11px] text-slate-400 font-mono truncate">
-                              {c.customerCode}
-                            </div>
-                          </div>
-                          <span className="text-xs text-slate-500 shrink-0">
-                            {c.country || 'N/A'}
-                          </span>
-                        </button>
-                      );
-                    })
-                  ) : !customerName.trim() ? (
-                    <div className="px-3.5 py-3 text-xs text-slate-500">
-                      Chưa có khách hàng trong danh mục. Hãy nhập tên để tạo mới.
-                    </div>
-                  ) : null}
-
-                  {isNewCustomer && (
-                    <div className="px-3.5 py-2.5 bg-emerald-50/60 text-xs text-emerald-800 flex items-start gap-2">
-                      <span className="font-bold shrink-0">+</span>
-                      <span>
-                        Khách hàng mới <strong>&ldquo;{customerName.trim()}&rdquo;</strong> sẽ được tự động tạo khi xác nhận đơn hàng.
-                      </span>
-                    </div>
-                  )}
-                </div>
-              )}
+              <input
+                type="text"
+                readOnly
+                value={customerName}
+                placeholder="—"
+                title="Tên khách hàng được tự động lấy từ file Excel"
+                className="w-full px-3.5 py-2 text-sm rounded-lg border border-slate-300 bg-slate-50 text-slate-800 font-medium focus:outline-none"
+              />
             </div>
 
             <div>
@@ -783,83 +800,104 @@ export default function StagingGridPage() {
                         {idx + 1}
                       </td>
 
-                      {/* Các ô dữ liệu chỉ đọc sau khi bóc tách Excel (tạm ẩn input sửa inline) */}
+                      {/* Cho phép sửa inline thông tin từng dòng sản phẩm sau khi tải file Excel */}
                       <td className="py-2.5 px-3">
-                        <div
-                          className={`px-3 py-1.5 text-sm rounded-lg border font-mono ${
+                        <input
+                          type="text"
+                          value={row.productSku || ''}
+                          placeholder="Mã SKU"
+                          onChange={(e) => handleCellChange(idx, 'productSku', e.target.value)}
+                          className={`w-full px-3 py-1.5 text-sm rounded-lg border font-mono focus:outline-none focus:ring-2 focus:ring-blue-600 ${
                             hasCellError(row, 'productSku')
                               ? 'bg-rose-50 border-rose-500 text-rose-800 font-semibold'
-                              : 'bg-slate-50/70 border-slate-200 text-slate-800'
+                              : 'bg-white border-slate-300 text-slate-800'
                           }`}
-                        >
-                          {row.productSku || '—'}
-                        </div>
+                        />
                       </td>
 
                       <td className="py-2.5 px-3">
-                        <div
-                          className={`px-3 py-1.5 text-sm rounded-lg border ${
+                        <input
+                          type="text"
+                          value={row.productDescription || ''}
+                          placeholder="Tên / Mô tả sản phẩm"
+                          onChange={(e) =>
+                            handleCellChange(idx, 'productDescription', e.target.value)
+                          }
+                          className={`w-full px-3 py-1.5 text-sm rounded-lg border focus:outline-none focus:ring-2 focus:ring-blue-600 ${
                             hasCellError(row, 'productDescription')
                               ? 'bg-rose-50 border-rose-500 text-rose-800 font-semibold'
-                              : 'bg-slate-50/70 border-slate-200 text-slate-800'
+                              : 'bg-white border-slate-300 text-slate-800'
                           }`}
-                        >
-                          {row.productDescription || '—'}
-                        </div>
+                        />
                       </td>
 
                       <td className="py-2.5 px-3">
-                        <div
-                          className={`px-3 py-1.5 text-sm rounded-lg border ${
+                        <input
+                          type="text"
+                          value={row.dimensionsMm || ''}
+                          placeholder="1600 x 450 x 800"
+                          title="Định dạng Dài x Rộng x Cao (ví dụ: 1600 x 450 x 800)"
+                          onChange={(e) => handleCellChange(idx, 'dimensionsMm', e.target.value)}
+                          className={`w-full px-3 py-1.5 text-sm rounded-lg border focus:outline-none focus:ring-2 focus:ring-blue-600 ${
                             hasCellError(row, 'dimensionsMm')
                               ? 'bg-rose-50 border-rose-500 text-rose-800 font-semibold'
-                              : 'bg-slate-50/70 border-slate-200 text-slate-800'
+                              : 'bg-white border-slate-300 text-slate-800'
                           }`}
-                        >
-                          {row.dimensionsMm || '—'}
-                        </div>
+                        />
                       </td>
 
                       <td className="py-2.5 px-3">
-                        <div
-                          className={`px-3 py-1.5 text-sm rounded-lg border ${
+                        <input
+                          type="text"
+                          value={row.finishColor || ''}
+                          placeholder="Màu sơn / Hoàn thiện"
+                          onChange={(e) => handleCellChange(idx, 'finishColor', e.target.value)}
+                          className={`w-full px-3 py-1.5 text-sm rounded-lg border focus:outline-none focus:ring-2 focus:ring-blue-600 ${
                             hasCellError(row, 'finishColor')
                               ? 'bg-rose-50 border-rose-500 text-rose-800 font-semibold'
-                              : 'bg-slate-50/70 border-slate-200 text-slate-800'
+                              : 'bg-white border-slate-300 text-slate-800'
                           }`}
-                        >
-                          {row.finishColor || '—'}
-                        </div>
-                      </td>
-
-                      <td className="py-2.5 px-3 text-right">
-                        <div
-                          className={`px-3 py-1.5 text-sm rounded-lg border font-semibold tabular-nums ${
-                            hasCellError(row, 'orderQty')
-                              ? 'bg-rose-50 border-rose-500 text-rose-800'
-                              : 'bg-slate-50/70 border-slate-200 text-slate-800'
-                          }`}
-                        >
-                          {row.orderQty ?? '—'}
-                        </div>
+                        />
                       </td>
 
                       <td className="py-2.5 px-3">
-                        <div
-                          className={`px-3 py-1.5 text-sm rounded-lg border ${
+                        <input
+                          type="number"
+                          min="1"
+                          value={row.orderQty ?? ''}
+                          onChange={(e) => handleCellChange(idx, 'orderQty', e.target.value)}
+                          className={`w-full px-3 py-1.5 text-sm rounded-lg border text-right tabular-nums focus:outline-none focus:ring-2 focus:ring-blue-600 ${
+                            hasCellError(row, 'orderQty')
+                              ? 'bg-rose-50 border-rose-500 text-rose-800 font-semibold'
+                              : 'bg-white border-slate-300 text-slate-800 font-semibold'
+                          }`}
+                        />
+                      </td>
+
+                      <td className="py-2.5 px-3">
+                        <DateInputDdMmYyyy
+                          allowRawInvalid
+                          value={row.targetEtd ? String(row.targetEtd).split('T')[0] : ''}
+                          onChange={(val) => handleCellChange(idx, 'targetEtd', val)}
+                          className={`w-full px-3 py-1.5 text-sm rounded-lg border focus:outline-none focus:ring-2 focus:ring-blue-600 ${
                             hasCellError(row, 'targetEtd')
                               ? 'bg-rose-50 border-rose-500 text-rose-800 font-semibold'
-                              : 'bg-slate-50/70 border-slate-200 text-slate-800'
+                              : 'bg-white border-slate-300 text-slate-800'
                           }`}
-                        >
-                          {row.targetEtd ? String(row.targetEtd).split('T')[0] : '—'}
-                        </div>
+                        />
                       </td>
 
                       <td className="py-2.5 px-3">
-                        <div className="px-2.5 py-1.5 text-sm rounded-lg border border-slate-200 bg-slate-50/70 font-medium text-slate-700">
-                          {row.fscRequired ? 'FSC 100%' : 'Không'}
-                        </div>
+                        <select
+                          value={row.fscRequired ? 'true' : 'false'}
+                          onChange={(e) =>
+                            handleCellChange(idx, 'fscRequired', e.target.value === 'true')
+                          }
+                          className="w-full px-2.5 py-1.5 text-sm rounded-lg border border-slate-300 bg-white font-medium focus:outline-none focus:ring-2 focus:ring-blue-600"
+                        >
+                          <option value="true">FSC 100%</option>
+                          <option value="false">Không</option>
+                        </select>
                       </td>
 
                       <td className="py-2.5 px-3 min-w-[200px]">
@@ -903,19 +941,36 @@ export default function StagingGridPage() {
                                     alt={drawingTitle}
                                     className="w-7 h-7 rounded object-cover border border-slate-200 shrink-0 bg-white"
                                   />
-                                  <span className="text-xs font-mono font-medium text-slate-700 truncate block max-w-[130px]">
+                                  <span className="text-xs font-mono font-medium text-slate-700 truncate block max-w-[110px]">
                                     {drawingTitle}
                                   </span>
                                 </button>
-                                {/* Tạm ẩn nút xóa ảnh dòng
-                                <button type="button" onClick={() => handleRemoveRowImage(idx)}>✕</button>
-                                */}
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleRemoveRowImage(idx);
+                                  }}
+                                  className="w-5 h-5 rounded hover:bg-rose-100 hover:text-rose-600 text-slate-400 flex items-center justify-center text-xs transition cursor-pointer shrink-0"
+                                  title="Gỡ ảnh bản vẽ này"
+                                >
+                                  ✕
+                                </button>
                               </div>
                             );
                           }
 
                           return (
-                            <span className="text-xs text-slate-400">Không có ảnh</span>
+                            <button
+                              type="button"
+                              onClick={() => handleTriggerAddRowImage(idx)}
+                              className="w-full py-1.5 px-2.5 rounded-lg border border-dashed border-blue-300 hover:border-blue-500 bg-blue-50/50 hover:bg-blue-50 text-blue-600 text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer"
+                            >
+                              <svg className="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
+                                <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" />
+                              </svg>
+                              <span>Thêm ảnh</span>
+                            </button>
                           );
                         })()}
                       </td>
@@ -934,9 +989,14 @@ export default function StagingGridPage() {
         </div>
       </div>
 
-      {/* Tạm ẩn hidden file input thêm ảnh bản vẽ từng dòng
-      <input ref={rowImageInputRef} type="file" accept="image/*" onChange={handleRowImageSelected} className="hidden" />
-      */}
+      {/* Hidden file input để chọn/đổi ảnh bản vẽ cho từng dòng */}
+      <input
+        ref={rowImageInputRef}
+        type="file"
+        accept="image/*"
+        onChange={handleRowImageSelected}
+        className="hidden"
+      />
 
       {/* Hover preview tooltip */}
       {hoverPreview?.visible && (
@@ -1059,15 +1119,39 @@ export default function StagingGridPage() {
               )}
             </TransformWrapper>
 
-            <div className="px-6 py-3.5 border-t border-slate-200 flex items-center justify-end bg-white shrink-0">
-              {/* Tạm ẩn nút Xóa ảnh này & Đổi ảnh khác (không cho sửa/xóa trên Staging) */}
+            <div className="px-6 py-3.5 border-t border-slate-200 flex items-center justify-between bg-white shrink-0">
               <button
                 type="button"
-                onClick={() => setModalPreview(null)}
-                className="px-4 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition cursor-pointer"
+                onClick={() => {
+                  const rowIdx = modalPreview.rowIndex;
+                  setModalPreview(null);
+                  handleRemoveRowImage(rowIdx);
+                }}
+                className="px-3.5 py-2 text-xs font-semibold text-rose-600 hover:bg-rose-50 border border-rose-200 rounded-lg transition cursor-pointer"
               >
-                Đóng
+                Gỡ ảnh này
               </button>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const rowIdx = modalPreview.rowIndex;
+                    setModalPreview(null);
+                    handleTriggerAddRowImage(rowIdx);
+                  }}
+                  className="px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition cursor-pointer"
+                >
+                  Đổi ảnh khác
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setModalPreview(null)}
+                  className="px-4 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition cursor-pointer"
+                >
+                  Đóng
+                </button>
+              </div>
             </div>
           </div>
         </div>
