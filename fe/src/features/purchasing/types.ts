@@ -90,6 +90,8 @@ export interface PurchaseRequestDetail extends PurchaseRequestListItem {
   rejectionReason?: string | null;
   purchaseOrdersCount: number;
   contributingSpaceKeys: string[];
+  isScrapReplenishmentPr?: boolean;
+  canReject?: boolean;
   items: PurchaseRequestItem[];
 }
 

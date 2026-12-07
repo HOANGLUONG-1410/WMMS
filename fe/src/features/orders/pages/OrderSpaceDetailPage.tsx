@@ -1143,10 +1143,10 @@ export default function OrderSpaceDetailPage() {
                   />
                   <div className="text-xs">
                     <span className="font-bold text-amber-900">
-                      Kích hoạt chế độ Chạy trước (Overdrive) hàng loạt
+                      Kích hoạt chế độ Chạy trước (Overdrive) theo vật tư hiện có
                     </span>
                     <p className="text-slate-600 mt-0.5">
-                      Cho phép các lô sản xuất bắt đầu chạy ngay công đoạn sơ chế trước điểm dừng Hold Point kể cả khi chưa hoàn tất xuất kho vật tư.
+                      Đối chiếu vật tư trong kho: đủ nguyên liệu bao nhiêu sản phẩm thì phát hành sản xuất trước bấy nhiêu; phần thiếu nguyên liệu sẽ không được kích hoạt cho đến khi đủ vật tư.
                     </p>
                   </div>
                 </label>
@@ -1154,7 +1154,7 @@ export default function OrderSpaceDetailPage() {
                 {bulkAllowOverdrive && (
                   <div>
                     <label className="block text-xs font-bold text-slate-700 mb-1">
-                      Lý do giải trình kỹ thuật (bắt buộc):
+                      Ghi chú phát hành (không bắt buộc):
                     </label>
                     <textarea
                       rows={2}
@@ -1162,8 +1162,7 @@ export default function OrderSpaceDetailPage() {
                       value={bulkOverdriveJustification}
                       onChange={(e) => setBulkOverdriveJustification(e.target.value)}
                       className="w-full px-3 py-2 border border-amber-300 bg-white rounded-lg text-xs"
-                      placeholder="Nhập lý do chạy trước hàng loạt (tối đa 500 ký tự)..."
-                      required
+                      placeholder="Nhập ghi chú nếu cần (tối đa 500 ký tự)..."
                     />
                   </div>
                 )}

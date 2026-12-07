@@ -228,6 +228,14 @@ public class OverdriveOperationResultDto
     public int? HoldPointStageSeq { get; set; }
     public string BatchStatus { get; set; } = string.Empty;
     public string BatchStatusLabel => WmmsStatusLabelHelper.ToBatchStatusLabel(BatchStatus);
+    /// <summary>ID lô nhỏ vừa tách ra để chạy trước theo vật tư hiện có (nếu tách một phần từ lô đang khóa).</summary>
+    public long? SpawnedBatchId { get; set; }
+    /// <summary>Mã lô nhỏ vừa tách ra để chạy trước (nếu tách một phần).</summary>
+    public string? SpawnedBatchCode { get; set; }
+    /// <summary>Số lượng sản phẩm được mở khóa sản xuất ngay theo lượng nguyên liệu trong kho.</summary>
+    public int UnlockedQty { get; set; }
+    /// <summary>Số lượng sản phẩm còn giữ lại trạng thái tạm khóa chờ bổ sung nguyên liệu.</summary>
+    public int RemainingLockedQty { get; set; }
     public string Message { get; set; } = string.Empty;
 }
 

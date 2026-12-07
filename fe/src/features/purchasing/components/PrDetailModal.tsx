@@ -144,6 +144,12 @@ export default function PrDetailModal({ prId, onClose, onSuccess }: PrDetailModa
                 </table>
               </div>
 
+              {canReview && pr?.isScrapReplenishmentPr && (
+                <div className="px-3.5 py-2.5 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900 font-medium">
+                  Phiếu yêu cầu mua bù nguyên vật liệu cho lô sản xuất bù phế phẩm đã phê duyệt — chỉ hỗ trợ <strong>Duyệt phiếu</strong> để đảm bảo cấp đủ vật tư hoàn thành 100% đơn hàng.
+                </div>
+              )}
+
               {canReview && (
                 <div>
                   <label className="block text-sm font-semibold text-slate-700 mb-1.5">
@@ -172,14 +178,16 @@ export default function PrDetailModal({ prId, onClose, onSuccess }: PrDetailModa
           </button>
           {canReview && (
             <>
-              <button
-                type="button"
-                onClick={() => setRejectOpen(true)}
-                disabled={approveMutation.isPending}
-                className="px-4 py-2.5 bg-white hover:bg-rose-50 text-rose-600 border border-rose-300 text-sm font-semibold rounded-lg transition disabled:opacity-60"
-              >
-                Từ chối
-              </button>
+              {pr?.canReject !== false && !pr?.isScrapReplenishmentPr && (
+                <button
+                  type="button"
+                  onClick={() => setRejectOpen(true)}
+                  disabled={approveMutation.isPending}
+                  className="px-4 py-2.5 bg-white hover:bg-rose-50 text-rose-600 border border-rose-300 text-sm font-semibold rounded-lg transition disabled:opacity-60"
+                >
+                  Từ chối
+                </button>
+              )}
               <button
                 type="button"
                 onClick={handleApprove}

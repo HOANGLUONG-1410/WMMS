@@ -7,7 +7,9 @@ using WMMS.Application.Interfaces.Services;
 using WMMS.Domain.Constants;
 using WMMS.Domain.Entities.CatalogBom;
 using WMMS.Domain.Entities.Identity;
+using WMMS.Domain.Entities.InventoryPr;
 using WMMS.Domain.Entities.KanbanQc;
+using WMMS.Domain.Entities.Orders;
 using WMMS.Domain.Enums;
 using WMMS.Domain.Exceptions;
 
@@ -182,10 +184,42 @@ public class ProductionOrderService : IProductionOrderService
                 "ALL_QTY_ALREADY_RELEASED");
         }
 
-        // [SC-19 CORE]: Bước 3 - Thuật toán tách lô thông minh theo công suất trạm máy (BR-005, UC-62)
-        // - Trường hợp 1: Phân bổ tùy chỉnh (CustomBatchSplits): kiểm tra tổng số lượng các lô con không vượt quá RemainingQty.
-        // - Trường hợp 2: Tự động chia theo công suất trạm (StationCapacity, mặc định 100 SP/lô):
-        //   Số lô N = ceil(RemainingQty / StationCapacity). Vòng lặp chia từng lô theo min(temp, StationCapacity).
+        // [SC-19 CORE & OVERDRIVE]: Bước 3 - Đối chiếu tồn kho vật tư cho dòng sản phẩm (Đủ vật tư bao nhiêu làm bấy nhiêu)
+        // • Chế độ 1 (AllowOverdrive = false): Đợi đủ 100% vật tư cho toàn bộ số lượng còn lại mới được phát hành lệnh sản xuất.
+        // • Chế độ 2 (AllowOverdrive = true): Đối chiếu vật tư đã giữ chỗ / xuất kho; chỉ phát hành tối đa đúng số sản phẩm đủ vật tư
+        //   (ví dụ tổng 100 SP nhưng kho chỉ đủ cho 20 SP -> chỉ phát hành 20 SP, khóa 80 SP còn lại chờ đủ vật tư).
+        var activeAllocations = orderItem.MaterialAllocations
+            .Where(a => a.AllocationStatus != AllocationStatusEnum.RELEASED)
+            .ToList();
+
+        var (_, producibleNowQty) = CalculateProducibleQuantities(orderItem, activeAllocations, alreadyReleasedQty, remainingQty);
+
+        int maxReleasableNowQty;
+        if (request.AllowOverdrive)
+        {
+            if (producibleNowQty <= 0)
+            {
+                throw new DomainException(
+                    $"Kho hiện chưa có đủ nguyên vật liệu để sản xuất thêm sản phẩm nào (0/{remainingQty} SP còn lại). Không được phép kích hoạt sản xuất khi chưa đủ nguyên liệu; vui lòng bổ sung vật tư rồi phát hành lại.",
+                    "OVERDRIVE_ZERO_PRODUCIBLE");
+            }
+            maxReleasableNowQty = producibleNowQty;
+        }
+        else
+        {
+            if (orderItem.BomHeader != null && orderItem.BomHeader.BomDetails.Count > 0 && producibleNowQty < remainingQty)
+            {
+                string detailMsg = producibleNowQty > 0
+                    ? $"Kho chưa đủ vật tư cho toàn bộ {remainingQty} SP còn lại (hiện chỉ đủ nguyên liệu cho tối đa {producibleNowQty}/{remainingQty} SP). Vui lòng đợi đủ 100% vật tư hoặc chọn chế độ Chạy trước (Overdrive) để phát hành trước {producibleNowQty} SP."
+                    : $"Kho chưa có đủ nguyên vật liệu cho sản phẩm '{product.ProductName}' (0/{remainingQty} SP). Vui lòng đợi nhập và giữ chỗ đủ 100% vật tư trước khi phát hành lệnh sản xuất.";
+                throw new DomainException(detailMsg, "INSUFFICIENT_MATERIAL_WAIT_FULL");
+            }
+            maxReleasableNowQty = remainingQty;
+        }
+
+        // [SC-19 CORE]: Bước 4 - Thuật toán tách lô thông minh theo công suất trạm máy (BR-005, UC-62)
+        // - Trường hợp 1: Phân bổ tùy chỉnh (CustomBatchSplits): kiểm tra tổng số lượng các lô con không vượt quá maxReleasableNowQty.
+        // - Trường hợp 2: Tự động chia theo công suất trạm (StationCapacity, mặc định 100 SP/lô) trên maxReleasableNowQty.
         List<int> splits;
         int stationCapacity = request.MaxBatchSize.GetValueOrDefault(100);
         if (stationCapacity <= 0) stationCapacity = 100;
@@ -193,6 +227,12 @@ public class ProductionOrderService : IProductionOrderService
         if (request.CustomBatchSplits != null && request.CustomBatchSplits.Count > 0)
         {
             int sumSplits = request.CustomBatchSplits.Sum();
+            if (request.AllowOverdrive && sumSplits > maxReleasableNowQty)
+            {
+                throw new DomainException(
+                    $"Tổng số lượng phát hành tùy chỉnh ({sumSplits} SP) vượt quá số lượng tối đa có thể sản xuất từ vật tư hiện có trong kho ({maxReleasableNowQty}/{remainingQty} SP). Phần còn thiếu ({remainingQty - maxReleasableNowQty} SP) không được phép kích hoạt.",
+                    "OVERDRIVE_EXCEEDS_AVAILABLE_MATERIAL");
+            }
             if (sumSplits > remainingQty)
             {
                 throw new DomainException(
@@ -204,10 +244,10 @@ public class ProductionOrderService : IProductionOrderService
         else
         {
             // [2. PHƯƠNG THỨC PHÂN BỔ KÍCH THƯỚC LÔ (BATCH SIZE STRATEGY)]:
-            // • Phương thức 1 ("Gộp 1 lô duy nhất"): MaxBatchSize = remainingQty -> vòng lặp chạy đúng 1 lần tạo 1 lô duy nhất.
-            // • Phương thức 2 ("BatchSize chung"): MaxBatchSize = công suất trạm (vd 100 SP/lô) -> tự động chia đều các lô N = ceil(Q / C).
+            // • Phương thức 1 ("Gộp 1 lô duy nhất"): MaxBatchSize >= maxReleasableNowQty -> tạo 1 lô duy nhất.
+            // • Phương thức 2 ("BatchSize chung"): MaxBatchSize = công suất trạm -> tự động chia đều các lô N = ceil(Q / C).
             splits = new List<int>();
-            int temp = remainingQty;
+            int temp = maxReleasableNowQty;
             while (temp > 0)
             {
                 int batchSize = Math.Min(temp, stationCapacity);
@@ -216,32 +256,32 @@ public class ProductionOrderService : IProductionOrderService
             }
         }
 
-        // [SC-19 CORE]: Bước 4 - Lấy quy trình công nghệ động & Thiết lập điểm dừng kỹ thuật Hold Point (SC-18, SC-20)
-        // Ưu tiên RoutingTemplate gắn với sản phẩm; nếu chưa có thì dùng quy trình mộc chuẩn 7 công đoạn tiêu chuẩn
+        // [SC-19 CORE]: Bước 5 - Lấy quy trình công nghệ động (không còn điểm dừng kỹ thuật Hold Point)
         var routing = await _routingRepository.GetActiveRoutingByProductIdAsync(product.ProductId);
         var routingStages = (routing?.RoutingStages != null && routing.RoutingStages.Any())
             ? routing.RoutingStages.OrderBy(s => s.StageSequence).ToList()
             : GetStandardWoodworkingStages();
 
-        // Điểm dừng kỹ thuật (Hold Point): công đoạn bắt buộc phải đủ phụ kiện (ốc vít/sơn/keo) trước khi lắp ráp (mặc định Trạm 5)
-        var holdPointStage = routingStages.FirstOrDefault(s => s.IsHoldPoint);
-        int? holdPointSeq = holdPointStage?.StageSequence ?? (routingStages.Count >= 5 ? 5 : null);
+        int? holdPointSeq = null;
 
-        // [SC-19 CORE & BR-008]: Bước 5 - ĐIỀU KIỆN VẬT TƯ & XUẤT KHO (Kiểm tra 100% NVL đã xuất kho ra xưởng)
-        // Bỏ RELEASED (hủy giữ chỗ không phải đã xuất kho) và yêu cầu IssuedQty >= RequiredQty
-        var activeAllocations = orderItem.MaterialAllocations
-            .Where(a => a.AllocationStatus != AllocationStatusEnum.RELEASED)
-            .ToList();
+        // [SC-19 CORE & BR-008]: Bước 6 - Xác định trạng thái kích hoạt của các lô vừa phát hành
         bool isIssuedToShop = activeAllocations.Any() &&
                               activeAllocations.All(a =>
                                   a.AllocationStatus == AllocationStatusEnum.ISSUED_TO_SHOP &&
                                   a.IssuedQty >= a.RequiredQty);
 
-        bool isOverdriver = false;
-        bool goodsIssuedUnlocked = false;
+        bool isOverdriver;
+        bool goodsIssuedUnlocked;
         BatchStatusEnum initialBatchStatus;
 
-        if (isIssuedToShop)
+        if (request.AllowOverdrive)
+        {
+            // Chạy trước theo vật tư hiện có: số lượng phát hành (splits.Sum()) đã được kiểm chứng đủ vật tư trong kho -> kích hoạt sản xuất ngay
+            isOverdriver = true;
+            goodsIssuedUnlocked = true;
+            initialBatchStatus = BatchStatusEnum.IN_PROGRESS;
+        }
+        else if (isIssuedToShop)
         {
             isOverdriver = false;
             goodsIssuedUnlocked = true;
@@ -249,10 +289,10 @@ public class ProductionOrderService : IProductionOrderService
         }
         else
         {
-            // Cấm LEADER tự bật allowOverdrive khi tạo lô; mọi lô khi chưa xuất kho đều bắt buộc ở trạng thái LOCKED
+            // Đã đủ 100% vật tư giữ chỗ nhưng Thủ kho chưa bấm Xuất kho ra xưởng -> tạm khóa chờ xuất kho (BR-008)
             isOverdriver = false;
             goodsIssuedUnlocked = false;
-            initialBatchStatus = BatchStatusEnum.LOCKED; // Chốt chặn đầu vào BR-008
+            initialBatchStatus = BatchStatusEnum.LOCKED;
         }
 
         // [SC-19 CORE]: Bước 6 - Giao dịch nguyên tử (ACID Transaction) sinh các thẻ Kanban Lot & Danh sách công đoạn Routing Steps
@@ -289,7 +329,7 @@ public class ProductionOrderService : IProductionOrderService
                     ProductionBatch = batch,
                     StageSequence = stg.StageSequence,
                     StageName = stg.StageName,
-                    IsHoldPoint = stg.IsHoldPoint,
+                    IsHoldPoint = false,
                     TargetQty = splits[i],
                     PassedQty = 0,
                     DefectQty = 0,
@@ -401,7 +441,9 @@ public class ProductionOrderService : IProductionOrderService
                 HoldPointStageSeq = holdPointSeq,
                 GoodsIssuedUnlocked = goodsIssuedUnlocked,
                 Message = isOverdriver
-                    ? $"Đã phát hành lệnh sản xuất đơn {poNumber} thành công ({createdBatches.Count} lô, {splits.Sum()} sản phẩm) ở chế độ chạy trước (Overdrive). Lô sản xuất được phép gia công sơ chế trước trạm dừng kỹ thuật ở công đoạn {holdPointSeq}."
+                    ? (remainingQty - splits.Sum() > 0
+                        ? $"Đã phát hành lệnh sản xuất đơn {poNumber} ({createdBatches.Count} lô, {splits.Sum()} SP) theo chế độ Chạy trước (Overdrive) tương ứng lượng vật tư hiện có trong kho. Còn lại {remainingQty - splits.Sum()} SP chưa được kích hoạt do chưa đủ nguyên liệu."
+                        : $"Đã phát hành lệnh sản xuất đơn {poNumber} thành công ({createdBatches.Count} lô, {splits.Sum()} SP) theo chế độ Chạy trước (Overdrive). Các lô đã sẵn sàng gia công.")
                     : (goodsIssuedUnlocked
                         ? $"Đã phát hành lệnh sản xuất đơn {poNumber} thành công ({createdBatches.Count} lô, {splits.Sum()} sản phẩm). Các lô đã mở khóa sẵn sàng gia công."
                         : $"Đã tạo {createdBatches.Count} lô sản xuất ({splits.Sum()} sản phẩm) ở trạng thái tạm khóa chờ xuất kho. Lô sẽ tự động mở khóa khi Thủ kho xác nhận xuất kho cấp phát vật tư."),
@@ -528,10 +570,10 @@ public class ProductionOrderService : IProductionOrderService
             new()
             {
                 QualityGateCode = "QC-GATE-04",
-                QualityGateName = "Cổng KCS bắt buộc Kết cấu khung & Mộng dán keo (Hold Point Assembly Gate)",
+                QualityGateName = "Cổng KCS Kết cấu khung & Mộng dán keo (Assembly Gate)",
                 StageSequence = 5,
-                IsHoldPoint = true,
-                InspectionType = "Cổng kiểm định bắt buộc (Hold Point)",
+                IsHoldPoint = false,
+                InspectionType = "Cổng kiểm định chất lượng",
                 InspectionCriteria = "Độ vuông góc chéo sai lệch <= 1.0mm, keo ghép mộng ngấu đều, kết cấu chịu lực đạt chuẩn trước khi chuyển sang sơn."
             },
             new()
@@ -650,58 +692,7 @@ public class ProductionOrderService : IProductionOrderService
                 "STAGE_JUMP_FORBIDDEN");
         }
 
-        // Chốt chặn 6: Kiểm tra Critical Hold Point Barrier đối với lô chạy Overdrive (QT-06, KBN02, SC-20)
-        // Nếu lô Overdrive chạm trạm dừng Hold Point (Trạm 5) mà phụ kiện ốc vít/sơn chưa được xuất kho -> Khóa cứng tại đây!
-        if (batch.IsOverdriver && !batch.GoodsIssuedUnlocked && batch.HoldPointStageSeq.HasValue && targetSeq >= batch.HoldPointStageSeq.Value)
-        {
-            await _unitOfWork.BeginTransactionAsync();
-            try
-            {
-                currentStep.StepStatus = StepStatusEnum.PASSED;
-                currentStep.CompletedAt = DateTime.UtcNow;
-
-                var holdStep = steps.FirstOrDefault(s => s.StageSequence == targetSeq);
-                if (holdStep != null)
-                {
-                    holdStep.StepStatus = StepStatusEnum.BLOCKED;
-                }
-
-                batch.BatchStatus = BatchStatusEnum.HOLD_POINT_BLOCKED;
-                batch.UpdatedAt = DateTime.UtcNow;
-
-                await _batchRepository.UpdateAsync(batch);
-                await _batchRepository.UpdateStepAsync(currentStep);
-                if (holdStep != null)
-                {
-                    await _batchRepository.UpdateStepAsync(holdStep);
-                }
-
-                await _bomRepository.AddAuditLogAsync(new AuditLog
-                {
-                    UserId = currentUserId,
-                    ActionType = "HOLD_POINT_BARRIER_LOCKED",
-                    EntityName = "ProductionBatch",
-                    EntityId = batch.BatchCode,
-                    BeforeState = $"Stage_{currentSeq}_IN_PROGRESS",
-                    AfterState = $"Stage_{targetSeq}_HOLD_POINT_BLOCKED",
-                    Reason = $"Lô chạy trước {batch.BatchCode} tự động bị khóa tại trạm dừng kỹ thuật (Hold Point) công đoạn {targetSeq} ({holdStep?.StageName}) do phụ kiện chưa được xuất kho.",
-                    CreatedAt = DateTime.UtcNow
-                });
-
-                await _unitOfWork.SaveChangesAsync(cancellationToken);
-                await _unitOfWork.CommitTransactionAsync();
-            }
-            catch
-            {
-                await _unitOfWork.RollbackTransactionAsync();
-                throw;
-            }
-
-            throw new DomainException(
-                $"Lô sản xuất chạy trước {batch.BatchCode} đã hoàn thành công đoạn {currentSeq} nhưng tự động bị khóa tại trạm dừng kỹ thuật trước công đoạn {targetSeq} do phụ kiện ốc vít/sơn chưa được xuất kho cấp phát.",
-                "HOLD_POINT_BARRIER_BLOCKED");
-        }
-
+        // Chốt chặn 6: Kiểm tra công đoạn cuối trước khi chuyển bước (không còn cơ chế khóa Hold Point)
         int maxSeq = steps.Max(s => s.StageSequence);
         if (targetSeq > maxSeq)
         {
@@ -1223,14 +1214,14 @@ public class ProductionOrderService : IProductionOrderService
             throw new DomainException("Vui lòng cung cấp lý do giải trình kỹ thuật và rủi ro tiến độ giao hàng khi gửi yêu cầu chạy trước (Overdrive).", "OVERDRIVE_JUSTIFICATION_REQUIRED");
         }
 
-        int holdPointSeq = request.HoldPointStageSeq.GetValueOrDefault(5);
+        int? holdPointSeq = null;
 
         await _unitOfWork.BeginTransactionAsync();
         try
         {
             // 1. Cập nhật trạng thái Thẻ lô: Đánh dấu yêu cầu Overdrive nhưng giữ nguyên trạng thái LOCKED chờ Chủ xưởng duyệt
             batch.IsOverdriver = true;
-            batch.HoldPointStageSeq = holdPointSeq;
+            batch.HoldPointStageSeq = null;
             batch.UpdatedAt = DateTime.UtcNow;
             await _batchRepository.UpdateAsync(batch);
 
@@ -1242,7 +1233,7 @@ public class ProductionOrderService : IProductionOrderService
                 EntityName = "ProductionBatch",
                 EntityId = batch.BatchCode,
                 BeforeState = $"Status_{batch.BatchStatus}",
-                AfterState = $"Overdrive_Requested_HoldPoint_{holdPointSeq}",
+                AfterState = "Overdrive_Requested",
                 Reason = $"Quản đốc gửi yêu cầu kích hoạt chạy trước (Overdrive) cho lô {batch.BatchCode}: '{request.Justification.Trim()}'.",
                 CreatedAt = DateTime.UtcNow
             });
@@ -1256,7 +1247,7 @@ public class ProductionOrderService : IProductionOrderService
                 {
                     await _notificationHubService.NotifyHoldPointOverrideRequestedAsync(
                         batch.BatchCode,
-                        holdPointSeq,
+                        0,
                         "Tổ trưởng sản xuất",
                         request.Justification.Trim(),
                         cancellationToken);
@@ -1274,7 +1265,7 @@ public class ProductionOrderService : IProductionOrderService
                 IsOverdriver = batch.IsOverdriver,
                 HoldPointStageSeq = holdPointSeq,
                 BatchStatus = batch.BatchStatus.ToString(),
-                Message = $"Đã gửi yêu cầu chạy trước (Overdrive) cho lô {batch.BatchCode} tới Chủ xưởng phê duyệt (chốt kiểm soát công đoạn {holdPointSeq})."
+                Message = $"Đã gửi yêu cầu chạy trước (Overdrive) cho lô {batch.BatchCode} tới Chủ xưởng phê duyệt."
             };
         }
         catch
@@ -1373,56 +1364,32 @@ public class ProductionOrderService : IProductionOrderService
             }
         }
 
-        // Trường hợp 2: Chủ xưởng PHÊ DUYỆT yêu cầu Overdrive
-        int holdPointSeq = request.HoldPointStageSeq.GetValueOrDefault(batch.HoldPointStageSeq.GetValueOrDefault(5));
+        // Trường hợp 2: Chủ xưởng PHÊ DUYỆT yêu cầu Overdrive — Đối chiếu nguyên liệu kho (Đủ bao nhiêu tách lô chạy bấy nhiêu)
+        var orderItem = await _orderItemRepository.GetByIdWithFullMrpGraphAsync(batch.OrderItemId, cancellationToken);
+        var allItemBatches = await _batchRepository.GetByOrderItemIdAsync(batch.OrderItemId, cancellationToken);
+        var activeAllocations = orderItem?.MaterialAllocations
+            .Where(a => a.AllocationStatus != AllocationStatusEnum.RELEASED)
+            .ToList() ?? new List<MaterialAllocation>();
+
+        int producibleForBatch = (orderItem != null && orderItem.BomHeader != null && orderItem.BomHeader.BomDetails.Count > 0)
+            ? CalculateProducibleForLockedBatch(orderItem, activeAllocations, allItemBatches, batch)
+            : batch.BatchQty;
+
+        if (producibleForBatch <= 0)
+        {
+            throw new DomainException(
+                $"Kho hiện không đủ nguyên liệu để sản xuất thêm sản phẩm nào cho lô {batch.BatchCode} (0/{batch.BatchQty} SP). Không thể phê duyệt chạy trước (Overdrive) khi chưa có nguyên liệu.",
+                "OVERDRIVE_ZERO_PRODUCIBLE");
+        }
+
+        bool isPartialSplit = producibleForBatch < batch.BatchQty;
 
         await _unitOfWork.BeginTransactionAsync();
         try
         {
             var previousStatus = batch.BatchStatus;
 
-            // Cập nhật thẻ lô sang trạng thái IN_PROGRESS kèm cờ Overdrive và trạm dừng Hold Point
-            batch.IsOverdriver = true;
-            batch.HoldPointStageSeq = holdPointSeq;
-            batch.BatchStatus = BatchStatusEnum.IN_PROGRESS;
-            batch.UpdatedAt = DateTime.UtcNow;
-
-            if (previousStatus == BatchStatusEnum.HOLD_POINT_BLOCKED)
-            {
-                // Chủ xưởng phê duyệt vượt chốt tại Hold Point -> mở khóa bước đang BLOCKED để tránh vòng lặp khóa vô tận
-                batch.GoodsIssuedUnlocked = true;
-                var blockedSteps = batch.BatchRoutingSteps
-                    .Where(s => s.StepStatus == StepStatusEnum.BLOCKED)
-                    .OrderBy(s => s.StageSequence)
-                    .ToList();
-                var firstBlocked = blockedSteps.FirstOrDefault();
-                if (firstBlocked != null)
-                {
-                    batch.CurrentStageSeq = firstBlocked.StageSequence;
-                }
-                foreach (var bs in blockedSteps)
-                {
-                    bs.StepStatus = bs.StageSequence == batch.CurrentStageSeq
-                        ? StepStatusEnum.IN_PROGRESS
-                        : StepStatusEnum.WAITING;
-                    await _batchRepository.UpdateStepAsync(bs);
-                }
-            }
-            else
-            {
-                // Kích hoạt trạm 1 nếu đang chờ WAITING
-                var step1 = batch.BatchRoutingSteps.FirstOrDefault(s => s.StageSequence == 1);
-                if (step1 != null && step1.StepStatus == StepStatusEnum.WAITING)
-                {
-                    step1.StepStatus = StepStatusEnum.IN_PROGRESS;
-                    await _batchRepository.UpdateStepAsync(step1);
-                }
-            }
-
-            await _batchRepository.UpdateAsync(batch);
-
             // Truy vết người gửi yêu cầu Overdrive gần nhất từ nhật ký kiểm toán bất biến (SC-20, UC-63, GBR-05)
-            // nhằm đảm bảo OverdriveLog.RequestedBy ghi nhận đúng Tổ trưởng/Quản đốc yêu cầu thay vì bị ghi đè bởi Chủ xưởng phê duyệt.
             var requestAuditLogs = await _bomRepository.GetAuditLogsAsync(
                 "ProductionBatch",
                 new[] { batch.BatchCode, batch.BatchId.ToString() },
@@ -1439,16 +1406,123 @@ public class ProductionOrderService : IProductionOrderService
                 ? request.Notes.Trim()
                 : (!string.IsNullOrWhiteSpace(latestRequestAudit?.Reason)
                     ? latestRequestAudit.Reason
-                    : "Phê duyệt bởi Chủ xưởng kèm thiết lập trạm dừng kỹ thuật (Hold Point).");
+                    : "Phê duyệt chạy trước (Overdrive) theo vật tư hiện có trong kho.");
+
+            ProductionBatch unlockedTargetBatch;
+            int remainingLockedQty = 0;
+
+            if (isPartialSplit)
+            {
+                // Tách lô nhỏ đúng bằng số lượng đủ nguyên liệu (ví dụ lô khóa 50 SP nhưng kho đủ 2 SP -> tách lô 2 SP chạy ngay, giữ 48 SP khóa)
+                remainingLockedQty = batch.BatchQty - producibleForBatch;
+
+                batch.BatchQty = remainingLockedQty;
+                batch.IsOverdriver = false;
+                batch.HoldPointStageSeq = null;
+                batch.BatchStatus = BatchStatusEnum.LOCKED;
+                batch.UpdatedAt = DateTime.UtcNow;
+
+                foreach (var st in batch.BatchRoutingSteps)
+                {
+                    st.TargetQty = remainingLockedQty;
+                    await _batchRepository.UpdateStepAsync(st);
+                }
+                await _batchRepository.UpdateAsync(batch);
+
+                string baseCode = Regex.Replace(batch.BatchCode, @"-\d+$", "");
+                int suffix = 1;
+                string spawnedCode;
+                do
+                {
+                    spawnedCode = $"{baseCode}-OVR-{suffix:D2}";
+                    suffix++;
+                } while (await _batchRepository.GetByCodeAsync(spawnedCode, cancellationToken) != null);
+
+                var orderedSteps = batch.BatchRoutingSteps.OrderBy(s => s.StageSequence).ToList();
+                var spawnedBatch = new ProductionBatch
+                {
+                    BatchCode = spawnedCode,
+                    OrderItemId = batch.OrderItemId,
+                    ParentBatchId = batch.BatchId,
+                    BatchType = batch.BatchType,
+                    BatchQty = producibleForBatch,
+                    CurrentStageSeq = 1,
+                    IsOverdriver = true,
+                    HoldPointStageSeq = null,
+                    GoodsIssuedUnlocked = true,
+                    BatchStatus = BatchStatusEnum.IN_PROGRESS,
+                    CreatedAt = DateTime.UtcNow
+                };
+
+                await _batchRepository.AddAsync(spawnedBatch, cancellationToken);
+
+                var spawnedSteps = orderedSteps.Select(stg => new BatchRoutingStep
+                {
+                    ProductionBatch = spawnedBatch,
+                    StageSequence = stg.StageSequence,
+                    StageName = stg.StageName,
+                    IsHoldPoint = false,
+                    TargetQty = producibleForBatch,
+                    PassedQty = 0,
+                    DefectQty = 0,
+                    StepStatus = stg.StageSequence == 1 ? StepStatusEnum.IN_PROGRESS : StepStatusEnum.WAITING
+                }).ToList();
+
+                await _batchRepository.AddStepsRangeAsync(spawnedSteps, cancellationToken);
+                await _unitOfWork.SaveChangesAsync(cancellationToken);
+
+                unlockedTargetBatch = spawnedBatch;
+            }
+            else
+            {
+                // Kho đủ nguyên liệu cho toàn bộ lô -> mở khóa toàn bộ lô sang IN_PROGRESS
+                batch.IsOverdriver = true;
+                batch.HoldPointStageSeq = null;
+                batch.GoodsIssuedUnlocked = true;
+                batch.BatchStatus = BatchStatusEnum.IN_PROGRESS;
+                batch.UpdatedAt = DateTime.UtcNow;
+
+                if (previousStatus == BatchStatusEnum.HOLD_POINT_BLOCKED)
+                {
+                    var blockedSteps = batch.BatchRoutingSteps
+                        .Where(s => s.StepStatus == StepStatusEnum.BLOCKED)
+                        .OrderBy(s => s.StageSequence)
+                        .ToList();
+                    var firstBlocked = blockedSteps.FirstOrDefault();
+                    if (firstBlocked != null)
+                    {
+                        batch.CurrentStageSeq = firstBlocked.StageSequence;
+                    }
+                    foreach (var bs in blockedSteps)
+                    {
+                        bs.StepStatus = bs.StageSequence == batch.CurrentStageSeq
+                            ? StepStatusEnum.IN_PROGRESS
+                            : StepStatusEnum.WAITING;
+                        await _batchRepository.UpdateStepAsync(bs);
+                    }
+                }
+                else
+                {
+                    var step1 = batch.BatchRoutingSteps.FirstOrDefault(s => s.StageSequence == 1);
+                    if (step1 != null && step1.StepStatus == StepStatusEnum.WAITING)
+                    {
+                        step1.StepStatus = StepStatusEnum.IN_PROGRESS;
+                        await _batchRepository.UpdateStepAsync(step1);
+                    }
+                }
+
+                await _batchRepository.UpdateAsync(batch);
+                unlockedTargetBatch = batch;
+            }
 
             // Ghi nhật ký OverdriveLog phục vụ báo cáo phân tích Overdrive (UC-63, BR-KBN-02)
             var overdriveLog = new OverdriveLog
             {
-                BatchId = batch.BatchId,
+                BatchId = unlockedTargetBatch.BatchId,
                 RequestedBy = resolvedRequestedBy,
                 ApprovedBy = currentUserId,
                 Justification = resolvedJustification,
-                HoldPointStageSeq = holdPointSeq,
+                HoldPointStageSeq = 0,
                 ApprovedAt = DateTime.UtcNow
             };
 
@@ -1460,10 +1534,14 @@ public class ProductionOrderService : IProductionOrderService
                 UserId = currentUserId,
                 ActionType = AuditActionConstants.HoldPointOverdriveApproved,
                 EntityName = "ProductionBatch",
-                EntityId = batch.BatchCode,
-                BeforeState = "LOCKED",
-                AfterState = $"OVERDRIVE_APPROVED_HOLD_POINT_{holdPointSeq}",
-                Reason = request.Notes ?? $"Chủ xưởng phê duyệt kích hoạt chạy trước (Overdrive) cho lô {batch.BatchCode} tới trạm dừng kỹ thuật công đoạn {holdPointSeq}.",
+                EntityId = unlockedTargetBatch.BatchCode,
+                BeforeState = $"LOCKED ({(isPartialSplit ? producibleForBatch + remainingLockedQty : batch.BatchQty)} SP)",
+                AfterState = isPartialSplit
+                    ? $"OVERDRIVE_SPLIT_{producibleForBatch}SP_REMAINING_{remainingLockedQty}SP"
+                    : "OVERDRIVE_APPROVED",
+                Reason = isPartialSplit
+                    ? $"Chủ xưởng phê duyệt chạy trước (Overdrive): tách lô {unlockedTargetBatch.BatchCode} ({producibleForBatch} SP) đủ vật tư chạy ngay; giữ lại {remainingLockedQty} SP trên lô {batch.BatchCode} ở trạng thái tạm khóa."
+                    : (request.Notes ?? $"Chủ xưởng phê duyệt kích hoạt chạy trước (Overdrive) cho lô {batch.BatchCode} ({producibleForBatch} SP)."),
                 CreatedAt = DateTime.UtcNow
             });
 
@@ -1475,23 +1553,23 @@ public class ProductionOrderService : IProductionOrderService
                 try
                 {
                     await _notificationHubService.NotifyHoldPointOverrideDecidedAsync(
-                        batch.BatchCode,
-                        holdPointSeq,
+                        unlockedTargetBatch.BatchCode,
+                        0,
                         true,
                         "Chủ xưởng",
                         resolvedJustification,
                         cancellationToken);
 
-                    var activeStep = batch.BatchRoutingSteps.FirstOrDefault(s => s.StageSequence == batch.CurrentStageSeq);
+                    var activeStep = unlockedTargetBatch.BatchRoutingSteps.FirstOrDefault(s => s.StageSequence == unlockedTargetBatch.CurrentStageSeq);
                     if (activeStep != null && activeStep.StepStatus != StepStatusEnum.PASSED)
                     {
                         await _notificationHubService.NotifyQcInspectionRequiredAsync(
-                            batch.BatchId,
-                            batch.BatchCode,
-                            batch.OrderItemId,
+                            unlockedTargetBatch.BatchId,
+                            unlockedTargetBatch.BatchCode,
+                            unlockedTargetBatch.OrderItemId,
                             activeStep.StageSequence,
                             activeStep.StageName,
-                            batch.BatchQty,
+                            unlockedTargetBatch.BatchQty,
                             currentUserId,
                             cancellationToken);
                     }
@@ -1507,9 +1585,15 @@ public class ProductionOrderService : IProductionOrderService
                 BatchId = batch.BatchId,
                 BatchCode = batch.BatchCode,
                 IsOverdriver = true,
-                HoldPointStageSeq = holdPointSeq,
-                BatchStatus = batch.BatchStatus.ToString(),
-                Message = $"Chủ xưởng đã phê duyệt yêu cầu chạy trước (Overdrive) cho lô {batch.BatchCode}. Lô sản xuất đã được mở khóa và cho phép gia công sơ chế trước trạm dừng kỹ thuật ở công đoạn {holdPointSeq}."
+                HoldPointStageSeq = null,
+                BatchStatus = unlockedTargetBatch.BatchStatus.ToString(),
+                SpawnedBatchId = isPartialSplit ? unlockedTargetBatch.BatchId : null,
+                SpawnedBatchCode = isPartialSplit ? unlockedTargetBatch.BatchCode : null,
+                UnlockedQty = producibleForBatch,
+                RemainingLockedQty = remainingLockedQty,
+                Message = isPartialSplit
+                    ? $"Đã đối chiếu kho: vật tư hiện đủ cho {producibleForBatch}/{producibleForBatch + remainingLockedQty} SP. Đã tách lô nhỏ {unlockedTargetBatch.BatchCode} ({producibleForBatch} SP) sang Đang sản xuất; giữ lại {remainingLockedQty} SP trên lô {batch.BatchCode} chờ bổ sung vật tư."
+                    : $"Chủ xưởng đã phê duyệt mở khóa chạy trước (Overdrive) cho lô {batch.BatchCode} ({producibleForBatch} SP). Lô sản xuất đã sẵn sàng gia công."
             };
         }
         catch
@@ -1566,13 +1650,16 @@ public class ProductionOrderService : IProductionOrderService
                 var missingMaterials = new List<string>();
                 foreach (var g in bom.BomDetails.GroupBy(d => d.MaterialId))
                 {
+                    var baseNet = g.Sum(d => d.NetQtyPerUnit * orderItem.OrderedQty);
                     var baseDemand = g.Sum(d => d.GrossTotalDemand > 0m
                         ? d.GrossTotalDemand
                         : (d.NetQtyPerUnit * orderItem.OrderedQty) * (1m + bom.ScrapRatePercent / 100m));
+                    var initialScrapAllowance = Math.Max(0m, baseDemand - baseNet);
                     var extraDemand = batch.BatchType == BatchTypeEnum.REPLENISH_LOT && totalReplenishLotsQty > 0
                         ? g.Sum(d => (d.NetQtyPerUnit * totalReplenishLotsQty) * (1m + bom.ScrapRatePercent / 100m))
                         : 0m;
-                    var requiredTotal = Math.Round(baseDemand + extraDemand, 4);
+                    var netExtraAfterScrapAllowance = Math.Max(0m, extraDemand - initialScrapAllowance);
+                    var requiredTotal = Math.Round(baseDemand + netExtraAfterScrapAllowance, 4);
 
                     var alloc = activeAllocations.FirstOrDefault(a => a.MaterialId == g.Key);
                     var effectiveRequired = alloc != null ? Math.Max(requiredTotal, alloc.RequiredQty) : requiredTotal;
@@ -1752,8 +1839,7 @@ public class ProductionOrderService : IProductionOrderService
             ? routing.RoutingStages.OrderBy(s => s.StageSequence).ToList()
             : GetStandardWoodworkingStages();
 
-        var holdPointStage = routingStages.FirstOrDefault(s => s.IsHoldPoint);
-        int? holdPointSeq = holdPointStage?.StageSequence ?? (routingStages.Count >= 5 ? 5 : null);
+        int? holdPointSeq = null;
 
         // Kiểm tra giới hạn số lượng bù và chốt chặn xuất kho vật tư bù (BR-008)
         var existingOrderBatches = await _batchRepository.GetByOrderItemIdAsync(orderItem.OrderItemId, cancellationToken);
@@ -1802,11 +1888,14 @@ public class ProductionOrderService : IProductionOrderService
                     g => g.Key,
                     g =>
                     {
+                        var baseNet = g.Sum(d => d.NetQtyPerUnit * orderItem.OrderedQty);
                         var baseDemand = g.Sum(d => d.GrossTotalDemand > 0m
                             ? d.GrossTotalDemand
                             : (d.NetQtyPerUnit * orderItem.OrderedQty) * (1m + bom.ScrapRatePercent / 100m));
+                        var initialScrapAllowance = Math.Max(0m, baseDemand - baseNet);
                         var extraDemand = g.Sum(d => (d.NetQtyPerUnit * totalCumulativeReplenishQty) * (1m + bom.ScrapRatePercent / 100m));
-                        return Math.Round(baseDemand + extraDemand, 4);
+                        var netExtraAfterScrapAllowance = Math.Max(0m, extraDemand - initialScrapAllowance);
+                        return Math.Round(baseDemand + netExtraAfterScrapAllowance, 4);
                     });
 
             hasIssuedExtraForReplenish = cumulativeRequiredByMaterial.All(kvp =>
@@ -1877,7 +1966,7 @@ public class ProductionOrderService : IProductionOrderService
                 ProductionBatch = replenishBatch,
                 StageSequence = stg.StageSequence,
                 StageName = stg.StageName,
-                IsHoldPoint = stg.IsHoldPoint,
+                IsHoldPoint = false,
                 TargetQty = request.ReplenishQty,
                 PassedQty = 0,
                 DefectQty = 0,
@@ -2516,48 +2605,6 @@ public class ProductionOrderService : IProductionOrderService
         }
 
         var nextStep = steps.FirstOrDefault(s => s.StageSequence > subBatch.CurrentStageSeq);
-        bool isBlockedByHoldPoint = nextStep != null
-            && !subBatch.GoodsIssuedUnlocked
-            && (nextStep.IsHoldPoint || (subBatch.HoldPointStageSeq.HasValue && nextStep.StageSequence >= subBatch.HoldPointStageSeq.Value));
-
-        if (isBlockedByHoldPoint)
-        {
-            await _unitOfWork.BeginTransactionAsync();
-            try
-            {
-                nextStep!.StepStatus = StepStatusEnum.BLOCKED;
-                subBatch.BatchStatus = BatchStatusEnum.HOLD_POINT_BLOCKED;
-                subBatch.HoldPointStageSeq ??= nextStep.StageSequence;
-                subBatch.UpdatedAt = DateTime.UtcNow;
-
-                await _batchRepository.UpdateStepAsync(nextStep);
-                await _batchRepository.UpdateAsync(subBatch);
-                await _bomRepository.AddAuditLogAsync(new AuditLog
-                {
-                    UserId = currentUserId,
-                    ActionType = "HOLD_POINT_BARRIER_LOCKED",
-                    EntityName = "ProductionBatch",
-                    EntityId = subBatch.BatchCode,
-                    BeforeState = $"SubCard_{subBatch.BatchCode}_Stage_{currentStep.StageSequence}",
-                    AfterState = $"SubCard_{subBatch.BatchCode}_Stage_{nextStep.StageSequence}_HOLD_POINT_BLOCKED",
-                    Reason = $"Lô phụ {subBatch.BatchCode} tự động bị khóa tại trạm dừng kỹ thuật (Hold Point) công đoạn {nextStep.StageSequence} ({nextStep.StageName}) do chưa xuất kho phụ kiện.",
-                    CreatedAt = DateTime.UtcNow
-                });
-
-                await _unitOfWork.SaveChangesAsync(cancellationToken);
-                await _unitOfWork.CommitTransactionAsync();
-            }
-            catch
-            {
-                await _unitOfWork.RollbackTransactionAsync();
-                throw;
-            }
-
-            throw new DomainException(
-                $"Lô phụ {subBatch.BatchCode} không thể chuyển tiếp sang công đoạn {nextStep.StageSequence} ({nextStep.StageName}) vì đây là trạm dừng kỹ thuật (Hold Point) và kho chưa mở khóa cấp phát vật tư/phụ kiện.",
-                "HOLD_POINT_BLOCKED");
-        }
-
         if (nextStep == null)
         {
             throw new DomainException(
@@ -2627,19 +2674,126 @@ public class ProductionOrderService : IProductionOrderService
         }
     }
 
+    /// <summary>
+    /// Đối chiếu vật tư đã giữ chỗ / xuất kho cho một <see cref="OrderItem"/> theo định mức BOM
+    /// để tính số lượng sản phẩm tối đa có thể sản xuất lũy kế và số lượng có thể phát hành ngay lúc này (Partial Overdrive).
+    /// </summary>
+    private static (int MaxCumulativeProducibleQty, int ProducibleNowQty) CalculateProducibleQuantities(
+        OrderItem orderItem,
+        List<MaterialAllocation> activeAllocations,
+        int alreadyReleasedQty,
+        int remainingQty)
+    {
+        var bom = orderItem.BomHeader;
+        if (bom == null || bom.BomDetails == null || bom.BomDetails.Count == 0)
+        {
+            return (orderItem.OrderedQty, remainingQty);
+        }
+
+        int maxCumulative = orderItem.OrderedQty;
+        var groupedDetails = bom.BomDetails.GroupBy(d => d.MaterialId).ToList();
+
+        foreach (var group in groupedDetails)
+        {
+            decimal perUnitGross = group.Sum(d =>
+                d.GrossTotalDemand > 0m && orderItem.OrderedQty > 0
+                    ? d.GrossTotalDemand / orderItem.OrderedQty
+                    : d.NetQtyPerUnit * (1m + bom.ScrapRatePercent / 100m));
+
+            if (perUnitGross <= 0m) continue;
+
+            decimal coveredQty = activeAllocations
+                .Where(a => a.MaterialId == group.Key)
+                .Sum(a => a.ReservedQty + a.IssuedQty);
+
+            int producibleByMaterial = (int)Math.Floor((coveredQty + 0.0001m) / perUnitGross);
+            if (producibleByMaterial < maxCumulative)
+            {
+                maxCumulative = producibleByMaterial;
+            }
+        }
+
+        maxCumulative = Math.Clamp(maxCumulative, 0, orderItem.OrderedQty);
+        int producibleNow = Math.Min(remainingQty, Math.Max(0, maxCumulative - alreadyReleasedQty));
+        return (maxCumulative, producibleNow);
+    }
+
+    /// <summary>
+    /// Đối chiếu lượng nguyên liệu còn lại trong kho/phân bổ dành cho một lô đang tạm khóa (<paramref name="targetBatch"/>),
+    /// có tính đến phần nguyên liệu hao hụt thừa ra (<c>ScrapRatePercent</c>) của các sản phẩm đã bị hủy phế phẩm,
+    /// và đồng thời cộng tỷ lệ hao hụt BOM (<c>1 + ScrapRatePercent / 100</c>) cho số sản phẩm sản xuất mới/bù.
+    /// </summary>
+    private static int CalculateProducibleForLockedBatch(
+        OrderItem orderItem,
+        List<MaterialAllocation> activeAllocations,
+        List<ProductionBatch> allBatches,
+        ProductionBatch targetBatch)
+    {
+        var bom = orderItem.BomHeader;
+        if (bom == null || bom.BomDetails == null || bom.BomDetails.Count == 0)
+        {
+            return targetBatch.BatchQty;
+        }
+
+        // Các lô khác đã mở khóa / đang chạy / đã hoàn tất (không tính các lô đang LOCKED chưa chạy)
+        var otherStartedBatches = allBatches
+            .Where(b => b.BatchId != targetBatch.BatchId && b.BatchStatus != BatchStatusEnum.LOCKED)
+            .ToList();
+
+        int otherActiveOrDoneGoodUnits = otherStartedBatches.Sum(b => b.BatchQty);
+        int otherInitialProducedUnits = otherStartedBatches
+            .Where(b => b.BatchType is BatchTypeEnum.MAIN_CARD or BatchTypeEnum.REPLENISH_LOT)
+            .Sum(b =>
+            {
+                var firstTarget = b.BatchRoutingSteps.OrderBy(s => s.StageSequence).FirstOrDefault()?.TargetQty ?? b.BatchQty;
+                return Math.Max(firstTarget, b.BatchQty);
+            });
+        int otherScrappedUnits = Math.Max(0, otherInitialProducedUnits - otherActiveOrDoneGoodUnits);
+
+        int maxProducible = targetBatch.BatchQty;
+        var groupedDetails = bom.BomDetails.GroupBy(d => d.MaterialId).ToList();
+
+        foreach (var group in groupedDetails)
+        {
+            decimal perUnitNet = group.Sum(d => d.NetQtyPerUnit);
+            decimal perUnitGross = group.Sum(d =>
+                d.GrossTotalDemand > 0m && orderItem.OrderedQty > 0
+                    ? d.GrossTotalDemand / orderItem.OrderedQty
+                    : d.NetQtyPerUnit * (1m + bom.ScrapRatePercent / 100m));
+
+            if (perUnitGross <= 0m) continue;
+
+            decimal coveredQty = activeAllocations
+                .Where(a => a.MaterialId == group.Key)
+                .Sum(a => a.ReservedQty + a.IssuedQty);
+
+            // Các SP còn sống/đang chạy giữ nguyên định mức gộp (có hao hụt); các SP đã hủy phế phẩm tiêu hao phần định mức tịnh (Net)
+            // -> phần hao hụt thừa ra từ các SP hỏng được giữ lại để bù sản phẩm mới (với định mức gộp có cộng % hao hụt).
+            decimal consumedQty = (otherActiveOrDoneGoodUnits * perUnitGross) + (otherScrappedUnits * perUnitNet);
+            decimal remainingMaterial = Math.Max(0m, coveredQty - consumedQty);
+
+            int producibleByMaterial = (int)Math.Floor((remainingMaterial + 0.0001m) / perUnitGross);
+            if (producibleByMaterial < maxProducible)
+            {
+                maxProducible = producibleByMaterial;
+            }
+        }
+
+        return Math.Clamp(maxProducible, 0, targetBatch.BatchQty);
+    }
+
     private static string InferQualityGateName(int seq, string stageName, bool isHoldPoint)
     {
-        if (isHoldPoint) return "Cổng kiểm soát Hold Point (Kiểm định bắt buộc)";
         var lower = (stageName ?? string.Empty).ToLowerInvariant();
         if (lower.Contains("carton") || lower.Contains("xuất xưởng") || lower.Contains("đóng gói"))
             return "Cổng kiểm định đóng gói thành phẩm";
+        if (lower.Contains("lắp ráp") || lower.Contains("kết cấu"))
+            return "Cổng kiểm định lắp ráp kết cấu";
         return "Tự kiểm tra chất lượng tại công đoạn";
     }
 
     private static string InferInspectionCriteria(int seq, string stageName, bool isHoldPoint)
     {
-        if (isHoldPoint)
-            return "Độ vuông góc chéo sai lệch <= 1.0mm, keo ghép mộng ngấu đều, kết cấu chịu lực đạt chuẩn.";
         var lower = (stageName ?? string.Empty).ToLowerInvariant();
         if (lower.Contains("pha phôi") || lower.Contains("cắt"))
             return "Độ ẩm gỗ tự nhiên < 12%, kích thước phôi sai lệch không quá ±1.0mm.";
@@ -2647,6 +2801,8 @@ public class ProductionOrderService : IProductionOrderService
             return "Bề mặt phẳng đều, không vết lẹm dao bào, độ nhám Ra <= 3.2µm.";
         if (lower.Contains("khoan") || lower.Contains("mộng"))
             return "Mộng âm dương khít chặt (khe hở <= 0.2mm), tim lỗ cam chốt chuẩn theo bản vẽ CAD.";
+        if (lower.Contains("lắp ráp") || lower.Contains("kết cấu"))
+            return "Độ vuông góc chéo sai lệch <= 1.0mm, keo ghép mộng ngấu đều, kết cấu chịu lực đạt chuẩn.";
         if (lower.Contains("sơn") || lower.Contains("pu"))
             return "Màng sơn phủ bóng đều màu, không da cam, không bọt khí rộp.";
         if (lower.Contains("carton") || lower.Contains("xuất xưởng"))
@@ -2662,7 +2818,7 @@ public class ProductionOrderService : IProductionOrderService
             new() { StageSequence = 2, StageName = "2. Cắt/Xẻ định hình chi tiết", IsHoldPoint = false },
             new() { StageSequence = 3, StageName = "3. Bào 4 mặt & Chà nhám phẳng mịn", IsHoldPoint = false },
             new() { StageSequence = 4, StageName = "4. Khoan lỗ chốt & Phay mộng âm dương", IsHoldPoint = false },
-            new() { StageSequence = 5, StageName = "5. Lắp ráp kết cấu & Vào mộng dán keo ép vam", IsHoldPoint = true },
+            new() { StageSequence = 5, StageName = "5. Lắp ráp kết cấu & Vào mộng dán keo ép vam", IsHoldPoint = false },
             new() { StageSequence = 6, StageName = "6. Phun sơn lót PU & Sơn phủ hoàn thiện", IsHoldPoint = false },
             new() { StageSequence = 7, StageName = "7. Kiểm tra xuất xưởng KCS & Đóng thùng carton", IsHoldPoint = false }
         };

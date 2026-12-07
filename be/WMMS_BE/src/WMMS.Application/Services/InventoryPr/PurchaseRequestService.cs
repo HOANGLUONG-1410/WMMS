@@ -122,7 +122,11 @@ public class PurchaseRequestService : IPurchaseRequestService
                 MessageCodes.Msg11ForbiddenRule);
         }
 
-        return MapToDetail(pr);
+        var detail = MapToDetail(pr);
+        var isScrapReplenish = await IsScrapReplenishmentPrAsync(pr);
+        detail.IsScrapReplenishmentPr = isScrapReplenish;
+        detail.CanReject = !isScrapReplenish;
+        return detail;
     }
 
     /// <inheritdoc />
@@ -222,6 +226,14 @@ public class PurchaseRequestService : IPurchaseRequestService
             throw AppException.Conflict(
                 $"Phiếu yêu cầu mua hàng {pr.PrCode} đã được xử lý trước đó và không thể duyệt lại.",
                 MessageCodes.Msg08DuplicateConflict);
+        }
+
+        if (newStatus == PrStatusEnum.REJECTED && await IsScrapReplenishmentPrAsync(pr))
+        {
+            throw new AppException(
+                $"Phiếu yêu cầu mua hàng {pr.PrCode} là phiếu mua bù nguyên vật liệu cho lô sản xuất bù đã được phê duyệt nên không thể từ chối, chỉ được phép phê duyệt để đảm bảo đủ 100% sản lượng đơn hàng.",
+                400,
+                MessageCodes.Msg13ValidationError);
         }
 
         var now = DateTime.UtcNow;
@@ -413,6 +425,33 @@ public class PurchaseRequestService : IPurchaseRequestService
         {
             // Lỗi thông báo real-time không được làm hỏng quyết định đã commit.
         }
+    }
+
+    /// <summary>
+    /// Kiểm tra Phiếu PR có phải là phiếu mua bù nguyên vật liệu cho dòng sản phẩm đang sản xuất (IN_PROD - đã duyệt cấp bù lô hỏng) hay không.
+    /// Các phiếu PR mua bù lô hỏng không cho phép từ chối để tránh làm kẹt lô bù vĩnh viễn.
+    /// </summary>
+    private async Task<bool> IsScrapReplenishmentPrAsync(PurchaseRequest pr)
+    {
+        if (_orderItemRepository == null) return false;
+
+        var orderItemIds = pr.Items
+            .SelectMany(i => ParseSourceOrders(i.SourceOrderIdsJson))
+            .Where(s => s.OrderItemId.HasValue && s.OrderItemId.Value > 0)
+            .Select(s => s.OrderItemId!.Value)
+            .Distinct()
+            .ToList();
+
+        foreach (var orderItemId in orderItemIds)
+        {
+            var orderItem = await _orderItemRepository.GetByIdAsync(orderItemId);
+            if (orderItem != null && orderItem.Status == OrderItemStatusEnum.IN_PROD)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private async Task<PurchaseRequest> GetOrThrowAsync(long prId, CancellationToken cancellationToken)

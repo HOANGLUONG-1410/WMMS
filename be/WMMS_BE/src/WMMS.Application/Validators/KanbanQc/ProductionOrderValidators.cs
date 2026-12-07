@@ -30,13 +30,11 @@ public class GenerateBatchesRequestValidator : AbstractValidator<GenerateBatches
                 .WithMessage("Số lượng của từng lô tùy chỉnh phải lớn hơn 0.");
         });
 
-        When(x => x.AllowOverdrive, () =>
+        When(x => !string.IsNullOrWhiteSpace(x.Justification), () =>
         {
             RuleFor(x => x.Justification)
-                .NotEmpty()
-                .WithMessage("Khi kích hoạt chế độ chạy trước (Overdrive), bắt buộc phải nhập lý do giải trình kỹ thuật.")
                 .MaximumLength(500)
-                .WithMessage("Lý do giải trình chạy trước không vượt quá 500 ký tự.");
+                .WithMessage("Ghi chú phát hành lệnh sản xuất không vượt quá 500 ký tự.");
         });
     }
 }
@@ -114,13 +112,6 @@ public class RequestOverdriveValidator : AbstractValidator<RequestOverdriveDto>
             .WithMessage("Vui lòng nhập lý do giải trình kỹ thuật và rủi ro tiến độ giao hàng khi gửi yêu cầu chạy trước (Overdrive).")
             .MaximumLength(500)
             .WithMessage("Lý do giải trình không vượt quá 500 ký tự.");
-
-        When(x => x.HoldPointStageSeq.HasValue, () =>
-        {
-            RuleFor(x => x.HoldPointStageSeq!.Value)
-                .GreaterThan(1)
-                .WithMessage("Công đoạn chốt chặn kỹ thuật (Hold Point) phải từ công đoạn thứ 2 trở đi.");
-        });
     }
 }
 
@@ -137,13 +128,6 @@ public class ApproveOverdriveValidator : AbstractValidator<ApproveOverdriveDto>
                 .NotEmpty().WithMessage("Vui lòng nhập lý do từ chối yêu cầu chạy trước (Overdrive).")
                 .MinimumLength(10).WithMessage("Lý do từ chối phải có độ dài từ 10 đến 500 ký tự.")
                 .MaximumLength(500).WithMessage("Lý do từ chối không được vượt quá 500 ký tự.");
-        });
-
-        When(x => x.HoldPointStageSeq.HasValue, () =>
-        {
-            RuleFor(x => x.HoldPointStageSeq!.Value)
-                .GreaterThan(1)
-                .WithMessage("Công đoạn chốt chặn kỹ thuật (Hold Point) phải từ công đoạn thứ 2 trở đi.");
         });
 
         When(x => x.Approved && !string.IsNullOrWhiteSpace(x.Notes), () =>

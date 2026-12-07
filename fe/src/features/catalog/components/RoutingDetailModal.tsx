@@ -98,26 +98,14 @@ export default function RoutingDetailModal({ product, onClose }: RoutingDetailMo
                         </div>
                       </div>
 
-                      {stg.isHoldPoint ? (
-                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-bold uppercase rounded-full bg-rose-50 text-rose-700 border border-rose-200 whitespace-nowrap">
-                          <span className="w-1.5 h-1.5 rounded-full bg-rose-600" />
-                          Hold Point
-                        </span>
-                      ) : (
-                        <span className="text-xs font-semibold text-slate-400 uppercase whitespace-nowrap">
-                          Công đoạn chuẩn
-                        </span>
-                      )}
+                      <span className="text-xs font-semibold text-slate-400 uppercase whitespace-nowrap">
+                        Công đoạn chuẩn
+                      </span>
                     </div>
                   </div>
                 ))}
               </div>
             )}
-          </div>
-
-          <div className="p-3.5 bg-blue-50/70 border border-blue-200 rounded-lg text-sm text-blue-900 leading-relaxed">
-            <span className="font-bold text-blue-700">Quy tắc chốt chặn kỹ thuật (Hold Point):</span>{" "}
-            Tại các công đoạn được đánh dấu <span className="font-semibold text-rose-700">Hold Point</span>, nếu vật tư phụ kiện chưa được Thủ kho xuất cấp thực tế, hệ thống sẽ tự động khóa cứng không cho phép phôi chạy tiếp.
           </div>
         </div>
 
