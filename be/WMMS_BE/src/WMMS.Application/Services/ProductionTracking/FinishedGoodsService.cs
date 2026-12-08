@@ -386,4 +386,129 @@ public class FinishedGoodsService : IFinishedGoodsService
             throw;
         }
     }
+
+    /// <inheritdoc />
+    public async Task<FinishedGoodsInventoryOverviewDto> GetFinishedGoodsInventoryAsync(
+        string? search = null,
+        CancellationToken cancellationToken = default)
+    {
+        var allBatches = await _unitOfWork.ProductionBatches.GetAllActiveBatchesAsync(null, cancellationToken);
+        var doneBatches = allBatches
+            .Where(b => b.BatchStatus == BatchStatusEnum.DONE && b.BatchQty > 0)
+            .ToList();
+
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var kw = search.Trim().ToLowerInvariant();
+            doneBatches = doneBatches.Where(b =>
+            {
+                var sku = b.OrderItem?.Product?.ProductSku?.ToLowerInvariant() ?? string.Empty;
+                var name = b.OrderItem?.Product?.ProductName?.ToLowerInvariant() ?? string.Empty;
+                var po = b.OrderItem?.CustomerOrder?.PoNumber?.ToLowerInvariant() ?? string.Empty;
+                var code = b.BatchCode.ToLowerInvariant();
+                return sku.Contains(kw) || name.Contains(kw) || po.Contains(kw) || code.Contains(kw);
+            }).ToList();
+        }
+
+        var batchCodes = doneBatches.Select(b => b.BatchCode).Distinct().ToList();
+        var auditLogs = batchCodes.Count == 0
+            ? new List<AuditLog>()
+            : await _unitOfWork.Boms.GetAuditLogsAsync(
+                "ProductionBatch",
+                batchCodes,
+                AuditActionConstants.FinishedGoodsBatchCompleted,
+                cancellationToken);
+
+        var latestAuditByCode = auditLogs
+            .GroupBy(a => a.EntityId)
+            .ToDictionary(g => g.Key, g => g.OrderByDescending(a => a.CreatedAt).First());
+
+        var entries = new List<FinishedGoodsInventoryEntryDto>();
+        foreach (var batch in doneBatches)
+        {
+            var location = "KHO-TP-A1";
+            string? note = null;
+            DateTime receivedAt = batch.BatchRoutingSteps
+                .OrderByDescending(s => s.StageSequence)
+                .FirstOrDefault()?.CompletedAt ?? batch.CreatedAt;
+
+            if (latestAuditByCode.TryGetValue(batch.BatchCode, out var audit))
+            {
+                receivedAt = audit.CreatedAt;
+                note = audit.Reason;
+                if (!string.IsNullOrWhiteSpace(audit.AfterState))
+                {
+                    try
+                    {
+                        using var doc = JsonDocument.Parse(audit.AfterState);
+                        if (doc.RootElement.TryGetProperty("WarehouseLocation", out var locProp) &&
+                            locProp.ValueKind == JsonValueKind.String &&
+                            !string.IsNullOrWhiteSpace(locProp.GetString()))
+                        {
+                            location = locProp.GetString()!;
+                        }
+                        if (doc.RootElement.TryGetProperty("HandoverNote", out var noteProp) &&
+                            noteProp.ValueKind == JsonValueKind.String &&
+                            !string.IsNullOrWhiteSpace(noteProp.GetString()))
+                        {
+                            note = noteProp.GetString();
+                        }
+                    }
+                    catch
+                    {
+                        // Bỏ qua nếu JSON cũ không đúng định dạng chuẩn
+                    }
+                }
+            }
+
+            var customerOrder = batch.OrderItem?.CustomerOrder;
+            entries.Add(new FinishedGoodsInventoryEntryDto
+            {
+                BatchId = batch.BatchId,
+                BatchCode = batch.BatchCode,
+                OrderId = batch.OrderItem?.OrderId ?? customerOrder?.OrderId ?? 0,
+                PoNumber = customerOrder?.PoNumber ?? string.Empty,
+                CustomerName = customerOrder?.Customer?.CompanyName ?? string.Empty,
+                OrderStatus = customerOrder?.Status.ToString() ?? string.Empty,
+                ProductCode = batch.OrderItem?.Product?.ProductSku ?? string.Empty,
+                ProductName = batch.OrderItem?.Product?.ProductName ?? string.Empty,
+                Quantity = batch.BatchQty,
+                WarehouseLocation = location,
+                HandoverNote = note,
+                ReceivedAt = receivedAt,
+                EtdDate = customerOrder?.EtdDate ?? DateTime.MinValue
+            });
+        }
+
+        var orderedEntries = entries
+            .OrderByDescending(e => e.ReceivedAt)
+            .ThenBy(e => e.BatchCode)
+            .ToList();
+
+        var skuSummaries = orderedEntries
+            .GroupBy(e => new { e.ProductCode, e.ProductName })
+            .Select(g => new FinishedGoodsSkuSummaryDto
+            {
+                ProductCode = g.Key.ProductCode,
+                ProductName = g.Key.ProductName,
+                TotalQty = g.Sum(x => x.Quantity),
+                BatchCount = g.Count(),
+                LatestReceivedAt = g.Max(x => x.ReceivedAt),
+                WarehouseLocations = g.Select(x => x.WarehouseLocation)
+                    .Where(l => !string.IsNullOrWhiteSpace(l))
+                    .Distinct()
+                    .ToList()
+            })
+            .OrderByDescending(s => s.LatestReceivedAt)
+            .ToList();
+
+        return new FinishedGoodsInventoryOverviewDto
+        {
+            TotalFinishedQty = orderedEntries.Sum(e => e.Quantity),
+            TotalSkuCount = skuSummaries.Count,
+            TotalCompletedBatchesCount = orderedEntries.Count,
+            SkuSummaries = skuSummaries,
+            Receipts = orderedEntries
+        };
+    }
 }

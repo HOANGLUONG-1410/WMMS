@@ -7,18 +7,32 @@ import type { GoodsReceiptHistoryItem } from "../types";
 
 const fmtNum = (n?: number | null) => formatDotNumber(n, 6);
 
+const parseUtcDate = (v?: string | null): Date | null => {
+  if (!v) return null;
+  const trimmed = v.trim();
+  const hasTz = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(trimmed);
+  const normalized = hasTz ? trimmed : `${trimmed}Z`;
+  const d = new Date(normalized);
+  return Number.isNaN(d.getTime()) ? null : d;
+};
+
 const fmtDate = (v?: string | null) => {
   if (!v) return "—";
-  const d = new Date(v);
-  return Number.isNaN(d.getTime()) ? v : d.toLocaleDateString("vi-VN");
+  const d = parseUtcDate(v);
+  return !d
+    ? v
+    : d.toLocaleDateString("vi-VN", {
+        timeZone: "Asia/Ho_Chi_Minh",
+      });
 };
 
 const fmtDateTime = (v?: string | null) => {
   if (!v) return "—";
-  const d = new Date(v);
-  return Number.isNaN(d.getTime())
+  const d = parseUtcDate(v);
+  return !d
     ? v
     : d.toLocaleString("vi-VN", {
+        timeZone: "Asia/Ho_Chi_Minh",
         day: "2-digit",
         month: "2-digit",
         year: "numeric",

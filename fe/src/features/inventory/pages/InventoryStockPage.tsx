@@ -5,7 +5,10 @@ import { ROLES } from "../../../constants/roles";
 import StockBalanceTable from "../components/StockBalanceTable";
 import StockDetailModal from "../components/StockDetailModal";
 import StockLedgerTable from "../components/StockLedgerTable";
-import { useInventoryLedger, useInventoryStocks } from "../hooks/useInventory";
+import {
+  useInventoryLedger,
+  useInventoryStocks,
+} from "../hooks/useInventory";
 import type {
   InventoryLedgerFilterDto,
   InventoryStockDto,

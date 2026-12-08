@@ -1,5 +1,6 @@
 import { apiClient } from "../../../lib/axios";
 import type {
+  FinishedGoodsInventoryOverviewDto,
   InventoryLedgerFilterDto,
   InventoryStockDetailDto,
   InventoryStockDto,
@@ -148,6 +149,24 @@ export const inventoryApi = {
       hasNextPage: false,
       isLiveServer: true,
     };
+  },
+
+  getFinishedGoodsInventory: async (
+    search?: string,
+  ): Promise<FinishedGoodsInventoryOverviewDto> => {
+    const res = await apiClient.get<ApiResponse<FinishedGoodsInventoryOverviewDto>>(
+      "/finished-goods/inventory",
+      { params: { search: search?.trim() || undefined } },
+    );
+    return (
+      res.data?.data ?? {
+        totalFinishedQty: 0,
+        totalSkuCount: 0,
+        totalCompletedBatchesCount: 0,
+        skuSummaries: [],
+        receipts: [],
+      }
+    );
   },
 };
 
