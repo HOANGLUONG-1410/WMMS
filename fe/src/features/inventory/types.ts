@@ -209,4 +209,37 @@ export interface ReleaseOrderAllocationsRequestDto {
   reason?: string;
 }
 
+export interface FinishedGoodsSkuSummaryDto {
+  productCode: string;
+  productName: string;
+  totalQty: number;
+  batchCount: number;
+  latestReceivedAt: string;
+  warehouseLocations: string[];
+}
+
+export interface FinishedGoodsInventoryEntryDto {
+  batchId: number;
+  batchCode: string;
+  orderId: number;
+  poNumber: string;
+  customerName: string;
+  orderStatus: string;
+  productCode: string;
+  productName: string;
+  quantity: number;
+  warehouseLocation: string;
+  handoverNote?: string | null;
+  receivedAt: string;
+  etdDate: string;
+}
+
+export interface FinishedGoodsInventoryOverviewDto {
+  totalFinishedQty: number;
+  totalSkuCount: number;
+  totalCompletedBatchesCount: number;
+  skuSummaries: FinishedGoodsSkuSummaryDto[];
+  receipts: FinishedGoodsInventoryEntryDto[];
+}
+
 

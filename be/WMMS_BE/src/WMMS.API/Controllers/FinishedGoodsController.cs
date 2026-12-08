@@ -46,6 +46,20 @@ public class FinishedGoodsController : ControllerBase
     }
 
     /// <summary>
+    /// UC-63 &amp; UC-64: Lấy tổng quan Kho thành phẩm đã hoàn tất và nhập kho sau sản xuất.
+    /// </summary>
+    [HttpGet("inventory")]
+    public async Task<ActionResult<ApiResponse<FinishedGoodsInventoryOverviewDto>>> GetFinishedGoodsInventory(
+        [FromQuery] string? search = null,
+        CancellationToken cancellationToken = default)
+    {
+        var result = await _finishedGoodsService.GetFinishedGoodsInventoryAsync(search, cancellationToken);
+        return Ok(ApiResponse<FinishedGoodsInventoryOverviewDto>.Ok(
+            result,
+            "Truy vấn tồn kho thành phẩm thành công."));
+    }
+
+    /// <summary>
     /// UC-63 &amp; UC-64: Xác nhận hoàn tất công đoạn đóng gói cuối cùng, nhập kho thành phẩm (`DONE`)
     /// và tự động tính toán, đồng bộ trạng thái hoàn thành của `OrderItem` và `CustomerOrder`.
     /// </summary>

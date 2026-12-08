@@ -6,7 +6,16 @@ export const INVENTORY_QUERY_KEYS = {
   stocks: (filter: InventoryStockFilterDto) => ["inventory", "stocks", filter] as const,
   stockDetail: (materialId: number) => ["inventory", "stock-detail", materialId] as const,
   ledger: (filter: InventoryLedgerFilterDto) => ["inventory", "ledger", filter] as const,
+  finishedGoods: (search?: string) => ["inventory", "finished-goods", search || ""] as const,
 };
+
+export function useFinishedGoodsInventory(search?: string) {
+  return useQuery({
+    queryKey: INVENTORY_QUERY_KEYS.finishedGoods(search),
+    queryFn: () => inventoryApi.getFinishedGoodsInventory(search),
+    staleTime: 15_000,
+  });
+}
 
 export function useInventoryStocks(filter: InventoryStockFilterDto) {
   return useQuery({

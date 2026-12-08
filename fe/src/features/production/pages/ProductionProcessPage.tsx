@@ -1549,6 +1549,16 @@ export default function ProductionProcessPage() {
               <span>← Về Không gian đơn hàng</span>
             </button>
 
+            {batches.some((b) => b.batchStatus === "DONE" && b.batchQty > 0) && (
+              <button
+                type="button"
+                onClick={() => navigate("/inventory/stock?tab=finished")}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg transition shadow-xs cursor-pointer"
+              >
+                <span>✓ Xem Kho thành phẩm →</span>
+              </button>
+            )}
+
             {currentLineItem && (
               <div className="px-3.5 py-2 rounded-lg bg-blue-50 border border-blue-200 text-xs text-blue-900">
                 SL yêu cầu:{" "}
