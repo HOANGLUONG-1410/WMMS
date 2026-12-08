@@ -311,11 +311,17 @@ export default function SalesOrderListPage() {
                   ordersList.map((ord) => {
                     const spaceKey = ord.orderSpaceKey || `SPACE-${ord.poNumber}`;
                     const etdText = formatDateDdMmYyyy(ord.etdDate);
+                    const isCompleted =
+                      (ord.lifecycleStatusBadge || '').toUpperCase() === 'COMPLETED';
                     return (
                       <tr
                         key={spaceKey}
                         onClick={() => handleOpenSpace(spaceKey)}
-                        className="hover:bg-slate-50/90 transition-colors cursor-pointer"
+                        className={`transition-colors cursor-pointer ${
+                          isCompleted
+                            ? 'bg-emerald-50/55 hover:bg-emerald-50 border-l-4 border-l-emerald-500'
+                            : 'hover:bg-slate-50/90'
+                        }`}
                       >
                         <td className="py-4 px-6 whitespace-nowrap">
                           <button
@@ -324,9 +330,18 @@ export default function SalesOrderListPage() {
                               e.stopPropagation();
                               handleOpenSpace(spaceKey);
                             }}
-                            className="font-bold text-blue-600 hover:text-blue-700 hover:underline cursor-pointer"
+                            className={`font-bold hover:underline cursor-pointer inline-flex items-center gap-1.5 ${
+                              isCompleted
+                                ? 'text-emerald-700 hover:text-emerald-800'
+                                : 'text-blue-600 hover:text-blue-700'
+                            }`}
                           >
-                            {spaceKey}
+                            {isCompleted && (
+                              <span className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-emerald-600 text-white text-[10px] font-bold">
+                                ✓
+                              </span>
+                            )}
+                            <span>{spaceKey}</span>
                           </button>
                         </td>
                         {canViewCustomer && (

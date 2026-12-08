@@ -24,4 +24,11 @@ public interface IFinishedGoodsService
         CompleteFinishedBatchRequestDto request,
         long currentUserId,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// UC-63 &amp; UC-64: Lấy tổng quan Kho thành phẩm đã hoàn tất và nhập kho sau sản xuất (gom theo SKU và chi tiết từng lô).
+    /// </summary>
+    Task<FinishedGoodsInventoryOverviewDto> GetFinishedGoodsInventoryAsync(
+        string? search = null,
+        CancellationToken cancellationToken = default);
 }

@@ -81,6 +81,45 @@ public class FinishedGoodsBatchSummaryDto
     public DateTime CreatedAt { get; set; }
 }
 
+/// <summary>Tổng hợp tồn kho thành phẩm theo mã sản phẩm (SKU) sau khi nhập kho thành phẩm (UC-63, UC-64).</summary>
+public class FinishedGoodsSkuSummaryDto
+{
+    public string ProductCode { get; set; } = string.Empty;
+    public string ProductName { get; set; } = string.Empty;
+    public int TotalQty { get; set; }
+    public int BatchCount { get; set; }
+    public DateTime LatestReceivedAt { get; set; }
+    public List<string> WarehouseLocations { get; set; } = new();
+}
+
+/// <summary>Chi tiết một lô thành phẩm đã hoàn tất sản xuất và nhập kho lưu trữ (UC-63, UC-64).</summary>
+public class FinishedGoodsInventoryEntryDto
+{
+    public long BatchId { get; set; }
+    public string BatchCode { get; set; } = string.Empty;
+    public long OrderId { get; set; }
+    public string PoNumber { get; set; } = string.Empty;
+    public string CustomerName { get; set; } = string.Empty;
+    public string OrderStatus { get; set; } = string.Empty;
+    public string ProductCode { get; set; } = string.Empty;
+    public string ProductName { get; set; } = string.Empty;
+    public int Quantity { get; set; }
+    public string WarehouseLocation { get; set; } = string.Empty;
+    public string? HandoverNote { get; set; }
+    public DateTime ReceivedAt { get; set; }
+    public DateTime EtdDate { get; set; }
+}
+
+/// <summary>Tổng quan Kho thành phẩm sau sản xuất (UC-63, UC-64).</summary>
+public class FinishedGoodsInventoryOverviewDto
+{
+    public int TotalFinishedQty { get; set; }
+    public int TotalSkuCount { get; set; }
+    public int TotalCompletedBatchesCount { get; set; }
+    public List<FinishedGoodsSkuSummaryDto> SkuSummaries { get; set; } = new();
+    public List<FinishedGoodsInventoryEntryDto> Receipts { get; set; } = new();
+}
+
 // ============================================================================
 // MODULE 2: ORDER PROGRESS TRACKING ENGINE (THEO DÕI TIẾN ĐỘ ĐƠN HÀNG TỰ ĐỘNG)
 // ============================================================================
