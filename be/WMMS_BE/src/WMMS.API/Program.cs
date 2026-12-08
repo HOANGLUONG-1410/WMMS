@@ -167,6 +167,7 @@ builder.Services.AddControllers()
     .AddJsonOptions(options =>
     {
         options.JsonSerializerOptions.ReferenceHandler = System.Text.Json.Serialization.ReferenceHandler.IgnoreCycles;
+        options.JsonSerializerOptions.Converters.Add(new UtcDateTimeJsonConverter());
     });
 
 // 6. Swagger with JWT Support & XML Comments
@@ -279,3 +280,24 @@ app.Run();
 /// Cho phép WebApplicationFactory&lt;Program&gt; khởi tạo toàn bộ HTTP Pipeline phục vụ Integration Test.
 /// </summary>
 public partial class Program { }
+
+/// <summary>
+/// Chuẩn hóa toàn bộ giá trị DateTime (đặc biệt cột datetime2 có Kind = Unspecified từ SQL Server)
+/// sang chuẩn ISO-8601 UTC có hậu tố "Z" khi serialize JSON, giúp Frontend tự động quy đổi chuẩn sang giờ Việt Nam (UTC+7).
+/// </summary>
+internal sealed class UtcDateTimeJsonConverter : System.Text.Json.Serialization.JsonConverter<DateTime>
+{
+    public override DateTime Read(ref System.Text.Json.Utf8JsonReader reader, Type typeToConvert, System.Text.Json.JsonSerializerOptions options)
+    {
+        var value = reader.GetDateTime();
+        return value.Kind == DateTimeKind.Local ? value.ToUniversalTime() : DateTime.SpecifyKind(value, DateTimeKind.Utc);
+    }
+
+    public override void Write(System.Text.Json.Utf8JsonWriter writer, DateTime value, System.Text.Json.JsonSerializerOptions options)
+    {
+        var utc = value.Kind == DateTimeKind.Local
+            ? value.ToUniversalTime()
+            : DateTime.SpecifyKind(value, DateTimeKind.Utc);
+        writer.WriteStringValue(utc);
+    }
+}
