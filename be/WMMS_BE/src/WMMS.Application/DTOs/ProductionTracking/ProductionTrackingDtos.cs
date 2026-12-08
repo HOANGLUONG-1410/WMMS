@@ -224,6 +224,10 @@ public class OrderItemScrapVarianceDto
     public int RemainingToReplenishQty { get; set; }
     /// <summary>Cho phép bấm nút duyệt phát hành lô sản xuất bù hay đã đóng/khóa (true khi RemainingToReplenishQty &gt; 0).</summary>
     public bool CanIssueReplenishLot { get; set; }
+    /// <summary>Đánh dấu KCS/Tổ trưởng đã gửi đơn đối chiếu cấp bù phế phẩm lên Chủ xưởng cho đợt phế phẩm hiện tại hay chưa.</summary>
+    public bool HasSubmittedReplenishRequest { get; set; }
+    /// <summary>Sản lượng phế phẩm đã được KCS/Tổ trưởng gửi đơn đề xuất cấp bù nhưng chưa được Chủ xưởng phát hành lô bù.</summary>
+    public int PendingSubmittedReplenishQty { get; set; }
     public decimal PlannedBomScrapRatePercent { get; set; }
     public decimal ActualDefectRatePercent { get; set; }
     public decimal ActualIrrecoverableScrapRatePercent { get; set; }

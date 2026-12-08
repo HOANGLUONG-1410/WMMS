@@ -35,6 +35,7 @@ public class BomRoutingService : IBomRoutingService
     private readonly IExcelBomParser _excelBomParser;
     private readonly IUnitOfWork _unitOfWork;
     private readonly IMapper _mapper;
+    private readonly INotificationHubService? _notificationHubService;
 
     public BomRoutingService(
         IBomRepository bomRepository,
@@ -45,7 +46,8 @@ public class BomRoutingService : IBomRoutingService
         ISystemConfigRepository systemConfigRepository,
         IExcelBomParser excelBomParser,
         IUnitOfWork unitOfWork,
-        IMapper mapper)
+        IMapper mapper,
+        INotificationHubService? notificationHubService = null)
     {
         _bomRepository = bomRepository;
         _routingRepository = routingRepository;
@@ -56,6 +58,7 @@ public class BomRoutingService : IBomRoutingService
         _excelBomParser = excelBomParser;
         _unitOfWork = unitOfWork;
         _mapper = mapper;
+        _notificationHubService = notificationHubService;
     }
 
     public async Task<BomDto?> GetBomByIdAsync(long bomId)
@@ -381,6 +384,7 @@ public class BomRoutingService : IBomRoutingService
 
             // Create Bom Details
             var materialMap = await LoadMaterialMapAsync(request.Details.Select(d => d.MaterialId));
+            ValidateDiscreteMaterialQuantities(request.Details, materialMap);
             var details = new List<BomDetail>();
             foreach (var d in request.Details)
             {
@@ -515,6 +519,7 @@ public class BomRoutingService : IBomRoutingService
             }
 
             var materialMap = await LoadMaterialMapAsync(request.Details.Select(d => d.MaterialId));
+            ValidateDiscreteMaterialQuantities(request.Details, materialMap);
             var newDetails = new List<BomDetail>();
             foreach (var d in request.Details)
             {
@@ -669,7 +674,23 @@ public class BomRoutingService : IBomRoutingService
             await _unitOfWork.SaveChangesAsync();
             await _unitOfWork.CommitTransactionAsync();
 
-            return (await GetBomByIdAsync(bomHeader.BomId))!;
+            var approvedDto = (await GetBomByIdAsync(bomHeader.BomId))!;
+            if (_notificationHubService != null)
+            {
+                try
+                {
+                    await _notificationHubService.NotifyBomApprovedAsync(
+                        bomHeader.BomId,
+                        approvedDto.ProductSku,
+                        hasShortage);
+                }
+                catch
+                {
+                    // Bỏ qua lỗi phụ khi phát thông báo SignalR sau khi đã commit giao dịch
+                }
+            }
+
+            return approvedDto;
         }
         catch
         {
@@ -904,6 +925,34 @@ public class BomRoutingService : IBomRoutingService
         {
             throw new InvalidScrapRateException(
                 $"Tỷ lệ hao hụt {scrapRate:F2}% không hợp lệ. Tỷ lệ hao hụt gỗ tự nhiên phải nằm trong khoảng từ {minScrap:F2}% đến {maxScrap:F2}%.");
+        }
+    }
+
+    /// <summary>
+    /// Kiểm tra hợp lệ định mức theo Đơn vị tính (UOM): các vật tư đếm rời rạc (đinh, vít, cái, bộ, thùng, PCS...)
+    /// bắt buộc nhập số nguyên dương (&gt;= 1, không được có phần thập phân); vật tư đo liên tục (gỗ m³, m², lít...) cho phép số thập phân.
+    /// </summary>
+    private static void ValidateDiscreteMaterialQuantities(
+        IEnumerable<BomDetailItemDto> details,
+        Dictionary<long, Material> materialMap)
+    {
+        foreach (var d in details)
+        {
+            if (!materialMap.TryGetValue(d.MaterialId, out var mat))
+            {
+                continue;
+            }
+
+            if (UomConversionHelper.IsDiscreteUnit(mat.UnitOfMeasure))
+            {
+                if (d.NetQtyPerUnit < 1m || d.NetQtyPerUnit != Math.Truncate(d.NetQtyPerUnit))
+                {
+                    throw new AppException(
+                        $"Vật tư '{mat.MaterialName}' ({mat.MaterialCode}) tính theo đơn vị '{mat.UnitOfMeasure}' bắt buộc nhập định mức là số nguyên dương (1, 2, 3...), không được nhập số thập phân ({d.NetQtyPerUnit:0.####}).",
+                        400,
+                        MessageCodes.Msg13ValidationError);
+                }
+            }
         }
     }
 

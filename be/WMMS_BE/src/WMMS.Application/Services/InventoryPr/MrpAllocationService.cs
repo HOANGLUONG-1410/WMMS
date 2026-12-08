@@ -514,6 +514,34 @@ public class MrpAllocationService : IMrpAllocationService
         var stockMap = await _materialStockRepository.GetByMaterialIdsAsync(materialIds, cancellationToken);
         var orderItemsWithBom = await _orderItemRepository.GetByOrderIdWithFullMrpGraphAsync(orderId, cancellationToken);
 
+        // Nếu đơn hàng vẫn còn thiếu vật tư (chưa đủ 100%), Thủ kho CHỈ được phép xuất kho trước phần đã giữ chỗ
+        // khi Tổ trưởng/Chủ xưởng ĐÃ phát hành lệnh chạy trước (Overdrive) và hệ thống đã gửi thông báo cho Thủ kho.
+        bool hasOrderShortage = allocations.Any(a =>
+            a.AllocationStatus != AllocationStatusEnum.RELEASED &&
+            Math.Round(a.RequiredQty - (a.ReservedQty + a.IssuedQty), 4) > 0m);
+
+        if (hasOrderShortage)
+        {
+            bool hasActiveOverdriveBatch = false;
+            foreach (var oi in orderItemsWithBom)
+            {
+                var itemBatches = await _unitOfWork.ProductionBatches.GetByOrderItemIdAsync(oi.OrderItemId, cancellationToken);
+                if (itemBatches.Any(b => b.IsOverdriver && b.BatchStatus != BatchStatusEnum.DONE))
+                {
+                    hasActiveOverdriveBatch = true;
+                    break;
+                }
+            }
+
+            if (!hasActiveOverdriveBatch)
+            {
+                throw new AppException(
+                    "Đơn hàng vẫn còn thiếu vật tư và Tổ trưởng chưa phát hành lệnh chạy trước (Overdrive). Thủ kho chỉ được xuất kho trước sau khi Tổ trưởng phát hành lệnh Overdrive và gửi thông báo.",
+                    400,
+                    MessageCodes.Msg13ValidationError);
+            }
+        }
+
         // Tính định mức Net (không tính hao hụt) cho từng cặp (OrderItemId, MaterialId) để lần xuất kho ban đầu
         // chỉ xuất đúng lượng thực cần xuống xưởng; phần hao hụt giữ lại ở kho và chỉ xuất thêm khi xưởng gặp lỗi/cấp bù.
         var bomNetQtyMap = new Dictionary<(long OrderItemId, long MaterialId), decimal>();
@@ -622,10 +650,49 @@ public class MrpAllocationService : IMrpAllocationService
                 .ToHashSet();
 
             var batches = await _unitOfWork.ProductionBatches.GetByOrderIdAsync(orderId, cancellationToken);
+            // [OVERDRIVE - XUẤT KHO MỘT PHẦN]: Với các OrderItem chưa xuất đủ 100% vật tư, tính số SP đã được xuất đủ nguyên liệu (theo định mức tịnh)
+            // và chỉ mở khóa các lô Overdrive (theo thứ tự phát hành) mà tổng số lượng được phủ bởi lượng nguyên liệu đã xuất.
+            var partialEligibleBatchIds = new HashSet<long>();
+            foreach (var oi in orderItemsWithBom)
+            {
+                if (fullyIssuedOrderItemIds.Contains(oi.OrderItemId)) continue;
+                if (oi.BomHeader?.BomDetails == null || oi.BomHeader.BomDetails.Count == 0) continue;
+
+                int issuedUnits = oi.OrderedQty;
+                foreach (var g in oi.BomHeader.BomDetails.GroupBy(d => d.MaterialId))
+                {
+                    decimal perUnitNet = g.Sum(d => d.NetQtyPerUnit);
+                    if (perUnitNet <= 0m) continue;
+                    decimal issued = allocations
+                        .Where(a => a.OrderItemId == oi.OrderItemId
+                                    && a.MaterialId == g.Key
+                                    && a.AllocationStatus != AllocationStatusEnum.RELEASED)
+                        .Sum(a => a.IssuedQty);
+                    issuedUnits = Math.Min(issuedUnits, (int)Math.Floor((issued + 0.0001m) / perUnitNet));
+                }
+
+                int cumulative = batches
+                    .Where(b => b.OrderItemId == oi.OrderItemId && b.BatchStatus != BatchStatusEnum.LOCKED && b.BatchStatus != BatchStatusEnum.DONE)
+                    .Sum(b => b.BatchQty);
+
+                foreach (var lockedOd in batches
+                             .Where(b => b.OrderItemId == oi.OrderItemId && b.IsOverdriver && b.BatchStatus == BatchStatusEnum.LOCKED)
+                             .OrderBy(b => b.BatchId))
+                {
+                    if (cumulative + lockedOd.BatchQty <= issuedUnits)
+                    {
+                        partialEligibleBatchIds.Add(lockedOd.BatchId);
+                        cumulative += lockedOd.BatchQty;
+                    }
+                }
+            }
+
             int unlockedBatchesCount = 0;
             foreach (var batch in batches)
             {
-                if (batch.BatchStatus == BatchStatusEnum.DONE || !fullyIssuedOrderItemIds.Contains(batch.OrderItemId))
+                bool isFullyIssuedItem = fullyIssuedOrderItemIds.Contains(batch.OrderItemId);
+                if (batch.BatchStatus == BatchStatusEnum.DONE
+                    || (!isFullyIssuedItem && !partialEligibleBatchIds.Contains(batch.BatchId)))
                 {
                     continue;
                 }
@@ -813,21 +880,28 @@ public class MrpAllocationService : IMrpAllocationService
         var issuedReplenishLotsQty = existingOrderBatches
             .Where(b => b.BatchType == BatchTypeEnum.REPLENISH_LOT)
             .Sum(b => b.BatchRoutingSteps.OrderBy(s => s.StageSequence).FirstOrDefault()?.TargetQty ?? b.BatchQty);
+        var (isFullMainReleased, replenishAfterFullQty, overdriveReplenishBeforeFullQty) =
+            GetMainReleaseState(existingOrderBatches, orderItem.OrderedQty);
+
         decimal cumulativeRequestedUnits = 0m;
         foreach (var g in bom.BomDetails.GroupBy(d => d.MaterialId))
         {
-            var perUnitGross = g.Sum(d => d.NetQtyPerUnit) * (1m + bom.ScrapRatePercent / 100m);
-            if (perUnitGross <= 0m) continue;
+            var perUnitNet = g.Sum(d => d.NetQtyPerUnit);
+            if (perUnitNet <= 0m) continue;
             var alloc = orderItem.MaterialAllocations
                 .FirstOrDefault(ma => ma.MaterialId == g.Key && ma.AllocationStatus != AllocationStatusEnum.RELEASED);
             if (alloc == null) continue;
             var baseNet = g.Sum(d => d.NetQtyPerUnit * orderItem.OrderedQty);
             var baseGross = g.Sum(d => CalculateDemandForQuantity(d, orderItem.OrderedQty, bom.ScrapRatePercent));
-            var initialScrapAllowance = Math.Max(0m, baseGross - baseNet);
+            var initialScrapAllowance = isFullMainReleased ? Math.Max(0m, baseGross - baseNet) : 0m;
             var extraRequired = Math.Max(0m, alloc.RequiredQty - baseGross);
             if (extraRequired > 0m)
             {
-                cumulativeRequestedUnits = Math.Max(cumulativeRequestedUnits, (extraRequired + initialScrapAllowance) / perUnitGross);
+                // Lô bù chỉ lấy đúng định mức Tịnh (Net), không nhân thêm % hao hụt
+                var effectiveExtraWithBuffer = isFullMainReleased
+                    ? extraRequired + initialScrapAllowance
+                    : extraRequired;
+                cumulativeRequestedUnits = Math.Max(cumulativeRequestedUnits, effectiveExtraWithBuffer / perUnitNet);
             }
         }
         var pendingRequestedQty = Math.Max(0m, Math.Round(cumulativeRequestedUnits, MidpointRounding.AwayFromZero) - issuedReplenishLotsQty);
@@ -852,16 +926,24 @@ public class MrpAllocationService : IMrpAllocationService
                         g,
                         orderItem.OrderedQty,
                         bom.ScrapRatePercent,
-                        issuedReplenishLotsQty,
+                        replenishAfterFullQty,
                         request.ScrappedQty,
-                        existingAllocForMat?.RequiredQty);
+                        existingAllocForMat?.RequiredQty,
+                        isFullMainReleased,
+                        overdriveReplenishBeforeFullQty);
                     return new
                     {
                         MaterialId = g.Key,
                         Material = g.First().Material,
+                        calc.NetQtyPerUnit,
+                        calc.InitialBaseNet,
+                        calc.InitialBaseGross,
+                        calc.InitialTotalScrapAllowance,
+                        calc.RemakeNetQty,
                         calc.GrossRequired,
                         calc.RemainingInitialScrapAllowance,
                         calc.CoveredByInitialScrap,
+                        calc.NetAdditionalBeforeRounding,
                         calc.NetAdditionalRequired
                     };
                 })
@@ -932,19 +1014,47 @@ public class MrpAllocationService : IMrpAllocationService
                     shortageLinesForPr.Add((detail.MaterialId, shortage));
                 }
 
+                var uomLabel = detail.Material?.UnitOfMeasure ?? string.Empty;
+                var formulaText = BuildScrapFormulaBreakdown(
+                    orderItem.OrderedQty,
+                    request.ScrappedQty,
+                    bom.ScrapRatePercent,
+                    detail.NetQtyPerUnit,
+                    detail.InitialBaseNet,
+                    detail.InitialBaseGross,
+                    detail.InitialTotalScrapAllowance,
+                    detail.RemainingInitialScrapAllowance,
+                    detail.RemakeNetQty,
+                    detail.GrossRequired,
+                    detail.CoveredByInitialScrap,
+                    detail.NetAdditionalBeforeRounding,
+                    detail.NetAdditionalRequired,
+                    available,
+                    allocated,
+                    shortage,
+                    uomLabel);
+
                 detailsDtoList.Add(new ScrapMaterialAllocationDetailDto
                 {
                     MaterialId = detail.MaterialId,
                     MaterialCode = detail.Material?.MaterialCode ?? string.Empty,
                     MaterialName = detail.Material?.MaterialName ?? string.Empty,
                     MaterialGroup = detail.Material?.MaterialGroup.ToString() ?? string.Empty,
-                    UnitOfMeasure = detail.Material?.UnitOfMeasure ?? string.Empty,
+                    UnitOfMeasure = uomLabel,
+                    NetQtyPerUnit = detail.NetQtyPerUnit,
+                    InitialBaseNetQty = detail.InitialBaseNet,
+                    InitialBaseGrossQty = detail.InitialBaseGross,
+                    InitialTotalScrapAllowanceQty = detail.InitialTotalScrapAllowance,
+                    RemakeNetQty = detail.RemakeNetQty,
                     GrossRequiredQty = grossRequired,
                     InitialScrapAllowanceQty = detail.RemainingInitialScrapAllowance,
                     CoveredByInitialScrapQty = detail.CoveredByInitialScrap,
+                    NetAdditionalBeforeRoundingQty = detail.NetAdditionalBeforeRounding,
                     NetAdditionalRequiredQty = netAdditionalRequired,
+                    AvailableStockQty = available,
                     AllocatedFromStockQty = allocated,
                     ShortageQty = shortage,
+                    FormulaBreakdown = formulaText,
                     AllocationStatus = netAdditionalRequired == 0m ? "COVERED_BY_INITIAL_SCRAP" : effectiveStatus.ToString()
                 });
             }
@@ -1090,6 +1200,26 @@ public class MrpAllocationService : IMrpAllocationService
 
             bool isFullyCovered = totalShortage == 0m;
             bool isCoveredByInitialScrap = groupedBomDetails.All(d => d.NetAdditionalRequired == 0m);
+
+            if (_notificationHubService != null)
+            {
+                try
+                {
+                    await _notificationHubService.NotifyScrapReplenishmentRequestedAsync(
+                        orderItem.OrderItemId,
+                        poNumber,
+                        orderItem.Product?.ProductSku ?? string.Empty,
+                        request.ScrappedQty,
+                        isFullyCovered,
+                        createdPrCode,
+                        currentUserId,
+                        cancellationToken);
+                }
+                catch
+                {
+                    // Bỏ qua lỗi phụ khi phát thông báo SignalR sau khi giao dịch CSDL đã commit
+                }
+            }
             string msg = isCoveredByInitialScrap
                 ? $"Lượng sản phẩm làm lại ({request.ScrappedQty} SP) nằm trong định mức hao hụt đã tính ban đầu (bù {totalCoveredByInitialScrap:0.####} từ hao hụt BOM). Không cần nhập thêm vật tư — đủ điều kiện xuất kho làm tiếp ngay!"
                 : isFullyCovered
@@ -1105,6 +1235,7 @@ public class MrpAllocationService : IMrpAllocationService
                 ProductSku = orderItem.Product?.ProductSku ?? string.Empty,
                 ProductName = orderItem.Product?.ProductName ?? string.Empty,
                 ScrappedQty = request.ScrappedQty,
+                ScrapRatePercent = bom.ScrapRatePercent,
                 IsFullyCoveredByStock = isFullyCovered,
                 IsCoveredByInitialScrapAllowance = isCoveredByInitialScrap,
                 TotalCoveredByInitialScrap = totalCoveredByInitialScrap,
@@ -1158,6 +1289,9 @@ public class MrpAllocationService : IMrpAllocationService
             ? overrideScrappedQty.Value
             : autoDetectedScrap;
 
+        var issuedReplenishLotsQty = replenishBatches
+            .Sum(b => b.BatchRoutingSteps.OrderBy(s => s.StageSequence).FirstOrDefault()?.TargetQty ?? b.BatchQty);
+
         var result = new ScrapReplenishmentPreviewDto
         {
             OrderItemId = orderItem.OrderItemId,
@@ -1165,6 +1299,8 @@ public class MrpAllocationService : IMrpAllocationService
             ProductSku = product?.ProductSku ?? string.Empty,
             ProductName = product?.ProductName ?? string.Empty,
             OrderedQty = orderItem.OrderedQty,
+            ScrapRatePercent = bom.ScrapRatePercent,
+            PreviousReplenishedQty = issuedReplenishLotsQty,
             ActiveBatchQty = activeMainQty,
             ScrappedQty = scrappedQty,
             HasReplenishLotIssued = replenishBatches.Any(),
@@ -1178,26 +1314,37 @@ public class MrpAllocationService : IMrpAllocationService
             return result;
         }
 
-        var issuedReplenishLotsQty = replenishBatches
-            .Sum(b => b.BatchRoutingSteps.OrderBy(s => s.StageSequence).FirstOrDefault()?.TargetQty ?? b.BatchQty);
+        var (isFullMainReleasedPreview, replenishAfterFullPreview, overdriveReplenishBeforeFullPreview) =
+            GetMainReleaseState(batches, orderItem.OrderedQty);
 
         var groupedBomDetails = bom.BomDetails
             .GroupBy(d => d.MaterialId)
             .Select(g =>
             {
+                var existingAllocForMat = orderItem.MaterialAllocations
+                    .FirstOrDefault(ma => ma.MaterialId == g.Key && ma.AllocationStatus != AllocationStatusEnum.RELEASED);
                 var calc = ComputeScrapReplenishmentDemandWithInitialAllowance(
                     g,
                     orderItem.OrderedQty,
                     bom.ScrapRatePercent,
-                    issuedReplenishLotsQty,
-                    scrappedQty);
+                    replenishAfterFullPreview,
+                    scrappedQty,
+                    existingAllocForMat?.RequiredQty,
+                    isFullMainReleasedPreview,
+                    overdriveReplenishBeforeFullPreview);
                 return new
                 {
                     MaterialId = g.Key,
                     Material = g.First().Material,
+                    calc.NetQtyPerUnit,
+                    calc.InitialBaseNet,
+                    calc.InitialBaseGross,
+                    calc.InitialTotalScrapAllowance,
+                    calc.RemakeNetQty,
                     calc.GrossRequired,
                     calc.RemainingInitialScrapAllowance,
                     calc.CoveredByInitialScrap,
+                    calc.NetAdditionalBeforeRounding,
                     calc.NetAdditionalRequired
                 };
             })
@@ -1221,19 +1368,47 @@ public class MrpAllocationService : IMrpAllocationService
             totalAllocated += allocated;
             totalShortage += shortage;
 
+            var uomLabel = detail.Material?.UnitOfMeasure ?? string.Empty;
+            var formulaText = BuildScrapFormulaBreakdown(
+                orderItem.OrderedQty,
+                scrappedQty,
+                bom.ScrapRatePercent,
+                detail.NetQtyPerUnit,
+                detail.InitialBaseNet,
+                detail.InitialBaseGross,
+                detail.InitialTotalScrapAllowance,
+                detail.RemainingInitialScrapAllowance,
+                detail.RemakeNetQty,
+                grossRequired,
+                detail.CoveredByInitialScrap,
+                detail.NetAdditionalBeforeRounding,
+                netAdditionalRequired,
+                available,
+                allocated,
+                shortage,
+                uomLabel);
+
             result.MaterialRequirements.Add(new ScrapMaterialAllocationDetailDto
             {
                 MaterialId = detail.MaterialId,
                 MaterialCode = detail.Material?.MaterialCode ?? string.Empty,
                 MaterialName = detail.Material?.MaterialName ?? string.Empty,
                 MaterialGroup = detail.Material?.MaterialGroup.ToString() ?? string.Empty,
-                UnitOfMeasure = detail.Material?.UnitOfMeasure ?? string.Empty,
+                UnitOfMeasure = uomLabel,
+                NetQtyPerUnit = detail.NetQtyPerUnit,
+                InitialBaseNetQty = detail.InitialBaseNet,
+                InitialBaseGrossQty = detail.InitialBaseGross,
+                InitialTotalScrapAllowanceQty = detail.InitialTotalScrapAllowance,
+                RemakeNetQty = detail.RemakeNetQty,
                 GrossRequiredQty = grossRequired,
                 InitialScrapAllowanceQty = detail.RemainingInitialScrapAllowance,
                 CoveredByInitialScrapQty = detail.CoveredByInitialScrap,
+                NetAdditionalBeforeRoundingQty = detail.NetAdditionalBeforeRounding,
                 NetAdditionalRequiredQty = netAdditionalRequired,
+                AvailableStockQty = available,
                 AllocatedFromStockQty = allocated,
                 ShortageQty = shortage,
+                FormulaBreakdown = formulaText,
                 AllocationStatus = netAdditionalRequired == 0m
                     ? "COVERED_BY_INITIAL_SCRAP"
                     : (shortage > 0 ? "SHORTAGE" : "STOCK_AVAILABLE")
@@ -1275,12 +1450,13 @@ public class MrpAllocationService : IMrpAllocationService
         var issuedReplenishLotsQty = batches
             .Where(b => b.BatchType == BatchTypeEnum.REPLENISH_LOT)
             .Sum(b => b.BatchRoutingSteps.OrderBy(s => s.StageSequence).FirstOrDefault()?.TargetQty ?? b.BatchQty);
+        var (isFullMainReleased, _, _) = GetMainReleaseState(batches, orderItem.OrderedQty);
 
         decimal cumulativeRequestedUnits = 0m;
         foreach (var g in bom.BomDetails.GroupBy(d => d.MaterialId))
         {
-            var perUnitGross = g.Sum(d => d.NetQtyPerUnit) * (1m + bom.ScrapRatePercent / 100m);
-            if (perUnitGross <= 0m) continue;
+            var perUnitNet = g.Sum(d => d.NetQtyPerUnit);
+            if (perUnitNet <= 0m) continue;
 
             var alloc = orderItem.MaterialAllocations
                 .FirstOrDefault(ma => ma.MaterialId == g.Key && ma.AllocationStatus != AllocationStatusEnum.RELEASED);
@@ -1288,11 +1464,14 @@ public class MrpAllocationService : IMrpAllocationService
 
             var baseNet = g.Sum(d => d.NetQtyPerUnit * orderItem.OrderedQty);
             var baseGross = g.Sum(d => CalculateDemandForQuantity(d, orderItem.OrderedQty, bom.ScrapRatePercent));
-            var initialScrapAllowance = Math.Max(0m, baseGross - baseNet);
+            var initialScrapAllowance = isFullMainReleased ? Math.Max(0m, baseGross - baseNet) : 0m;
             var extraRequired = Math.Max(0m, alloc.RequiredQty - baseGross);
             if (extraRequired > 0m)
             {
-                cumulativeRequestedUnits = Math.Max(cumulativeRequestedUnits, (extraRequired + initialScrapAllowance) / perUnitGross);
+                var effectiveExtraWithBuffer = isFullMainReleased
+                    ? extraRequired + initialScrapAllowance
+                    : extraRequired;
+                cumulativeRequestedUnits = Math.Max(cumulativeRequestedUnits, effectiveExtraWithBuffer / perUnitNet);
             }
         }
 
@@ -1418,16 +1597,23 @@ public class MrpAllocationService : IMrpAllocationService
             bool isStockSufficient = false;
             if (item.BomHeader != null && missingQty > 0 && item.BomHeader.BomDetails.Count > 0)
             {
+                var (isFullMainRelList, repAfterFullList, ovrRepBeforeFullList) =
+                    GetMainReleaseState(batches, item.OrderedQty);
                 var groupedDemands = item.BomHeader.BomDetails
                     .GroupBy(d => d.MaterialId)
                     .Select(g =>
                     {
+                        var existingAlloc = item.MaterialAllocations
+                            .FirstOrDefault(ma => ma.MaterialId == g.Key && ma.AllocationStatus != AllocationStatusEnum.RELEASED);
                         var calc = ComputeScrapReplenishmentDemandWithInitialAllowance(
                             g,
                             item.OrderedQty,
                             item.BomHeader.ScrapRatePercent,
-                            issuedRepQty,
-                            missingQty);
+                            repAfterFullList,
+                            missingQty,
+                            existingAlloc?.RequiredQty,
+                            isFullMainRelList,
+                            ovrRepBeforeFullList);
                         return new
                         {
                             MaterialId = g.Key,
@@ -1577,6 +1763,26 @@ public class MrpAllocationService : IMrpAllocationService
             CreatedAt = DateTime.UtcNow
         });
         await _unitOfWork.SaveChangesAsync(cancellationToken);
+
+        if (_notificationHubService != null)
+        {
+            try
+            {
+                await _notificationHubService.NotifyScrapReplenishmentApprovedAsync(
+                    orderItemId,
+                    orderItem.CustomerOrder?.PoNumber ?? "PO-DEFAULT",
+                    orderItem.Product?.ProductSku ?? string.Empty,
+                    missingQty,
+                    result.IsFullyCoveredByStock,
+                    result.PurchaseRequestCode,
+                    currentUserId,
+                    cancellationToken);
+            }
+            catch
+            {
+                // Bỏ qua lỗi phụ khi phát thông báo SignalR sau khi đã lưu CSDL
+            }
+        }
 
         return result;
     }
@@ -2382,61 +2588,176 @@ public class MrpAllocationService : IMrpAllocationService
     }
 
     /// <summary>
-    /// So sánh nhu cầu nguyên liệu làm lại (<paramref name="targetScrappedQty"/> SP, có cộng % hao hụt BOM)
-    /// với phần định mức hao hụt đã tính ban đầu còn dư của BOM (<c>BaseGross - BaseNet - phần đã dùng ở các lô bù trước</c>).
-    /// Trả về lượng được bù trực tiếp từ hao hụt ban đầu và lượng thực sự cần lấy thêm từ kho / nhập mua.
+    /// Xác định dòng đơn hàng đã phát hành đủ 100% số lượng lô chính (<c>MAIN_CARD</c>) so với <paramref name="orderedQty"/> hay chưa,
+    /// đồng thời tách riêng số lượng lô bù phát sinh TRƯỚC mốc đủ đơn (giai đoạn chạy Overdrive từng phần — không chạm quỹ hao hụt ban đầu)
+    /// và SAU mốc đủ đơn (đã tiêu thụ quỹ hao hụt ban đầu).
+    /// </summary>
+    private static (bool IsFullMainOrderReleased, int ReplenishQtyAfterFullRelease, int OverdriveReplenishQtyBeforeFullRelease) GetMainReleaseState(
+        List<ProductionBatch> batches,
+        int orderedQty)
+    {
+        static int GetInitQty(ProductionBatch b)
+        {
+            var t = b.BatchRoutingSteps.OrderBy(s => s.StageSequence).FirstOrDefault()?.TargetQty ?? b.BatchQty;
+            return Math.Max(t, b.BatchQty);
+        }
+
+        var mainBatches = batches
+            .Where(b => b.BatchType == BatchTypeEnum.MAIN_CARD)
+            .OrderBy(b => b.CreatedAt)
+            .ThenBy(b => b.BatchId)
+            .ToList();
+
+        int cumulativeMain = 0;
+        DateTime? fullReleaseAt = null;
+        foreach (var mb in mainBatches)
+        {
+            cumulativeMain += GetInitQty(mb);
+            if (cumulativeMain >= orderedQty && !fullReleaseAt.HasValue)
+            {
+                fullReleaseAt = mb.CreatedAt;
+            }
+        }
+
+        // Nếu đơn có lô chính bình thường (không chạy Overdrive từng phần) thì coi như đã phát hành đủ đơn gốc
+        bool hasOverdriveMain = mainBatches.Any(b => b.IsOverdriver);
+        bool isFullReleased = fullReleaseAt.HasValue || (mainBatches.Count > 0 && !hasOverdriveMain);
+        DateTime? cutoff = fullReleaseAt ?? (isFullReleased ? mainBatches.Last().CreatedAt : null);
+
+        var repBatches = batches.Where(b => b.BatchType == BatchTypeEnum.REPLENISH_LOT).ToList();
+        if (!isFullReleased || !cutoff.HasValue)
+        {
+            return (false, 0, repBatches.Sum(GetInitQty));
+        }
+
+        int afterFull = repBatches.Where(b => b.CreatedAt >= cutoff.Value).Sum(GetInitQty);
+        int beforeFull = repBatches.Where(b => b.CreatedAt < cutoff.Value).Sum(GetInitQty);
+        return (true, afterFull, beforeFull);
+    }
+
+    /// <summary>
+    /// Tính toán nhu cầu nguyên liệu làm lại (<paramref name="targetScrappedQty"/> SP) theo quy tắc mới:
+    /// 1. Định mức hao hụt BOM chỉ cộng 1 lần duy nhất ở đơn phát hành gốc; mọi lô bù phế phẩm (kể cả khi lô bù hỏng tiếp)
+    ///    CHỈ lấy đúng định mức Tịnh (<c>RemakeNetQty = SL lỗi × ĐM/SP</c>), KHÔNG cộng thêm % hao hụt nữa.
+    /// 2. Với đơn chạy Overdrive chưa phát hành đủ 100% SL gốc (<paramref name="isFullMainOrderReleased"/> = false):
+    ///    KHÔNG trừ quỹ hao hụt ban đầu (cấp đủ 100% Tịnh); quỹ hao hụt ban đầu được giữ nguyên 100% cho tới khi phát hành đủ lô chính cuối cùng.
     /// </summary>
     private static (
+        decimal NetQtyPerUnit,
+        decimal InitialBaseNet,
+        decimal InitialBaseGross,
+        decimal InitialTotalScrapAllowance,
+        decimal RemakeNetQty,
         decimal GrossRequired,
         decimal RemainingInitialScrapAllowance,
         decimal CoveredByInitialScrap,
+        decimal NetAdditionalBeforeRounding,
         decimal NetAdditionalRequired) ComputeScrapReplenishmentDemandWithInitialAllowance(
         IEnumerable<BomDetail> matDetails,
         int orderedQty,
         decimal scrapRatePercent,
-        int existingReplenishLotsQty,
+        int replenishLotsAfterFullReleaseQty,
         int targetScrappedQty,
-        decimal? existingAllocationRequiredQty = null)
+        decimal? existingAllocationRequiredQty = null,
+        bool isFullMainOrderReleased = true,
+        int overdriveReplenishBeforeFullReleaseQty = 0)
     {
         var list = matDetails.ToList();
         var uom = list.FirstOrDefault()?.Material?.UnitOfMeasure;
-        var isDiscrete = UomConversionHelper.IsDiscreteUnit(uom);
+        var factor = 1m + (scrapRatePercent / 100m);
+        var netQtyPerUnit = Math.Round(list.Sum(d => d.NetQtyPerUnit), 4);
 
-        var rawBaseNet = list.Sum(d => d.NetQtyPerUnit * orderedQty);
-        var baseNet = isDiscrete ? UomConversionHelper.RoundQuantityByUom(rawBaseNet, uom) : rawBaseNet;
-        var baseGross = list.Sum(d => CalculateDemandForQuantity(d, orderedQty, scrapRatePercent));
-        var initialScrapAllowance = Math.Max(0m, baseGross - baseNet);
-        if (isDiscrete)
-        {
-            initialScrapAllowance = Math.Floor(initialScrapAllowance);
-        }
+        // Giữ nguyên số thực chính xác ở các bước tính toán trung gian để phép nhân (SL × ĐM × (1 + %)) hoàn toàn khớp toán học
+        var baseNet = Math.Round(list.Sum(d => d.NetQtyPerUnit * orderedQty), 4);
+        var baseGrossExact = Math.Round(baseNet * factor, 4);
+        var initialScrapAllowance = Math.Round(Math.Max(0m, baseGrossExact - baseNet), 4);
+        var baseGrossForAllocationCheck = list.Sum(d => CalculateDemandForQuantity(d, orderedQty, scrapRatePercent));
 
-        // Nếu đợt yêu cầu trước đó đã vượt quá định mức hao hụt ban đầu (existingAllocationRequiredQty > baseGross)
-        // thì toàn bộ hao hụt ban đầu đã được dùng hết -> tránh trừ trùng lần 2!
         decimal remainingInitialScrap;
-        if (existingAllocationRequiredQty.HasValue && existingAllocationRequiredQty.Value > baseGross + 0.0001m)
+        if (!isFullMainOrderReleased)
         {
+            // Đơn đang chạy Overdrive chưa phát hành đủ 100% SL gốc -> chưa mở quỹ hao hụt ban đầu (giữ nguyên 100% cho lô cuối)
             remainingInitialScrap = 0m;
         }
         else
         {
-            var alreadyUsedByPrevReplenish = existingReplenishLotsQty > 0
-                ? list.Sum(d => CalculateDemandForQuantity(d, existingReplenishLotsQty, scrapRatePercent))
+            var overdriveNetAlreadyAllocated = overdriveReplenishBeforeFullReleaseQty > 0
+                ? Math.Round(list.Sum(d => d.NetQtyPerUnit * overdriveReplenishBeforeFullReleaseQty), 4)
                 : 0m;
-            remainingInitialScrap = Math.Round(Math.Max(0m, initialScrapAllowance - alreadyUsedByPrevReplenish), 4);
-            if (isDiscrete)
+            var extraAfterFullRelease = existingAllocationRequiredQty.HasValue
+                ? Math.Max(0m, existingAllocationRequiredQty.Value - baseGrossForAllocationCheck - overdriveNetAlreadyAllocated)
+                : 0m;
+
+            if (extraAfterFullRelease > 0.0001m)
             {
-                remainingInitialScrap = Math.Floor(remainingInitialScrap);
+                remainingInitialScrap = 0m;
+            }
+            else
+            {
+                var alreadyUsedByPrevReplenishAfterFull = replenishLotsAfterFullReleaseQty > 0
+                    ? Math.Round(list.Sum(d => d.NetQtyPerUnit * replenishLotsAfterFullReleaseQty), 4)
+                    : 0m;
+                remainingInitialScrap = Math.Round(Math.Max(0m, initialScrapAllowance - alreadyUsedByPrevReplenishAfterFull), 4);
             }
         }
 
-        var grossRequired = Math.Round(list.Sum(d => CalculateDemandForQuantity(d, targetScrappedQty, scrapRatePercent)), 4);
-        var coveredByInitialScrap = Math.Round(Math.Min(grossRequired, remainingInitialScrap), 4);
-        var netAdditionalRequired = UomConversionHelper.RoundQuantityByUom(
-            Math.Max(0m, grossRequired - coveredByInitialScrap),
-            uom);
+        // Lô bù phế phẩm KHÔNG cộng thêm % hao hụt — chỉ lấy đúng nguyên liệu Tịnh để tạo ra sản phẩm bù
+        var remakeNetQty = Math.Round(list.Sum(d => d.NetQtyPerUnit * targetScrappedQty), 4);
+        var grossRequiredExact = remakeNetQty;
+        var coveredByInitialScrap = Math.Round(Math.Min(remakeNetQty, remainingInitialScrap), 4);
+        var netAdditionalBeforeRounding = Math.Round(Math.Max(0m, remakeNetQty - coveredByInitialScrap), 4);
 
-        return (grossRequired, remainingInitialScrap, coveredByInitialScrap, netAdditionalRequired);
+        // Chỉ làm tròn lên số nguyên (với ĐVT rời rạc như PCS) ở bước cuối cùng khi lấy kho / lập PR mua thêm
+        var netAdditionalRequired = UomConversionHelper.RoundQuantityByUom(netAdditionalBeforeRounding, uom);
+
+        return (
+            netQtyPerUnit,
+            baseNet,
+            baseGrossExact,
+            initialScrapAllowance,
+            remakeNetQty,
+            grossRequiredExact,
+            remainingInitialScrap,
+            coveredByInitialScrap,
+            netAdditionalBeforeRounding,
+            netAdditionalRequired);
+    }
+
+    /// <summary>
+    /// Tạo chuỗi công thức đối chiếu chính xác từng bước bằng Tiếng Việt giữa định mức ban đầu (+% hao hụt)
+    /// và nhu cầu cấp bù vật tư bị hỏng theo định mức Tịnh (không cộng thêm % hao hụt).
+    /// </summary>
+    private static string BuildScrapFormulaBreakdown(
+        int orderedQty,
+        int scrappedQty,
+        decimal scrapRatePercent,
+        decimal netQtyPerUnit,
+        decimal initialBaseNet,
+        decimal initialBaseGross,
+        decimal initialTotalScrapAllowance,
+        decimal remainingInitialScrap,
+        decimal remakeNetQty,
+        decimal grossRequired,
+        decimal coveredByInitialScrap,
+        decimal netAdditionalBeforeRounding,
+        decimal netAdditionalRequired,
+        decimal availableStock,
+        decimal allocatedFromStock,
+        decimal shortage,
+        string uom)
+    {
+        var u = string.IsNullOrWhiteSpace(uom) ? "đơn vị" : uom.Trim();
+        var part1 = $"Ban đầu ({orderedQty} SP): {orderedQty} × {netQtyPerUnit:0.####} = {initialBaseNet:0.####} (tịnh) → +{scrapRatePercent:0.##}% hao hụt = {initialBaseGross:0.####} {u} (dự phòng hao hụt: {initialTotalScrapAllowance:0.####}, còn dư: {remainingInitialScrap:0.####}).";
+        var part2 = $"Làm lại {scrappedQty} SP lỗi (lấy đúng Tịnh, không cộng thêm hao hụt): {scrappedQty} × {netQtyPerUnit:0.####} = {remakeNetQty:0.####} {u}.";
+        if (netAdditionalRequired <= 0m)
+        {
+            return $"{part1} {part2} Trừ hao hụt còn dư ({coveredByInitialScrap:0.####}) → ĐỦ (không cần lấy thêm kho hay mua thêm).";
+        }
+
+        var roundingNote = netAdditionalRequired != netAdditionalBeforeRounding
+            ? $" → làm tròn theo ĐVT ({u}): {netAdditionalRequired:0.####} {u}"
+            : $" {u}";
+        return $"{part1} {part2} Sau trừ hao hụt còn dư ({coveredByInitialScrap:0.####}): {remakeNetQty:0.####} - {coveredByInitialScrap:0.####} = {netAdditionalBeforeRounding:0.####}{roundingNote}; Tồn kho: {availableStock:0.####} (lấy kho: {allocatedFromStock:0.####}) → Thiếu cần mua: {shortage:0.####} {u}.";
     }
 
     private static MaterialOrderAllocationDto MapAllocationDto(MaterialAllocation a, OrderItem item)

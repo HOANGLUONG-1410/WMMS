@@ -1,14 +1,121 @@
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { isAxiosError } from "axios";
-import { dashboardApi } from "../../dashboard/api/dashboardApi";
+import {
+  dashboardApi,
+  type ScrapReplenishmentPreviewDataDto,
+} from "../../dashboard/api/dashboardApi";
 import { productionApi } from "../api/productionApi";
+import { useWmmsRealtime } from "../../notifications/hooks/useWmmsRealtime";
+import { formatDotNumber } from "../../../lib/numberFormat";
 import type {
   OrderItemScrapVarianceDto,
   ScrapVarianceReportDto,
 } from "../../dashboard/types";
 
 const fmtPct = (v: number) => `${Number(v || 0).toFixed(1)}%`;
+const fmtQty = (v?: number | null) => formatDotNumber(v, 4);
+
+/** Bảng tóm tắt ngắn gọn dành cho Chủ xưởng: chỉ hiển thị cần bù bao nhiêu & thiếu bao nhiêu (không hiện công thức từng bước). */
+function OwnerScrapSummaryCard({
+  preview,
+}: {
+  preview: ScrapReplenishmentPreviewDataDto;
+}) {
+  const details = preview.materialRequirements || [];
+  const totalShortage = Number(preview.totalShortageQty || 0);
+  const totalAlloc = Number(preview.totalAllocatedFromStock || 0);
+
+  return (
+    <div className="space-y-3">
+      <div
+        className={`p-3 rounded-xl border text-xs ${
+          preview.isCoveredByInitialScrapAllowance
+            ? "bg-emerald-50 border-emerald-200 text-emerald-900"
+            : preview.isFullyCoveredByStock
+              ? "bg-blue-50 border-blue-200 text-blue-900"
+              : "bg-amber-50 border-amber-200 text-amber-950"
+        }`}
+      >
+        <div className="font-extrabold">
+          {preview.isCoveredByInitialScrapAllowance
+            ? "✓ ĐỦ TỪ ĐỊNH MỨC HAO HỤT BAN ĐẦU — Không cần nhập thêm vật tư"
+            : preview.isFullyCoveredByStock
+              ? `✓ KHO ĐỦ VẬT TƯ BÙ — Lấy thêm từ kho: ${fmtQty(totalAlloc)} đơn vị (Thiếu: 0)`
+              : `⚠ THIẾU ${fmtQty(totalShortage)} ĐƠN VỊ VẬT TƯ — Cần lập Phiếu mua hàng (PR)`}
+        </div>
+      </div>
+
+      {details.length > 0 && (
+        <div className="border border-slate-200 rounded-xl overflow-hidden">
+          <table className="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase text-slate-500">
+                <th className="py-2 px-3">Vật tư</th>
+                <th className="py-2 px-3 text-right">Cần bù thêm</th>
+                <th className="py-2 px-3 text-right">Lấy kho / Bù hao hụt</th>
+                <th className="py-2 px-3 text-right">Thiếu cần mua</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {details.map((d) => {
+                const needAdd = Number(d.netAdditionalRequiredQty ?? 0);
+                const fromStock = Number(d.allocatedFromStockQty ?? 0);
+                const fromInitial = Number(d.coveredByInitialScrapQty ?? 0);
+                const shortage = Number(d.shortageQty ?? 0);
+                return (
+                  <tr key={d.materialId} className="hover:bg-slate-50/70">
+                    <td className="py-2 px-3">
+                      <div className="font-bold text-slate-900">
+                        {d.materialName}
+                      </div>
+                      <div className="text-[11px] text-slate-500 font-mono">
+                        {d.materialCode} • {d.unitOfMeasure}
+                      </div>
+                    </td>
+                    <td className="py-2 px-3 text-right font-bold text-slate-900">
+                      {needAdd > 0 ? (
+                        <>
+                          {fmtQty(needAdd)} {d.unitOfMeasure}
+                        </>
+                      ) : (
+                        <span className="text-emerald-700 font-semibold">
+                          0 (Đủ hao hụt)
+                        </span>
+                      )}
+                    </td>
+                    <td className="py-2 px-3 text-right text-slate-700">
+                      {fromStock > 0 ? (
+                        <span className="font-semibold text-blue-700">
+                          Kho: {fmtQty(fromStock)}
+                        </span>
+                      ) : fromInitial > 0 ? (
+                        <span className="text-emerald-700">
+                          Hao hụt: {fmtQty(fromInitial)}
+                        </span>
+                      ) : (
+                        <span className="text-slate-400">0</span>
+                      )}
+                    </td>
+                    <td className="py-2 px-3 text-right font-extrabold">
+                      {shortage > 0 ? (
+                        <span className="text-rose-600">
+                          {fmtQty(shortage)} {d.unitOfMeasure}
+                        </span>
+                      ) : (
+                        <span className="text-emerald-600">0</span>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
 
 export default function ReplacementApprovalPage() {
   const navigate = useNavigate();
@@ -29,27 +136,8 @@ export default function ReplacementApprovalPage() {
   const [replenishQty, setReplenishQty] = useState<number>(1);
   const [reason, setReason] = useState<string>("");
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [scrapPreview, setScrapPreview] = useState<{
-    isFullyCoveredByStock: boolean;
-    isCoveredByInitialScrapAllowance?: boolean;
-    totalCoveredByInitialScrap?: number;
-    totalAllocatedFromStock: number;
-    totalShortageQty: number;
-    recommendation: string;
-    materialRequirements: Array<{
-      materialId: number;
-      materialCode: string;
-      materialName: string;
-      unitOfMeasure: string;
-      grossRequiredQty: number;
-      initialScrapAllowanceQty?: number;
-      coveredByInitialScrapQty?: number;
-      netAdditionalRequiredQty?: number;
-      allocatedFromStockQty: number;
-      shortageQty: number;
-      allocationStatus: string;
-    }>;
-  } | null>(null);
+  const [scrapPreview, setScrapPreview] =
+    useState<ScrapReplenishmentPreviewDataDto | null>(null);
   const [isLoadingPreview, setIsLoadingPreview] = useState(false);
 
   // Modal xem chi tiết các dòng Đã duyệt (tách riêng từng đợt sản xuất bù, không cộng dồn)
@@ -61,14 +149,7 @@ export default function ReplacementApprovalPage() {
       batchCode: string;
       qty: number;
       createdAt?: string;
-      materials: Array<{
-        materialId: number;
-        materialName: string;
-        unitOfMeasure: string;
-        grossRequiredQty: number;
-        coveredByInitialScrapQty?: number;
-        netAdditionalRequiredQty?: number;
-      }>;
+      preview: ScrapReplenishmentPreviewDataDto | null;
     }>
   >([]);
   const [isLoadingViewDetails, setIsLoadingViewDetails] = useState(false);
@@ -116,10 +197,10 @@ export default function ReplacementApprovalPage() {
               );
               return {
                 ...r,
-                materials: prevRes?.data?.materialRequirements ?? [],
+                preview: prevRes?.data ?? null,
               };
             } catch {
-              return { ...r, materials: [] };
+              return { ...r, preview: null };
             }
           }),
         );
@@ -149,9 +230,21 @@ export default function ReplacementApprovalPage() {
     loadData();
   }, [loadData]);
 
+  // Đồng bộ real-time qua SignalR cho Chủ xưởng khi QC/Quản đốc gửi đơn đối chiếu phế phẩm hoặc có thay đổi lô bù/PR
+  useWmmsRealtime(
+    ["SCRAP_", "QC_", "PRODUCTION", "PR_", "GOODS_ISSUED"],
+    () => {
+      void loadData();
+    },
+  );
+
   const items = report?.items || [];
+  // Chỉ hiển thị các mục đã được KCS/Tổ trưởng gửi đơn đối chiếu cấp bù lên Chủ xưởng hoặc Chủ xưởng đã duyệt phát hành lô bù
+  const approvalQueueItems = items.filter(
+    (x) => Boolean(x.hasSubmittedReplenishRequest) || (x.totalReplenishedQty ?? 0) > 0,
+  );
   const normalizedKeyword = searchKeyword.trim().toLowerCase();
-  const filteredItems = items
+  const filteredItems = approvalQueueItems
     .filter((x) => {
       if (
         onlyScrapped &&
@@ -159,7 +252,7 @@ export default function ReplacementApprovalPage() {
           x.totalScrappedQty > 0 ||
           x.isExceedingPlannedScrap ||
           (x.totalReplenishedQty ?? 0) > 0 ||
-          x.canIssueReplenishLot
+          (x.canIssueReplenishLot && x.hasSubmittedReplenishRequest)
         )
       ) {
         return false;
@@ -175,31 +268,31 @@ export default function ReplacementApprovalPage() {
       // 1. Dòng vừa mới duyệt luôn ghim ngay dòng đầu tiên để người dùng thấy trạng thái "Đã duyệt"
       if (a.orderItemId === lastApprovedOrderItemId) return -1;
       if (b.orderItemId === lastApprovedOrderItemId) return 1;
-      // 2. Dòng đang chờ duyệt phát hành lô bù
-      const aCan = a.canIssueReplenishLot ? 1 : 0;
-      const bCan = b.canIssueReplenishLot ? 1 : 0;
+      // 2. Dòng đang chờ duyệt phát hành lô bù (đã được KCS gửi đơn)
+      const aCan = a.canIssueReplenishLot && a.hasSubmittedReplenishRequest ? 1 : 0;
+      const bCan = b.canIssueReplenishLot && b.hasSubmittedReplenishRequest ? 1 : 0;
       if (aCan !== bCan) return bCan - aCan;
       // 3. Dòng đã duyệt phát hành lô bù
       const aRep = (a.totalReplenishedQty ?? 0) > 0 ? 1 : 0;
       const bRep = (b.totalReplenishedQty ?? 0) > 0 ? 1 : 0;
       if (aRep !== bRep) return bRep - aRep;
-      // 4. Dòng có phế phẩm hoặc vượt định mức BOM
-      const aScrap = a.totalScrappedQty > 0 || a.isExceedingPlannedScrap ? 1 : 0;
-      const bScrap = b.totalScrappedQty > 0 || b.isExceedingPlannedScrap ? 1 : 0;
-      if (aScrap !== bScrap) return bScrap - aScrap;
       return a.orderItemId - b.orderItemId;
     });
 
-  const totalScrappedUnits = items.reduce(
+  const pendingApprovalCount = approvalQueueItems.filter(
+    (x) => x.canIssueReplenishLot && x.hasSubmittedReplenishRequest,
+  ).length;
+  const totalScrappedUnits = approvalQueueItems.reduce(
     (sum, x) => sum + (x.totalScrappedQty || 0),
     0,
   );
-  const itemsWithScrap = items.filter((x) => x.totalScrappedQty > 0).length;
 
   const handleOpenApproveModal = (item: OrderItemScrapVarianceDto) => {
     const qtyToIssue = Math.max(
       1,
-      item.remainingToReplenishQty ?? item.totalScrappedQty,
+      item.pendingSubmittedReplenishQty ||
+        item.remainingToReplenishQty ||
+        item.totalScrappedQty,
     );
     setSelectedItem(item);
     setReplenishQty(qtyToIssue);
@@ -346,13 +439,13 @@ export default function ReplacementApprovalPage() {
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
         <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs">
           <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
-            Dòng hàng phát sinh phế phẩm
+            Đơn KCS đã gửi chờ duyệt bù
           </span>
-          <div className="text-2xl font-extrabold text-rose-600 mt-2">
-            {isLoading ? "—" : itemsWithScrap}
+          <div className="text-2xl font-extrabold text-amber-600 mt-2">
+            {isLoading ? "—" : pendingApprovalCount}
           </div>
           <span className="text-xs text-slate-500 mt-1 block">
-            Trên tổng {report?.totalAnalyzedOrderItems ?? 0} mục đang sản xuất
+            Trên tổng {approvalQueueItems.length} mục đã gửi / đã duyệt
           </span>
         </div>
 
@@ -492,7 +585,7 @@ export default function ReplacementApprovalPage() {
                       </span>
                     </td>
                     <td className="py-3.5 px-4 text-right whitespace-nowrap">
-                      {item.canIssueReplenishLot ? (
+                      {item.canIssueReplenishLot && item.hasSubmittedReplenishRequest ? (
                         <button
                           type="button"
                           onClick={() => handleOpenApproveModal(item)}
@@ -515,7 +608,7 @@ export default function ReplacementApprovalPage() {
                           disabled
                           className="px-3 py-1.5 text-xs font-bold bg-slate-100 text-slate-400 border border-slate-200 rounded-lg cursor-not-allowed"
                         >
-                          Không cần bù
+                          Chờ QC gửi đơn
                         </button>
                       )}
                     </td>
@@ -530,7 +623,7 @@ export default function ReplacementApprovalPage() {
       {/* Modal phê duyệt phát hành lô sản xuất bù */}
       {selectedItem && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-xl w-full p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
+          <div className="bg-white rounded-2xl max-w-3xl w-full p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-slate-200 pb-3">
               <h3 className="text-base font-bold text-slate-900">
                 Phê duyệt Lệnh sản xuất bù • {selectedItem.productCode}
@@ -563,76 +656,17 @@ export default function ReplacementApprovalPage() {
                 </div>
               </div>
 
-              {/* Đối chiếu định mức hao hụt ban đầu & số lượng nguyên liệu cần nhập thêm */}
+              {/* Tóm tắt ngắn gọn dành cho Chủ xưởng: Thiếu bao nhiêu & Bù bao nhiêu */}
               <div className="space-y-2">
                 <div className="text-xs font-bold text-slate-800">
-                  Đối chiếu định mức hao hụt ban đầu &amp; Tồn kho nguyên liệu:
+                  Tóm tắt vật tư cần cấp bù &amp; thiếu hụt:
                 </div>
                 {isLoadingPreview ? (
                   <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-500">
-                    Đang tính toán đối chiếu định mức hao hụt ban đầu và tồn kho...
+                    Đang tải tóm tắt nhu cầu vật tư cấp bù...
                   </div>
                 ) : scrapPreview ? (
-                  <div className="space-y-2">
-                    <div
-                      className={`p-3 rounded-lg border text-xs leading-relaxed ${scrapPreview.isCoveredByInitialScrapAllowance
-                        ? "bg-emerald-50 border-emerald-200 text-emerald-900"
-                        : scrapPreview.isFullyCoveredByStock
-                          ? "bg-blue-50 border-blue-200 text-blue-900"
-                          : "bg-amber-50 border-amber-200 text-amber-900"
-                        }`}
-                    >
-                      <div className="font-bold">
-                        {scrapPreview.isCoveredByInitialScrapAllowance
-                          ? "✓ Đủ từ định mức hao hụt ban đầu — Không cần nhập thêm"
-                          : scrapPreview.isFullyCoveredByStock
-                            ? "✓ Kho khả dụng đủ bù phần vượt hao hụt — Sẵn sàng xuất kho"
-                            : `⚠ Không đủ nguyên liệu — Cần nhập thêm ${scrapPreview.totalShortageQty} đơn vị (lập PR duyệt mua)`}
-                      </div>
-                      <p className="mt-0.5">{scrapPreview.recommendation}</p>
-                    </div>
-
-                    {scrapPreview.materialRequirements.length > 0 && (
-                      <div className="overflow-x-auto border border-slate-200 rounded-lg">
-                        <table className="w-full text-[11px] text-left">
-                          <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
-                            <tr>
-                              <th className="py-1.5 px-2.5">Vật tư</th>
-                              <th className="py-1.5 px-2 text-right">Cần làm lại</th>
-                              <th className="py-1.5 px-2 text-right">Bù từ hao hụt</th>
-                              <th className="py-1.5 px-2 text-right">Lấy kho</th>
-                              <th className="py-1.5 px-2 text-right">Cần nhập thêm</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-slate-100">
-                            {scrapPreview.materialRequirements.map((m) => (
-                              <tr key={m.materialId}>
-                                <td className="py-1.5 px-2.5 font-medium text-slate-800">
-                                  {m.materialName}{" "}
-                                  <span className="text-slate-400">({m.unitOfMeasure})</span>
-                                </td>
-                                <td className="py-1.5 px-2 text-right font-mono">
-                                  {m.grossRequiredQty}
-                                </td>
-                                <td className="py-1.5 px-2 text-right font-mono text-emerald-700 font-semibold">
-                                  {m.coveredByInitialScrapQty ?? 0}
-                                </td>
-                                <td className="py-1.5 px-2 text-right font-mono text-blue-700">
-                                  {m.allocatedFromStockQty}
-                                </td>
-                                <td
-                                  className={`py-1.5 px-2 text-right font-mono font-bold ${m.shortageQty > 0 ? "text-rose-600" : "text-slate-400"
-                                    }`}
-                                >
-                                  {m.shortageQty}
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    )}
-                  </div>
+                  <OwnerScrapSummaryCard preview={scrapPreview} />
                 ) : null}
               </div>
 
@@ -654,19 +688,6 @@ export default function ReplacementApprovalPage() {
                 </p>
               </div>
 
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Lý do phê duyệt &amp; chỉ đạo xưởng
-                </label>
-                <textarea
-                  rows={3}
-                  value={reason}
-                  onChange={(e) => setReason(e.target.value)}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
-                  placeholder="Nhập lý do phát hành lô bù..."
-                />
-              </div>
-
               <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-200">
                 <button
                   type="button"
@@ -678,11 +699,17 @@ export default function ReplacementApprovalPage() {
                 <button
                   type="submit"
                   disabled={isSubmitting}
-                  className="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white font-bold rounded-lg text-xs shadow-xs cursor-pointer disabled:opacity-50"
+                  className={`px-4 py-2 text-white font-bold rounded-lg text-xs shadow-xs cursor-pointer disabled:opacity-50 ${
+                    scrapPreview && !scrapPreview.isFullyCoveredByStock
+                      ? "bg-amber-600 hover:bg-amber-700"
+                      : "bg-emerald-600 hover:bg-emerald-700"
+                  }`}
                 >
                   {isSubmitting
-                    ? "Đang phát hành..."
-                    : "Phê duyệt & Phát hành lô bù"}
+                    ? "Đang xử lý..."
+                    : scrapPreview && !scrapPreview.isFullyCoveredByStock
+                      ? "Duyệt lập đơn mua bổ sung (PR) & Tạo lô bù chờ vật tư"
+                      : "Phê duyệt Lô cấp bù & Cho chạy tiếp"}
                 </button>
               </div>
             </form>
@@ -750,40 +777,8 @@ export default function ReplacementApprovalPage() {
                       </span>
                     </div>
 
-                    {round.materials.length > 0 && (
-                      <div className="overflow-x-auto border border-slate-200 rounded-lg">
-                        <table className="w-full text-xs text-left">
-                          <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
-                            <tr>
-                              <th className="py-1.5 px-2.5">Vật tư</th>
-                              <th className="py-1.5 px-2 text-right">Cần làm lại</th>
-                              <th className="py-1.5 px-2 text-right">Bù từ hao hụt</th>
-                              <th className="py-1.5 px-2.5 text-right">Bổ sung thêm</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-slate-100">
-                            {round.materials.map((m) => (
-                              <tr key={m.materialId}>
-                                <td className="py-1.5 px-2.5 font-medium text-slate-800">
-                                  {m.materialName}{" "}
-                                  <span className="text-slate-400">
-                                    ({m.unitOfMeasure})
-                                  </span>
-                                </td>
-                                <td className="py-1.5 px-2 text-right font-mono text-slate-800">
-                                  {m.grossRequiredQty}
-                                </td>
-                                <td className="py-1.5 px-2 text-right font-mono text-emerald-700 font-semibold">
-                                  {m.coveredByInitialScrapQty ?? 0}
-                                </td>
-                                <td className="py-1.5 px-2.5 text-right font-mono font-bold text-amber-700">
-                                  {m.netAdditionalRequiredQty ?? m.grossRequiredQty}
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
+                    {round.preview && (
+                      <OwnerScrapSummaryCard preview={round.preview} />
                     )}
                   </div>
                 ))

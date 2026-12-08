@@ -92,6 +92,8 @@ export interface OrderItemScrapVarianceDto {
   totalReplenishedQty?: number;
   remainingToReplenishQty?: number;
   canIssueReplenishLot?: boolean;
+  hasSubmittedReplenishRequest?: boolean;
+  pendingSubmittedReplenishQty?: number;
   plannedBomScrapRatePercent: number;
   actualDefectRatePercent: number;
   actualIrrecoverableScrapRatePercent: number;

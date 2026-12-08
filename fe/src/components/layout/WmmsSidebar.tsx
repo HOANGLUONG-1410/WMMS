@@ -694,6 +694,7 @@ export default function WmmsSidebar({
           {
             heading: "PHÂN TÍCH & BÁO CÁO",
             items: [
+              { icon: Icons.qc, label: "Lịch sử đơn sản phẩm lỗi", path: "/production/defect-history" },
               { icon: Icons.reports, label: "Báo cáo sản xuất & KCS", path: "/analytics/reports" },
             ],
           },
@@ -710,6 +711,7 @@ export default function WmmsSidebar({
                 path: "/orders",
                 children: effectiveOrderChildren,
               },
+              { icon: Icons.qc, label: "Lịch sử đơn sản phẩm lỗi", path: "/production/defect-history" },
             ],
           },
         ];

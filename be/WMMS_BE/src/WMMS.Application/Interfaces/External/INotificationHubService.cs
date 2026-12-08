@@ -73,6 +73,21 @@ public interface INotificationHubService
         => Task.CompletedTask;
 
     /// <summary>
+    /// Bước 5C (Leader/Owner -> Warehouse): Phát thông báo cho Thủ kho (<c>WAREHOUSE</c>) khi Tổ trưởng/Chủ xưởng phát hành lệnh sản xuất
+    /// (đặc biệt chế độ chạy trước Overdrive) nhưng vật tư đã giữ chỗ chưa được xuất kho bàn giao xuống xưởng (SC-19, UC-59, BR-008).
+    /// </summary>
+    Task NotifyOverdriveGoodsIssueRequiredAsync(
+        long orderId,
+        string poNumber,
+        string? spaceKey,
+        string productSku,
+        int releasedQty,
+        bool isOverdriver,
+        long? actorUserId = null,
+        CancellationToken cancellationToken = default)
+        => Task.CompletedTask;
+
+    /// <summary>
     /// Bước 5B (GRN -> Warehouse): Phát thông báo khi Thủ kho bấm Commit phiếu nhập kho GRN &amp; kích hoạt Auto-Allocation (SC-17, UC-57);
     /// nếu có đơn hàng vừa đủ 100% vật tư, nhắc Thủ kho (<c>WAREHOUSE</c>) bấm xác nhận xuất kho cấp phát.
     /// </summary>
@@ -162,4 +177,32 @@ public interface INotificationHubService
         string approverName,
         string justification,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Phát thông báo real-time tới Chủ xưởng (<c>OWNER</c>) khi QC/Quản đốc gửi đơn đối chiếu hao hụt &amp; yêu cầu cấp bù phế phẩm.
+    /// </summary>
+    Task NotifyScrapReplenishmentRequestedAsync(
+        long orderItemId,
+        string poNumber,
+        string productSku,
+        int scrappedQty,
+        bool isFullyCovered,
+        string? prCode,
+        long? actorUserId = null,
+        CancellationToken cancellationToken = default)
+        => Task.CompletedTask;
+
+    /// <summary>
+    /// Phát thông báo real-time tới Tổ trưởng (<c>LEADER</c>) khi Chủ xưởng phê duyệt yêu cầu cấp bù phế phẩm.
+    /// </summary>
+    Task NotifyScrapReplenishmentApprovedAsync(
+        long orderItemId,
+        string poNumber,
+        string productSku,
+        int scrappedQty,
+        bool isFullyCovered,
+        string? prCode,
+        long? actorUserId = null,
+        CancellationToken cancellationToken = default)
+        => Task.CompletedTask;
 }

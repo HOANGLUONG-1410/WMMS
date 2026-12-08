@@ -6,6 +6,7 @@ import { useWmms } from "../../auth/hooks/WmmsContext";
 import { useSession } from "../../auth/store/SessionContext";
 import { orderIntakeApi } from "../../../services/wmmsApi";
 import { mrpApi } from "../api/mrpApi";
+import { formatDotNumber } from "../../../lib/numberFormat";
 import type {
   AutoAllocationResultDto,
   MaterialOrderAllocationDto,
@@ -13,7 +14,7 @@ import type {
   MrpMaterialRequirementLineDto,
 } from "../types";
 
-const fmtNum = (n?: number | null) => (n ?? 0).toLocaleString("vi-VN");
+const fmtNum = (n?: number | null) => formatDotNumber(n, 4);
 const fmtDate = (v?: string | null) => {
   if (!v) return "—";
   const d = new Date(v);

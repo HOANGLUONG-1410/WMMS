@@ -1,16 +1,21 @@
+import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { HeaderTopLeft } from "../../../components/layout/WmmsAppShell";
 import { useSession } from "../../auth/store/SessionContext";
 import { ROLES } from "../../../constants/roles";
 import { allocationStatusLabel } from "../../../lib/statusLabels";
+import { productionApi } from "../../production/api/productionApi";
+import type { ProductionBatchDto } from "../../production/types";
+import { useWmmsRealtime } from "../../notifications/hooks/useWmmsRealtime";
+import { formatDotNumber } from "../../../lib/numberFormat";
 import {
   useIssueOrderAllocations,
   useOrderAllocations,
   useOrdersForIssue,
 } from "../hooks/useWarehouse";
 
-const fmtNum = (n?: number | null) => (n ?? 0).toLocaleString("vi-VN");
+const fmtNum = (n?: number | null) => formatDotNumber(n, 4);
 const fmtDate = (v?: string | null) => {
   if (!v) return "—";
   const d = new Date(v);
@@ -37,6 +42,7 @@ export default function GoodsIssueDetailPage() {
     data: allocations = [],
     isLoading: loadingAlloc,
     isError: allocError,
+    refetch: refetchAllocations,
   } = useOrderAllocations(numericOrderId);
   const issueMutation = useIssueOrderAllocations();
 
@@ -53,21 +59,60 @@ export default function GoodsIssueDetailPage() {
   const displayCustomerName = matchedOrder?.customerName || firstAlloc?.customerName || "";
   const displayEtd = matchedOrder?.etdDate || null;
 
+  // Kiểm tra Tổ trưởng/Chủ xưởng đã phát hành lệnh chạy trước (Overdrive) cho đơn này hay chưa
+  const [orderBatches, setOrderBatches] = useState<ProductionBatchDto[]>([]);
+  const loadOrderBatches = useCallback(async () => {
+    if (!displaySpaceKey) {
+      setOrderBatches([]);
+      return;
+    }
+    try {
+      const batches = await productionApi.getBatchesBySpace(displaySpaceKey);
+      setOrderBatches(Array.isArray(batches) ? batches : []);
+    } catch {
+      setOrderBatches([]);
+    }
+  }, [displaySpaceKey]);
+
+  useEffect(() => {
+    void loadOrderBatches();
+  }, [loadOrderBatches]);
+
+  // Đồng bộ real-time qua SignalR khi Tổ trưởng phát hành lệnh Overdrive hoặc có cập nhật nhập/xuất kho
+  useWmmsRealtime(
+    ["OVERDRIVE_GOODS_ISSUE_REQUIRED", "PRODUCTION", "GOODS_ISSUED", "GRN"],
+    () => {
+      void loadOrderBatches();
+      void refetchAllocations();
+    },
+    Boolean(numericOrderId),
+  );
+
   const totalReserved = allocations.reduce((s, a) => s + a.reservedQty, 0);
   const totalIssued = allocations.reduce((s, a) => s + a.issuedQty, 0);
   const totalShortage = allocations.reduce((s, a) => s + a.shortageQty, 0);
+  // Chỉ cho phép xuất kho MỘT PHẦN (Overdrive) khi Tổ trưởng ĐÃ phát hành lệnh Overdrive
+  const hasOverdriveOrder = orderBatches.some(
+    (b) => b.isOverdriver && b.batchStatus !== "DONE",
+  );
+  const isPartialIssue = totalShortage > 0 && totalReserved > 0;
+  const canIssuePartialOverdrive = isPartialIssue && hasOverdriveOrder;
+  const isIssueDisabled =
+    issueMutation.isPending ||
+    totalReserved <= 0 ||
+    (isPartialIssue && !hasOverdriveOrder);
 
   const handleConfirmIssue = () => {
     if (!numericOrderId) return;
-    if (totalShortage > 0) {
-      toast.error(
-        "Đơn hàng vẫn còn vật tư đang thiếu hụt, không thể xuất kho cấp phát (BR-INV-01).",
-      );
-      return;
-    }
     if (totalReserved <= 0) {
       toast.error(
         "Đơn hàng này không còn vật tư ở trạng thái giữ chỗ (cần xuất) để thực hiện xuất kho.",
+      );
+      return;
+    }
+    if (isPartialIssue && !hasOverdriveOrder) {
+      toast.error(
+        "Đơn hàng vẫn còn thiếu vật tư và Tổ trưởng chưa phát hành lệnh chạy trước (Overdrive). Chỉ xuất kho trước khi có yêu cầu Overdrive từ Tổ trưởng.",
       );
       return;
     }
@@ -262,13 +307,17 @@ export default function GoodsIssueDetailPage() {
           {!readOnly && (
             <div className="px-6 py-4 border-t border-slate-200 bg-slate-50/50 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="text-xs text-slate-600">
-                {totalShortage > 0 ? (
-                  <span className="text-rose-600 font-semibold">
-                    ⚠ Đơn hàng vẫn còn vật tư thiếu ({fmtNum(totalShortage)}), chưa thể xuất kho.
-                  </span>
-                ) : totalReserved <= 0 ? (
+                {totalReserved <= 0 ? (
                   <span>
                     Tất cả vật tư giữ chỗ đã được xuất kho hoặc chưa phân bổ giữ chỗ.
+                  </span>
+                ) : canIssuePartialOverdrive ? (
+                  <span className="text-amber-700 font-semibold">
+                    ⚡ Tổ trưởng đã phát hành lệnh chạy trước (Overdrive). Bạn có thể xuất trước phần vật tư đã giữ chỗ ({fmtNum(totalReserved)}) xuống phân xưởng (còn thiếu {fmtNum(totalShortage)}).
+                  </span>
+                ) : isPartialIssue ? (
+                  <span className="text-rose-600 font-semibold">
+                    ⚠ Đơn hàng vẫn còn vật tư thiếu ({fmtNum(totalShortage)}) và Tổ trưởng chưa phát hành lệnh chạy trước (Overdrive). Chưa thể xuất kho trước cho đến khi có thông báo/lệnh Overdrive từ Tổ trưởng.
                   </span>
                 ) : (
                   <span>
@@ -279,18 +328,20 @@ export default function GoodsIssueDetailPage() {
               <button
                 type="button"
                 onClick={handleConfirmIssue}
-                disabled={
-                  issueMutation.isPending || totalReserved <= 0 || totalShortage > 0
-                }
+                disabled={isIssueDisabled}
                 className={`px-5 py-2.5 text-white text-sm font-semibold rounded-lg shadow-xs transition flex items-center justify-center gap-2 shrink-0 ${
-                  issueMutation.isPending || totalReserved <= 0 || totalShortage > 0
+                  isIssueDisabled
                     ? "bg-slate-400 cursor-not-allowed opacity-70"
-                    : "bg-emerald-600 hover:bg-emerald-700 cursor-pointer"
+                    : canIssuePartialOverdrive
+                      ? "bg-amber-600 hover:bg-amber-700 cursor-pointer"
+                      : "bg-emerald-600 hover:bg-emerald-700 cursor-pointer"
                 }`}
               >
                 {issueMutation.isPending
                   ? "Đang xử lý xuất kho..."
-                  : "Xác nhận xuất kho"}
+                  : canIssuePartialOverdrive
+                    ? "Xuất kho trước phần đã giữ chỗ (Overdrive)"
+                    : "Xác nhận xuất kho"}
               </button>
             </div>
           )}

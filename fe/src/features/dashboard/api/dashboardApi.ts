@@ -51,6 +51,73 @@ function extractDownloadFileName(contentDisposition: string | undefined, fallbac
   return fallback;
 }
 
+export interface ScrapMaterialReconciliationLineDto {
+  materialId: number;
+  materialCode: string;
+  materialName: string;
+  unitOfMeasure: string;
+  netQtyPerUnit?: number;
+  initialBaseNetQty?: number;
+  initialBaseGrossQty?: number;
+  initialTotalScrapAllowanceQty?: number;
+  remakeNetQty?: number;
+  grossRequiredQty: number;
+  initialScrapAllowanceQty?: number;
+  coveredByInitialScrapQty?: number;
+  netAdditionalBeforeRoundingQty?: number;
+  netAdditionalRequiredQty?: number;
+  availableStockQty?: number;
+  allocatedFromStockQty: number;
+  shortageQty: number;
+  formulaBreakdown?: string;
+  allocationStatus: string;
+}
+
+export interface ScrapReplenishmentPreviewDataDto {
+  orderItemId: number;
+  poNumber?: string;
+  productSku?: string;
+  productName?: string;
+  orderedQty?: number;
+  scrapRatePercent?: number;
+  previousReplenishedQty?: number;
+  scrappedQty: number;
+  isFullyCoveredByStock: boolean;
+  isCoveredByInitialScrapAllowance?: boolean;
+  totalCoveredByInitialScrap?: number;
+  totalAllocatedFromStock: number;
+  totalShortageQty: number;
+  recommendation: string;
+  materialRequirements: ScrapMaterialReconciliationLineDto[];
+}
+
+export const dashboardApi_scrapHelpers = {
+  /** Gửi đơn đối chiếu cấp bù phế phẩm từ QC/Quản đốc tới Chủ xưởng duyệt */
+  requestScrapReplenishment: async (payload: {
+    orderItemId: number;
+    scrappedQty: number;
+    reason?: string;
+    autoCreatePrIfShortage?: boolean;
+  }): Promise<
+    ApiResponse<{
+      orderItemId: number;
+      scrappedQty: number;
+      scrapRatePercent?: number;
+      isFullyCoveredByStock: boolean;
+      isCoveredByInitialScrapAllowance?: boolean;
+      totalCoveredByInitialScrap?: number;
+      totalAllocatedFromStock: number;
+      totalShortageQty: number;
+      createdPurchaseRequestId?: number | null;
+      purchaseRequestCode?: string | null;
+      message: string;
+    }>
+  > => {
+    const res = await apiClient.post("/mrp/scrap-replenishment-request", payload);
+    return res.data;
+  },
+};
+
 export const dashboardApi = {
   /** Tổng hợp bức tranh điều hành sản xuất toàn xưởng (SCR-DSH-01) */
   getOverview: async (): Promise<ProductionOverviewDashboardDto> => {
@@ -131,31 +198,7 @@ export const dashboardApi = {
   getScrapReplenishmentPreview: async (
     orderItemId: number,
     scrappedQty?: number,
-  ): Promise<
-    ApiResponse<{
-      orderItemId: number;
-      scrappedQty: number;
-      isFullyCoveredByStock: boolean;
-      isCoveredByInitialScrapAllowance?: boolean;
-      totalCoveredByInitialScrap?: number;
-      totalAllocatedFromStock: number;
-      totalShortageQty: number;
-      recommendation: string;
-      materialRequirements: Array<{
-        materialId: number;
-        materialCode: string;
-        materialName: string;
-        unitOfMeasure: string;
-        grossRequiredQty: number;
-        initialScrapAllowanceQty?: number;
-        coveredByInitialScrapQty?: number;
-        netAdditionalRequiredQty?: number;
-        allocatedFromStockQty: number;
-        shortageQty: number;
-        allocationStatus: string;
-      }>;
-    }>
-  > => {
+  ): Promise<ApiResponse<ScrapReplenishmentPreviewDataDto>> => {
     const res = await apiClient.get(
       `/mrp/order-items/${orderItemId}/scrap-replenishment-preview`,
       {
@@ -164,6 +207,9 @@ export const dashboardApi = {
     );
     return res.data;
   },
+
+  /** Gửi đơn đối chiếu cấp bù phế phẩm từ QC/Quản đốc tới Chủ xưởng duyệt */
+  requestScrapReplenishment: dashboardApi_scrapHelpers.requestScrapReplenishment,
 
   /** Chủ xưởng phê duyệt cấp bù vật tư phế phẩm (giữ chỗ kho nếu còn hoặc tự động gom PR mua bù nếu thiếu) */
   approveScrapReplenishment: async (

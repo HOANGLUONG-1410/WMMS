@@ -3,6 +3,7 @@ import { catalogApi } from "../../catalog/api/catalogApi";
 import { DEFAULT_MASTER_MATERIALS } from "../../catalog/data/defaultMaterials";
 import type { MaterialCatalogDto } from "../../catalog/types";
 import type { BomDetailDto } from "../types";
+import { isDiscreteUom } from "../../../lib/numberFormat";
 
 const CATEGORIES = ["LUMBER", "HARDWARE", "FINISH_PAINT", "PACKAGING"];
 
@@ -69,6 +70,13 @@ export default function MaterialItemModal({
     setMaterialName(mat.materialName);
     setDimensionSpec(mat.dimensionSpec || "");
     setUnitOfMeasure(mat.unitOfMeasure);
+    // Nếu chọn vật tư đếm rời rạc (đinh, vít, cái, thùng, PCS...) mà định mức hiện tại đang là số thập phân -> tự đặt về 1
+    if (isDiscreteUom(mat.unitOfMeasure)) {
+      const curr = Number(netQtyPerUnit);
+      if (!Number.isInteger(curr) || curr < 1) {
+        setNetQtyPerUnit("1");
+      }
+    }
   };
 
   // Khởi tạo dữ liệu form mỗi khi mở modal hoặc đổi dòng đang sửa
@@ -300,6 +308,16 @@ export default function MaterialItemModal({
     const parsedQty = Number(netQtyPerUnit);
     if (Number.isNaN(parsedQty) || parsedQty <= 0) {
       setErrorMsg("Định mức thực trên mỗi sản phẩm phải lớn hơn 0.");
+      return;
+    }
+
+    if (
+      isDiscreteUom(selectedMaterial.unitOfMeasure) &&
+      (!Number.isInteger(parsedQty) || parsedQty < 1)
+    ) {
+      setErrorMsg(
+        `Vật tư "${selectedMaterial.materialName}" tính theo đơn vị "${selectedMaterial.unitOfMeasure}" bắt buộc nhập số nguyên dương (1, 2, 3...), không được nhập số thập phân.`,
+      );
       return;
     }
 
@@ -649,12 +667,17 @@ export default function MaterialItemModal({
                   </label>
                   <input
                     type="number"
-                    step="any"
-                    min="0.0001"
+                    step={isDiscreteUom(unitOfMeasure) ? "1" : "any"}
+                    min={isDiscreteUom(unitOfMeasure) ? "1" : "0.0001"}
                     value={netQtyPerUnit}
                     onChange={(e) => setNetQtyPerUnit(e.target.value)}
                     className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600 font-bold"
                   />
+                  {isDiscreteUom(unitOfMeasure) && (
+                    <p className="text-[11px] text-slate-500 mt-1">
+                      Đơn vị {unitOfMeasure}: chỉ nhập số nguyên (1, 2, 3...).
+                    </p>
+                  )}
                 </div>
 
                 <div>

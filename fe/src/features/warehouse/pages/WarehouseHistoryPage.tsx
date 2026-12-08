@@ -2,10 +2,10 @@ import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { poStatusLabel } from "../../../lib/statusLabels";
 import { useGoodsReceiptHistory, useWarehouseDailyHistory } from "../hooks/useWarehouse";
+import { formatDotNumber } from "../../../lib/numberFormat";
 import type { GoodsReceiptHistoryItem } from "../types";
 
-const fmtNum = (n?: number | null) =>
-  (n ?? 0).toLocaleString("vi-VN", { maximumFractionDigits: 10 });
+const fmtNum = (n?: number | null) => formatDotNumber(n, 6);
 
 const fmtDate = (v?: string | null) => {
   if (!v) return "—";

@@ -141,6 +141,32 @@ public class ProductionDashboardService : IProductionDashboardService
             orders = new List<Domain.Entities.Orders.CustomerOrder> { singleOrder };
         }
 
+        var allOrderItemIds = orders
+            .SelectMany(o => o.OrderItems)
+            .Select(oi => oi.OrderItemId.ToString())
+            .Distinct()
+            .ToList();
+
+        // Tra cứu lịch sử KCS/Tổ trưởng đã gửi đơn đối chiếu cấp bù phế phẩm (SCRAP_REPLENISHMENT_REQUESTED)
+        // và thời điểm Chủ xưởng duyệt gần nhất (SCRAP_REPLENISHMENT_APPROVED_BY_OWNER) để tách riêng từng đợt phế phẩm
+        var submittedScrapLogs = allOrderItemIds.Count > 0
+            ? await _unitOfWork.Boms.GetAuditLogsAsync("OrderItem", allOrderItemIds, "SCRAP_REPLENISHMENT_REQUESTED", cancellationToken)
+            : new List<WMMS.Domain.Entities.Identity.AuditLog>();
+
+        var approvedScrapLogs = allOrderItemIds.Count > 0
+            ? await _unitOfWork.Boms.GetAuditLogsAsync("OrderItem", allOrderItemIds, "SCRAP_REPLENISHMENT_APPROVED_BY_OWNER", cancellationToken)
+            : new List<WMMS.Domain.Entities.Identity.AuditLog>();
+
+        var submittedLogsByOrderItem = submittedScrapLogs
+            .Where(l => long.TryParse(l.EntityId, out _))
+            .GroupBy(l => long.Parse(l.EntityId))
+            .ToDictionary(g => g.Key, g => g.ToList());
+
+        var latestApprovedAtByOrderItem = approvedScrapLogs
+            .Where(l => long.TryParse(l.EntityId, out _))
+            .GroupBy(l => long.Parse(l.EntityId))
+            .ToDictionary(g => g.Key, g => g.Max(x => x.CreatedAt));
+
         var itemVariances = new List<OrderItemScrapVarianceDto>();
 
         foreach (var order in orders)
@@ -187,11 +213,69 @@ public class ProductionDashboardService : IProductionDashboardService
                     .Where(b => b.BatchQty > 0)
                     .Sum(b => b.BatchQty);
 
-                var remainingToReplenishQty = mainBatches.Count > 0
-                    ? Math.Max(0, item.OrderedQty - currentActiveAndDoneQty)
-                    : 0;
+                int unreplenishedScrapQty = Math.Max(0, irrecoverableScrapQty - totalReplenishScrapQty);
+                int remainingToReplenishQty;
+                if (mainBatches.Count == 0)
+                {
+                    remainingToReplenishQty = 0;
+                }
+                else if (irrecoverableScrapQty > 0)
+                {
+                    // Chỉ bù đúng sản lượng phế phẩm hỏng hẳn chưa phát hành lô bù (không tính phần chưa phát hành Overdrive thành phế phẩm)
+                    remainingToReplenishQty = Math.Min(
+                        Math.Max(0, item.OrderedQty - currentActiveAndDoneQty),
+                        unreplenishedScrapQty);
+                }
+                else if (mainBatches.Any(b => b.IsOverdriver))
+                {
+                    // Lô chạy trước (Overdrive) phát hành từng phần nhưng chưa phát sinh phế phẩm -> không phải sản phẩm lỗi cần bù
+                    remainingToReplenishQty = 0;
+                }
+                else
+                {
+                    remainingToReplenishQty = Math.Max(0, item.OrderedQty - currentActiveAndDoneQty);
+                }
 
                 bool canIssueReplenishLot = remainingToReplenishQty > 0;
+
+                // Xác định mốc đóng đợt duyệt bù gần nhất (thời điểm tạo lô REPLENISH_LOT hoặc thời điểm Owner duyệt bù gần nhất)
+                // Chỉ tính các đơn SCRAP_REPLENISHMENT_REQUESTED do QC/Tổ trưởng gửi SAU mốc đóng đợt trước đó!
+                DateTime? latestReplenishBatchAt = batches
+                    .Where(b => b.BatchType == BatchTypeEnum.REPLENISH_LOT)
+                    .Select(b => (DateTime?)b.CreatedAt)
+                    .Max();
+                DateTime? latestOwnerApprovedAt = latestApprovedAtByOrderItem.TryGetValue(item.OrderItemId, out var appAt)
+                    ? appAt
+                    : null;
+                DateTime? lastClosedRoundAt = latestReplenishBatchAt.HasValue && latestOwnerApprovedAt.HasValue
+                    ? (latestReplenishBatchAt.Value >= latestOwnerApprovedAt.Value ? latestReplenishBatchAt : latestOwnerApprovedAt)
+                    : (latestReplenishBatchAt ?? latestOwnerApprovedAt);
+
+                int submittedAfterLastRoundQty = 0;
+                if (submittedLogsByOrderItem.TryGetValue(item.OrderItemId, out var itemSubmittedLogs))
+                {
+                    foreach (var log in itemSubmittedLogs)
+                    {
+                        // Bỏ qua mọi yêu cầu thuộc các đợt đã được Chủ xưởng duyệt/phát hành lô bù trước đó
+                        if (lastClosedRoundAt.HasValue && log.CreatedAt <= lastClosedRoundAt.Value)
+                        {
+                            continue;
+                        }
+                        int qty = 0;
+                        if (!string.IsNullOrWhiteSpace(log.BeforeState) &&
+                            log.BeforeState.StartsWith("ScrappedQty_", StringComparison.OrdinalIgnoreCase))
+                        {
+                            int.TryParse(log.BeforeState.Substring("ScrappedQty_".Length), out qty);
+                        }
+                        if (qty <= 0) qty = 1;
+                        submittedAfterLastRoundQty += qty;
+                    }
+                }
+
+                int pendingSubmittedQty = remainingToReplenishQty > 0
+                    ? Math.Min(remainingToReplenishQty, submittedAfterLastRoundQty)
+                    : 0;
+                bool hasSubmittedReplenishRequest = pendingSubmittedQty > 0;
 
                 decimal actualDefectRatePercent = totalInitialQty > 0
                     ? Math.Round((decimal)totalDefectQty * 100m / totalInitialQty, 2)
@@ -238,6 +322,8 @@ public class ProductionDashboardService : IProductionDashboardService
                     TotalReplenishedQty = totalReplenishScrapQty,
                     RemainingToReplenishQty = remainingToReplenishQty,
                     CanIssueReplenishLot = canIssueReplenishLot,
+                    HasSubmittedReplenishRequest = hasSubmittedReplenishRequest,
+                    PendingSubmittedReplenishQty = pendingSubmittedQty,
                     PlannedBomScrapRatePercent = plannedScrapPercent,
                     ActualDefectRatePercent = actualDefectRatePercent,
                     ActualIrrecoverableScrapRatePercent = actualIrrecoverableScrapRatePercent,

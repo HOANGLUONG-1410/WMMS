@@ -192,7 +192,7 @@ public class ProductionOrderService : IProductionOrderService
             .Where(a => a.AllocationStatus != AllocationStatusEnum.RELEASED)
             .ToList();
 
-        var (_, producibleNowQty) = CalculateProducibleQuantities(orderItem, activeAllocations, alreadyReleasedQty, remainingQty);
+        var (_, producibleNowQty, issuedNowQty) = CalculateProducibleQuantities(orderItem, activeAllocations, alreadyReleasedQty, remainingQty);
 
         int maxReleasableNowQty;
         if (request.AllowOverdrive)
@@ -276,10 +276,13 @@ public class ProductionOrderService : IProductionOrderService
 
         if (request.AllowOverdrive)
         {
-            // Chạy trước theo vật tư hiện có: số lượng phát hành (splits.Sum()) đã được kiểm chứng đủ vật tư trong kho -> kích hoạt sản xuất ngay
+            // Chạy trước theo vật tư hiện có: kiểm tra Thủ kho đã xác nhận xuất kho đưa lên xưởng đủ cho splits.Sum() SP chưa
+            bool isOverdriveMaterialsIssued = issuedNowQty >= splits.Sum();
             isOverdriver = true;
-            goodsIssuedUnlocked = true;
-            initialBatchStatus = BatchStatusEnum.IN_PROGRESS;
+            goodsIssuedUnlocked = isOverdriveMaterialsIssued;
+            initialBatchStatus = isOverdriveMaterialsIssued
+                ? BatchStatusEnum.IN_PROGRESS
+                : BatchStatusEnum.LOCKED;
         }
         else if (isIssuedToShop)
         {
@@ -403,6 +406,20 @@ public class ProductionOrderService : IProductionOrderService
                         isOverdriver,
                         cancellationToken);
 
+                    // Nếu lô vừa phát hành bị khóa chờ xuất kho (đặc biệt chế độ chạy trước Overdrive) -> thông báo ngay cho Thủ kho xuất vật tư đã giữ chỗ
+                    if (createdBatches.Any(b => b.BatchStatus == BatchStatusEnum.LOCKED && !b.GoodsIssuedUnlocked))
+                    {
+                        await _notificationHubService.NotifyOverdriveGoodsIssueRequiredAsync(
+                            orderItem.OrderId,
+                            poNumber,
+                            spaceKey,
+                            product.ProductSku,
+                            splits.Sum(),
+                            isOverdriver,
+                            currentUserId,
+                            cancellationToken);
+                    }
+
                     foreach (var activeBatch in createdBatches.Where(b => b.BatchStatus == BatchStatusEnum.IN_PROGRESS))
                     {
                         var firstStage = routingStages.OrderBy(r => r.StageSequence).FirstOrDefault();
@@ -441,9 +458,11 @@ public class ProductionOrderService : IProductionOrderService
                 HoldPointStageSeq = holdPointSeq,
                 GoodsIssuedUnlocked = goodsIssuedUnlocked,
                 Message = isOverdriver
-                    ? (remainingQty - splits.Sum() > 0
-                        ? $"Đã phát hành lệnh sản xuất đơn {poNumber} ({createdBatches.Count} lô, {splits.Sum()} SP) theo chế độ Chạy trước (Overdrive) tương ứng lượng vật tư hiện có trong kho. Còn lại {remainingQty - splits.Sum()} SP chưa được kích hoạt do chưa đủ nguyên liệu."
-                        : $"Đã phát hành lệnh sản xuất đơn {poNumber} thành công ({createdBatches.Count} lô, {splits.Sum()} SP) theo chế độ Chạy trước (Overdrive). Các lô đã sẵn sàng gia công.")
+                    ? (!goodsIssuedUnlocked
+                        ? $"Đã tạo {createdBatches.Count} lô chạy trước (Overdrive) với {splits.Sum()} SP theo vật tư đã giữ chỗ (còn {remainingQty - splits.Sum()} SP chưa kích hoạt do thiếu nguyên liệu). Do Thủ kho chưa xác nhận xuất kho đưa lên xưởng, lô đang tạm khóa (LOCKED) chờ xuất kho."
+                        : (remainingQty - splits.Sum() > 0
+                            ? $"Đã phát hành lệnh sản xuất đơn {poNumber} ({createdBatches.Count} lô, {splits.Sum()} SP) theo chế độ Chạy trước (Overdrive) tương ứng lượng vật tư đã xuất kho. Còn lại {remainingQty - splits.Sum()} SP chưa được kích hoạt do chưa đủ nguyên liệu."
+                            : $"Đã phát hành lệnh sản xuất đơn {poNumber} thành công ({createdBatches.Count} lô, {splits.Sum()} SP) theo chế độ Chạy trước (Overdrive). Các lô đã sẵn sàng gia công."))
                     : (goodsIssuedUnlocked
                         ? $"Đã phát hành lệnh sản xuất đơn {poNumber} thành công ({createdBatches.Count} lô, {splits.Sum()} sản phẩm). Các lô đã mở khóa sẵn sàng gia công."
                         : $"Đã tạo {createdBatches.Count} lô sản xuất ({splits.Sum()} sản phẩm) ở trạng thái tạm khóa chờ xuất kho. Lô sẽ tự động mở khóa khi Thủ kho xác nhận xuất kho cấp phát vật tư."),
@@ -1655,8 +1674,9 @@ public class ProductionOrderService : IProductionOrderService
                         ? d.GrossTotalDemand
                         : (d.NetQtyPerUnit * orderItem.OrderedQty) * (1m + bom.ScrapRatePercent / 100m));
                     var initialScrapAllowance = Math.Max(0m, baseDemand - baseNet);
+                    // Lô sản xuất bù chỉ lấy đúng định mức Tịnh (Net), không cộng thêm % hao hụt
                     var extraDemand = batch.BatchType == BatchTypeEnum.REPLENISH_LOT && totalReplenishLotsQty > 0
-                        ? g.Sum(d => (d.NetQtyPerUnit * totalReplenishLotsQty) * (1m + bom.ScrapRatePercent / 100m))
+                        ? g.Sum(d => d.NetQtyPerUnit * totalReplenishLotsQty)
                         : 0m;
                     var netExtraAfterScrapAllowance = Math.Max(0m, extraDemand - initialScrapAllowance);
                     var requiredTotal = Math.Round(baseDemand + netExtraAfterScrapAllowance, 4);
@@ -1893,7 +1913,8 @@ public class ProductionOrderService : IProductionOrderService
                             ? d.GrossTotalDemand
                             : (d.NetQtyPerUnit * orderItem.OrderedQty) * (1m + bom.ScrapRatePercent / 100m));
                         var initialScrapAllowance = Math.Max(0m, baseDemand - baseNet);
-                        var extraDemand = g.Sum(d => (d.NetQtyPerUnit * totalCumulativeReplenishQty) * (1m + bom.ScrapRatePercent / 100m));
+                        // Lô sản xuất bù chỉ lấy đúng định mức Tịnh (Net), không cộng thêm % hao hụt
+                        var extraDemand = g.Sum(d => d.NetQtyPerUnit * totalCumulativeReplenishQty);
                         var netExtraAfterScrapAllowance = Math.Max(0m, extraDemand - initialScrapAllowance);
                         return Math.Round(baseDemand + netExtraAfterScrapAllowance, 4);
                     });
@@ -2678,7 +2699,7 @@ public class ProductionOrderService : IProductionOrderService
     /// Đối chiếu vật tư đã giữ chỗ / xuất kho cho một <see cref="OrderItem"/> theo định mức BOM
     /// để tính số lượng sản phẩm tối đa có thể sản xuất lũy kế và số lượng có thể phát hành ngay lúc này (Partial Overdrive).
     /// </summary>
-    private static (int MaxCumulativeProducibleQty, int ProducibleNowQty) CalculateProducibleQuantities(
+    private static (int MaxCumulativeProducibleQty, int ProducibleNowQty, int IssuedNowQty) CalculateProducibleQuantities(
         OrderItem orderItem,
         List<MaterialAllocation> activeAllocations,
         int alreadyReleasedQty,
@@ -2687,10 +2708,11 @@ public class ProductionOrderService : IProductionOrderService
         var bom = orderItem.BomHeader;
         if (bom == null || bom.BomDetails == null || bom.BomDetails.Count == 0)
         {
-            return (orderItem.OrderedQty, remainingQty);
+            return (orderItem.OrderedQty, remainingQty, remainingQty);
         }
 
         int maxCumulative = orderItem.OrderedQty;
+        int maxCumulativeIssued = orderItem.OrderedQty;
         var groupedDetails = bom.BomDetails.GroupBy(d => d.MaterialId).ToList();
 
         foreach (var group in groupedDetails)
@@ -2701,21 +2723,36 @@ public class ProductionOrderService : IProductionOrderService
                     : d.NetQtyPerUnit * (1m + bom.ScrapRatePercent / 100m));
 
             if (perUnitGross <= 0m) continue;
+            decimal perUnitNet = group.Sum(d => d.NetQtyPerUnit);
 
             decimal coveredQty = activeAllocations
                 .Where(a => a.MaterialId == group.Key)
                 .Sum(a => a.ReservedQty + a.IssuedQty);
+
+            decimal issuedQty = activeAllocations
+                .Where(a => a.MaterialId == group.Key)
+                .Sum(a => a.IssuedQty);
 
             int producibleByMaterial = (int)Math.Floor((coveredQty + 0.0001m) / perUnitGross);
             if (producibleByMaterial < maxCumulative)
             {
                 maxCumulative = producibleByMaterial;
             }
+
+            int issuedByMaterial = perUnitNet > 0m
+                ? (int)Math.Floor((issuedQty + 0.0001m) / perUnitNet)
+                : maxCumulativeIssued;
+            if (issuedByMaterial < maxCumulativeIssued)
+            {
+                maxCumulativeIssued = issuedByMaterial;
+            }
         }
 
         maxCumulative = Math.Clamp(maxCumulative, 0, orderItem.OrderedQty);
+        maxCumulativeIssued = Math.Clamp(maxCumulativeIssued, 0, orderItem.OrderedQty);
         int producibleNow = Math.Min(remainingQty, Math.Max(0, maxCumulative - alreadyReleasedQty));
-        return (maxCumulative, producibleNow);
+        int issuedNow = Math.Min(remainingQty, Math.Max(0, maxCumulativeIssued - alreadyReleasedQty));
+        return (maxCumulative, producibleNow, issuedNow);
     }
 
     /// <summary>
@@ -2767,12 +2804,17 @@ public class ProductionOrderService : IProductionOrderService
                 .Where(a => a.MaterialId == group.Key)
                 .Sum(a => a.ReservedQty + a.IssuedQty);
 
-            // Các SP còn sống/đang chạy giữ nguyên định mức gộp (có hao hụt); các SP đã hủy phế phẩm tiêu hao phần định mức tịnh (Net)
-            // -> phần hao hụt thừa ra từ các SP hỏng được giữ lại để bù sản phẩm mới (với định mức gộp có cộng % hao hụt).
+            // Các SP còn sống/đang chạy của lô chính giữ nguyên định mức gộp (có hao hụt); các SP đã hủy phế phẩm và lô bù tiêu hao phần định mức Tịnh (Net)
+            // -> phần hao hụt thừa ra từ các SP hỏng được giữ lại để bù sản phẩm mới theo đúng định mức Tịnh (không cộng thêm % hao hụt).
+            decimal unitDemandForTarget = targetBatch.BatchType == BatchTypeEnum.REPLENISH_LOT
+                ? perUnitNet
+                : perUnitGross;
+            if (unitDemandForTarget <= 0m) continue;
+
             decimal consumedQty = (otherActiveOrDoneGoodUnits * perUnitGross) + (otherScrappedUnits * perUnitNet);
             decimal remainingMaterial = Math.Max(0m, coveredQty - consumedQty);
 
-            int producibleByMaterial = (int)Math.Floor((remainingMaterial + 0.0001m) / perUnitGross);
+            int producibleByMaterial = (int)Math.Floor((remainingMaterial + 0.0001m) / unitDemandForTarget);
             if (producibleByMaterial < maxProducible)
             {
                 maxProducible = producibleByMaterial;

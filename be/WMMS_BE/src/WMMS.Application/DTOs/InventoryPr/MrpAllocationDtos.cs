@@ -256,6 +256,8 @@ public class ScrapReplenishmentResultDto
     public string ProductSku { get; set; } = string.Empty;
     public string ProductName { get; set; } = string.Empty;
     public int ScrappedQty { get; set; }
+    /// <summary>Tỷ lệ hao hụt định mức BOM ban đầu (%).</summary>
+    public decimal ScrapRatePercent { get; set; }
     public bool IsFullyCoveredByStock { get; set; }
     /// <summary>True nếu toàn bộ lượng sản phẩm hỏng được bù đủ từ định mức hao hụt ban đầu của BOM (không cần lấy thêm tồn kho / mua thêm).</summary>
     public bool IsCoveredByInitialScrapAllowance { get; set; }
@@ -280,15 +282,31 @@ public class ScrapMaterialAllocationDetailDto
     public string MaterialGroup { get; set; } = string.Empty;
     public string MaterialGroupLabel => WmmsStatusLabelHelper.ToMaterialGroupLabel(MaterialGroup);
     public string UnitOfMeasure { get; set; } = string.Empty;
+    /// <summary>Định mức tịnh cho 1 sản phẩm (NetQtyPerUnit).</summary>
+    public decimal NetQtyPerUnit { get; set; }
+    /// <summary>Định mức tịnh ban đầu cho cả đơn (OrderedQty × NetQtyPerUnit).</summary>
+    public decimal InitialBaseNetQty { get; set; }
+    /// <summary>Định mức gộp ban đầu đã tính kèm % hao hụt BOM.</summary>
+    public decimal InitialBaseGrossQty { get; set; }
+    /// <summary>Tổng phần nguyên liệu hao hụt dự phòng ban đầu (InitialBaseGross - InitialBaseNet).</summary>
+    public decimal InitialTotalScrapAllowanceQty { get; set; }
+    /// <summary>Nhu cầu nguyên liệu tịnh cho số SP lỗi trước khi cộng/trừ hao hụt (ScrappedQty × NetQtyPerUnit).</summary>
+    public decimal RemakeNetQty { get; set; }
     public decimal GrossRequiredQty { get; set; }
     /// <summary>Định mức hao hụt ban đầu còn dư của BOM (BaseGross - BaseNet - phần đã dùng ở các lô bù trước).</summary>
     public decimal InitialScrapAllowanceQty { get; set; }
     /// <summary>Lượng nguyên liệu được bù trực tiếp từ định mức hao hụt ban đầu của BOM.</summary>
     public decimal CoveredByInitialScrapQty { get; set; }
-    /// <summary>Lượng nguyên liệu cần cấp thêm từ kho / nhập mua sau khi trừ định mức hao hụt ban đầu.</summary>
+    /// <summary>Lượng nguyên liệu cần thêm sau khi trừ hao hụt ban đầu (trước khi làm tròn lên theo ĐVT rời rạc).</summary>
+    public decimal NetAdditionalBeforeRoundingQty { get; set; }
+    /// <summary>Lượng nguyên liệu cần cấp thêm từ kho / nhập mua sau khi trừ định mức hao hụt ban đầu (đã làm tròn theo ĐVT).</summary>
     public decimal NetAdditionalRequiredQty { get; set; }
+    /// <summary>Tồn kho khả dụng hiện tại của vật tư.</summary>
+    public decimal AvailableStockQty { get; set; }
     public decimal AllocatedFromStockQty { get; set; }
     public decimal ShortageQty { get; set; }
+    /// <summary>Diễn giải công thức đối chiếu chi tiết từng bước giữa định mức ban đầu, % hao hụt và nhu cầu cấp bù.</summary>
+    public string FormulaBreakdown { get; set; } = string.Empty;
     public string AllocationStatus { get; set; } = string.Empty;
     public string AllocationStatusLabel => WmmsStatusLabelHelper.ToAllocationStatusLabel(AllocationStatus);
 }
@@ -304,6 +322,10 @@ public class ScrapReplenishmentPreviewDto
     public string ProductSku { get; set; } = string.Empty;
     public string ProductName { get; set; } = string.Empty;
     public int OrderedQty { get; set; }
+    /// <summary>Tỷ lệ hao hụt định mức BOM ban đầu (%).</summary>
+    public decimal ScrapRatePercent { get; set; }
+    /// <summary>Tổng sản lượng đã phát hành lô sản xuất bù ở các đợt trước.</summary>
+    public int PreviousReplenishedQty { get; set; }
     public int ActiveBatchQty { get; set; }
     public int ScrappedQty { get; set; }
     public bool HasReplenishLotIssued { get; set; }
@@ -332,6 +354,10 @@ public class ScrapReplenishmentSummaryDto
     public string ProductSku { get; set; } = string.Empty;
     public string ProductName { get; set; } = string.Empty;
     public int OrderedQty { get; set; }
+    /// <summary>Tỷ lệ hao hụt định mức BOM ban đầu (%).</summary>
+    public decimal ScrapRatePercent { get; set; }
+    /// <summary>Tổng sản lượng đã phát hành lô sản xuất bù ở các đợt trước.</summary>
+    public int PreviousReplenishedQty { get; set; }
     public int ActiveBatchQty { get; set; }
     public int TotalScrappedQty { get; set; }
     public int IssuedReplenishLotQty { get; set; }

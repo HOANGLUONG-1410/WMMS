@@ -1,5 +1,6 @@
 import { Fragment, useState, type FormEvent } from "react";
 import type { InventoryStockDto, InventoryStockFilterDto } from "../types";
+import { formatMaterialQty } from "../../../lib/numberFormat";
 
 interface StockBalanceTableProps {
   stocks: InventoryStockDto[];
@@ -72,16 +73,7 @@ export default function StockBalanceTable({
   };
 
   const formatQuantityWithUnit = (qty: number, uom: string) => {
-    const upper = (uom || "").toUpperCase();
-    const isCubicOrArea = upper === "M3" || upper === "M³" || upper === "M2";
-    const formattedNumber = isCubicOrArea
-      ? qty.toLocaleString("en-US", {
-          minimumFractionDigits: 2,
-          maximumFractionDigits: 2,
-        })
-      : qty.toLocaleString("en-US", {
-          maximumFractionDigits: 2,
-        });
+    const formattedNumber = formatMaterialQty(qty, uom);
     return `${formattedNumber} ${formatDisplayUom(uom)}`;
   };
 

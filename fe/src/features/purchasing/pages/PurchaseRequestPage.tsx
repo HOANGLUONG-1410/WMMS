@@ -6,6 +6,7 @@ import { prStatusLabel } from "../../../lib/statusLabels";
 import { formatDateDdMmYyyy } from "../../../lib/dateFormat";
 import DateInputDdMmYyyy from "../../../components/ui/DateInputDdMmYyyy";
 import { usePurchaseRequests } from "../hooks/usePurchaseRequests";
+import { useWmmsRealtime } from "../../notifications/hooks/useWmmsRealtime";
 import { prStatusBadgeClass } from "../types";
 import PrDetailModal from "../components/PrDetailModal";
 import PrBomViewerModal from "../components/PrBomViewerModal";
@@ -56,13 +57,18 @@ export default function PurchaseRequestPage() {
 
   const invalidRange = !!fromDate && !!toDate && fromDate > toDate;
 
-  const { data, isLoading, isError } = usePurchaseRequests({
+  const { data, isLoading, isError, refetch } = usePurchaseRequests({
     status,
     fromDate: invalidRange ? undefined : fromDate,
     toDate: invalidRange ? undefined : toDate,
     searchKeyword: keyword,
     pageNumber,
     pageSize,
+  });
+
+  // Đồng bộ real-time qua SignalR khi có phiếu PR mới hoặc Chủ xưởng phê duyệt/từ chối PR
+  useWmmsRealtime(["PR_", "SCRAP_", "BOM"], () => {
+    void refetch();
   });
 
   const items = data?.items ?? [];

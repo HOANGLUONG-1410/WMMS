@@ -21,7 +21,7 @@ namespace WMMS.API.Controllers;
 /// </summary>
 [ApiController]
 [Route("api/v1/production-dashboard")]
-[Authorize(Roles = $"{RoleConstants.Owner},{RoleConstants.Leader}")]
+[Authorize(Roles = $"{RoleConstants.Owner},{RoleConstants.Leader},{RoleConstants.Qc},{RoleConstants.Admin}")]
 public class ProductionDashboardController : ControllerBase
 {
     private readonly IProductionDashboardService _productionDashboardService;
@@ -35,6 +35,7 @@ public class ProductionDashboardController : ControllerBase
     /// Tổng hợp bức tranh điều hành sản xuất toàn xưởng: số đơn hàng đang chạy, cảnh báo trễ ETD, mật độ WIP theo từng trạm công đoạn, số lô bị chặn Hold Point và tỷ lệ đạt chuẩn.
     /// </summary>
     [HttpGet("overview")]
+    [Authorize(Roles = $"{RoleConstants.Owner},{RoleConstants.Leader}")]
     public async Task<ActionResult<ApiResponse<ProductionOverviewDashboardDto>>> GetOverviewDashboard(
         CancellationToken cancellationToken = default)
     {

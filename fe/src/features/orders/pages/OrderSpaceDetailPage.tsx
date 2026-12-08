@@ -1,5 +1,6 @@
 import { Fragment, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
+import { useWmmsRealtime } from '../../notifications/hooks/useWmmsRealtime';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { TransformWrapper, TransformComponent } from 'react-zoom-pan-pinch';
@@ -99,6 +100,19 @@ export default function OrderSpaceDetailPage() {
   const { spaceDetail, batches, isLoading, isFetching, isError } = useOrderSpaceDetail(
     activeKey,
     canAccessProductionProgress,
+  );
+
+  // Đồng bộ real-time qua SignalR cho Leader / Owner / Planner đang theo dõi Không gian đơn hàng
+  useWmmsRealtime(
+    ['ORDER_', 'BOM', 'PR_', 'GOODS_ISSUED', 'PRODUCTION', 'QC_', 'SCRAP_', 'HOLD_POINT', 'GRN'],
+    (ev) => {
+      if (ev.spaceKey && activeKey && ev.spaceKey !== activeKey) return;
+      void queryClient.invalidateQueries({ queryKey: ['order-space'] });
+      void queryClient.invalidateQueries({ queryKey: ['order-spaces'] });
+      void queryClient.invalidateQueries({ queryKey: ['order-space-detail'] });
+      void queryClient.invalidateQueries({ queryKey: ['production-batches'] });
+    },
+    Boolean(activeKey),
   );
 
   // Phân trang danh sách sản phẩm (Pagination state giống UserManagementPage)

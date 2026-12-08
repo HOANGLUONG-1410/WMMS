@@ -13,6 +13,10 @@ import { ROLE_CONFIG } from "../../../constants/wmmsConstants";
 import { useSession } from "../../auth/store/SessionContext";
 import { getAccessToken } from "../../auth/store/tokenStore";
 import { notificationApi } from "../api/notificationApi";
+import {
+  emitWmmsRealtimeEvent,
+  type WmmsRealtimeEventPayload,
+} from "../hooks/useWmmsRealtime";
 import type { SystemNotificationItemDto } from "../types";
 
 export interface NotificationBellProps {
@@ -222,7 +226,32 @@ export default function NotificationBell({ activeRole }: NotificationBellProps) 
 
     let ringTimer: ReturnType<typeof setTimeout> | null = null;
 
+    connection.on(
+      "RealtimeDataChanged",
+      (payload: WmmsRealtimeEventPayload) => {
+        if (!payload) return;
+        emitWmmsRealtimeEvent(payload);
+        const evType = (payload.eventType || "").toUpperCase();
+        if (evType.startsWith("BOM") || evType.startsWith("PR_") || evType.startsWith("ORDER_")) {
+          void queryClient.invalidateQueries({ queryKey: ["bom"] });
+          void queryClient.invalidateQueries({ queryKey: ["boms"] });
+        }
+        if (evType.startsWith("PR_") || evType.startsWith("SCRAP_")) {
+          void queryClient.invalidateQueries({ queryKey: ["purchase-requests"] });
+        }
+      },
+    );
+
     connection.on("ReceiveNotification", (incoming: SystemNotificationItemDto) => {
+      if (incoming) {
+        emitWmmsRealtimeEvent({
+          eventType: incoming.eventType,
+          targetRole: incoming.targetRole,
+          spaceKey: incoming.spaceKey,
+          referenceCode: incoming.referenceCode,
+          actionUrl: incoming.actionUrl,
+        });
+      }
       if (
         !incoming ||
         (incoming.targetRole || "").toUpperCase() !== normalizedRole
@@ -278,6 +307,7 @@ export default function NotificationBell({ activeRole }: NotificationBellProps) 
     return () => {
       disposed = true;
       if (ringTimer) clearTimeout(ringTimer);
+      connection.off("RealtimeDataChanged");
       connection.off("ReceiveNotification");
       void connection.stop();
       if (connectionRef.current === connection) {

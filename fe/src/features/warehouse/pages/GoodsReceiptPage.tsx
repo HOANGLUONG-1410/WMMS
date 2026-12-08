@@ -5,14 +5,13 @@ import { ROLES } from "../../../constants/roles";
 import { poStatusLabel } from "../../../lib/statusLabels";
 import GoodsReceiptResultModal from "../components/GoodsReceiptResultModal";
 import { useCommitGoodsReceipt, useOpenPurchaseOrders } from "../hooks/useWarehouse";
+import { formatDotNumber } from "../../../lib/numberFormat";
 import type { GoodsReceiptResult } from "../types";
 
 /**
- * Hiển thị đầy đủ số lượng thập phân gốc (tối đa 10 chữ số thập phân),
- * không tự động làm tròn để thủ kho thấy chính xác phần còn thiếu (tránh hụt 0.000001).
+ * Hiển thị đầy đủ số lượng thập phân gốc với dấu chấm (.), không dùng dấu phẩy (,).
  */
-const fmtNum = (n?: number | null) =>
-  (n ?? 0).toLocaleString("vi-VN", { maximumFractionDigits: 10 });
+const fmtNum = (n?: number | null) => formatDotNumber(n, 6);
 
 /**
  * Chuyển số lượng sang chuỗi thập phân chính xác dùng cho ô input (không bị dạng khoa học như 1e-6).

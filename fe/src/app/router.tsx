@@ -35,6 +35,7 @@ import ProductionProcessPage from "../features/production/pages/ProductionProces
 import ExecutiveDashboardPage from "../features/dashboard/pages/ExecutiveDashboardPage";
 import AnalyticsReportsPage from "../features/analytics/pages/AnalyticsReportsPage";
 import ReplacementApprovalPage from "../features/production/pages/ReplacementApprovalPage";
+import DefectOrdersHistoryPage from "../features/production/pages/DefectOrdersHistoryPage";
 
 function RootLayout() {
   const navigate = useNavigate();
@@ -343,6 +344,19 @@ export const router = createBrowserRouter([
           {
             path: "/production/replacement-approvals",
             element: <ReplacementApprovalPage />,
+          },
+        ],
+      },
+      {
+        element: (
+          <ProtectedRoute
+            allowedRoles={[ROLES.LEADER, ROLES.QC, ROLES.ADMIN]}
+          />
+        ),
+        children: [
+          {
+            path: "/production/defect-history",
+            element: <DefectOrdersHistoryPage />,
           },
         ],
       },

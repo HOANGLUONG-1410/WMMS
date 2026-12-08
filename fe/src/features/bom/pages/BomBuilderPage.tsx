@@ -7,6 +7,7 @@ import { useWmms } from "../../auth/hooks/WmmsContext";
 import { useSession } from "../../auth/store/SessionContext";
 import { orderIntakeApi } from "../../../services/wmmsApi";
 import { bomApi } from "../api/bomApi";
+import { useWmmsRealtime } from "../../notifications/hooks/useWmmsRealtime";
 import type { OrderSpaceLineItemForBom, RoutingStageDto } from "../types";
 import DynamicRoutingModal from "../components/DynamicRoutingModal";
 import ProductBomModal from "../components/ProductBomModal";
@@ -45,6 +46,17 @@ export default function BomBuilderPage() {
       setCurrentSpaceKey(spaceParam);
     }
   }, [spaceParam, currentSpaceKey, setCurrentSpaceKey]);
+
+  // Đồng bộ real-time qua SignalR cho màn hình BOM khi BOM/PR/Xuất kho/Đơn hàng thay đổi
+  useWmmsRealtime(
+    ["BOM", "PR_", "GOODS_ISSUED", "GRN", "ORDER_"],
+    (ev) => {
+      if (!activeSpaceKey) return;
+      if (ev.spaceKey && ev.spaceKey !== activeSpaceKey) return;
+      void loadOrderSpaceLineItems(activeSpaceKey);
+    },
+    Boolean(activeSpaceKey),
+  );
 
   const loadOrderSpaceLineItems = async (spaceKey: string) => {
     if (!spaceKey) {

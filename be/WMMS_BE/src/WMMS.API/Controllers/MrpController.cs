@@ -15,7 +15,7 @@ namespace WMMS.API.Controllers;
 /// và tự động phân bổ lại vật tư mới nhập kho theo độ ưu tiên hạn giao hàng ETD sớm nhất (FIFO by ETD).
 /// </summary>
 [Route("api/v1/mrp")]
-[Authorize(Roles = $"{RoleConstants.Owner},{RoleConstants.Planner},{RoleConstants.Leader},{RoleConstants.Purchasing},{RoleConstants.Warehouse}")]
+[Authorize(Roles = $"{RoleConstants.Owner},{RoleConstants.Planner},{RoleConstants.Leader},{RoleConstants.Purchasing},{RoleConstants.Warehouse},{RoleConstants.Qc},{RoleConstants.Admin}")]
 public class MrpController : MasterDataControllerBase
 {
     private readonly IMrpAllocationService _mrpAllocationService;
@@ -194,7 +194,7 @@ public class MrpController : MasterDataControllerBase
     /// <param name="cancellationToken">Token hủy tác vụ bất đồng bộ.</param>
     /// <returns>Kết quả cấp bù vật tư phế phẩm và mã phiếu PR sinh tự động (nếu có).</returns>
     [HttpPost("scrap-replenishment-request")]
-    [Authorize(Roles = $"{RoleConstants.Owner},{RoleConstants.Planner},{RoleConstants.Leader}")]
+    [Authorize(Roles = $"{RoleConstants.Owner},{RoleConstants.Planner},{RoleConstants.Leader},{RoleConstants.Qc},{RoleConstants.Admin}")]
     [ProducesResponseType(typeof(ApiResponse<ScrapReplenishmentResultDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status404NotFound)]
@@ -224,7 +224,7 @@ public class MrpController : MasterDataControllerBase
     /// <param name="scrappedQty">Số lượng phế phẩm muốn tính toán (nếu để trống, hệ thống tự động quét từ số lượng lỗi đã hủy).</param>
     /// <param name="cancellationToken">Token hủy tác vụ.</param>
     [HttpGet("order-items/{orderItemId:long}/scrap-replenishment-preview")]
-    [Authorize(Roles = $"{RoleConstants.Owner},{RoleConstants.Planner},{RoleConstants.Leader},{RoleConstants.Warehouse}")]
+    [Authorize(Roles = $"{RoleConstants.Owner},{RoleConstants.Planner},{RoleConstants.Leader},{RoleConstants.Warehouse},{RoleConstants.Qc},{RoleConstants.Admin}")]
     [ProducesResponseType(typeof(ApiResponse<ScrapReplenishmentPreviewDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetScrapReplenishmentPreviewAsync(

@@ -131,12 +131,22 @@ public class GoodsReceiptService : IGoodsReceiptService
             var detail = po.Details.FirstOrDefault(d => d.MaterialId == materialId)
                 ?? throw new AppException($"Nguyên vật tư được chọn không thuộc đơn mua hàng '{po.PoCode}'.", 400, MessageCodes.Msg13ValidationError);
 
+            if (detail.Material != null &&
+                WMMS.Application.Common.Helpers.UomConversionHelper.IsDiscreteUnit(detail.Material.UnitOfMeasure) &&
+                (qty < 1m || qty != Math.Truncate(qty)))
+            {
+                throw new AppException(
+                    $"Vật tư '{detail.Material.MaterialName}' ({detail.Material.UnitOfMeasure}) bắt buộc nhập số lượng nguyên (1, 2, 3...), không được nhập số thập phân ({qty:0.####}).",
+                    400,
+                    MessageCodes.Msg13ValidationError);
+            }
+
             var total = detail.ReceivedQty + qty;
             if (total > detail.OrderedQty * OverDeliveryTolerance)
             {
                 throw new AppException(
                     $"Số lượng thực nhận vượt quá dung sai cho phép của đơn mua hàng " +
-                    $"(vật tư {detail.Material.MaterialCode}: đặt {detail.OrderedQty}, đã nhận {detail.ReceivedQty}, nhập lần này {qty}). Vui lòng xác nhận lại với bộ phận Thu mua.",
+                    $"(vật tư {detail.Material?.MaterialCode}: đặt {detail.OrderedQty}, đã nhận {detail.ReceivedQty}, nhập lần này {qty}). Vui lòng xác nhận lại với bộ phận Thu mua.",
                     400,
                     MessageCodes.Msg13ValidationError);
             }
