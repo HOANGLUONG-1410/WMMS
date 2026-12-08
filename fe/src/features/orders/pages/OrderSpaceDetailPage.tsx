@@ -549,32 +549,6 @@ export default function OrderSpaceDetailPage() {
           </div>
         )}
 
-        {isOrderClosed &&
-          (spaceDetail?.orderStatus || spaceDetail?.lifecycleStatusBadge || '').toUpperCase().includes('COMPLETED') && (
-            <div className="bg-emerald-50 border border-emerald-200 rounded-xl px-5 py-4 flex flex-wrap items-center justify-between gap-3 shadow-2xs">
-              <div className="flex items-center gap-3">
-                <span className="w-8 h-8 rounded-full bg-emerald-600 text-white flex items-center justify-center font-bold text-sm shrink-0">
-                  ✓
-                </span>
-                <div>
-                  <div className="text-sm font-extrabold text-emerald-900">
-                    Đơn hàng đã hoàn thành 100% &amp; nhập kho thành phẩm
-                  </div>
-                  <div className="text-xs text-emerald-700 mt-0.5">
-                    Toàn bộ sản phẩm của đơn hàng đã qua kiểm định cuối và được lưu trữ tại Kho thành phẩm.
-                  </div>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => navigate('/inventory/stock?tab=finished')}
-                className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg transition shadow-xs cursor-pointer"
-              >
-                Xem Kho thành phẩm →
-              </button>
-            </div>
-          )}
-
         {/* Recent Space Activity & Milestones (Đặt ngay dưới khung thông tin đơn hàng) */}
         <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-xs">
           <h2 className="text-base font-bold text-slate-900 mb-4">

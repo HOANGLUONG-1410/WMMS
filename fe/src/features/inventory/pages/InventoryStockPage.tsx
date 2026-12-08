@@ -1,12 +1,11 @@
 import { useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import { useSession } from "../../auth/store/SessionContext";
 import { ROLES } from "../../../constants/roles";
 import StockBalanceTable from "../components/StockBalanceTable";
 import StockDetailModal from "../components/StockDetailModal";
 import StockLedgerTable from "../components/StockLedgerTable";
 import {
-  useFinishedGoodsInventory,
   useInventoryLedger,
   useInventoryStocks,
 } from "../hooks/useInventory";
@@ -18,22 +17,12 @@ import type {
 
 export default function InventoryStockPage() {
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
   const { currentUser } = useSession();
   // Chỉ Thủ kho thực hiện thao tác nhập/xuất kho (khớp SRS 4.4 Permission Matrix)
   const canOperateWarehouse = currentUser?.activeRole === ROLES.WAREHOUSE;
 
-  const initialTabParam = searchParams.get("tab");
-  // Tab điều hướng chính: "balance" | "ledger" | "finished"
-  const [activeTab, setActiveTab] = useState<"balance" | "ledger" | "finished">(
-    initialTabParam === "finished"
-      ? "finished"
-      : initialTabParam === "ledger"
-        ? "ledger"
-        : "balance",
-  );
-  const [finishedSearchInput, setFinishedSearchInput] = useState("");
-  const [finishedSearch, setFinishedSearch] = useState("");
+  // Tab điều hướng chính: "balance" (Tab 1: Tồn kho 3 cấp) | "ledger" (Tab 2: Sổ kho điện tử)
+  const [activeTab, setActiveTab] = useState<"balance" | "ledger">("balance");
 
   // Bộ lọc Tab 1: GET /api/v1/inventory/stocks (mặc định 10 dòng/trang giống UserManagementPage)
   const [stockFilter, setStockFilter] = useState<InventoryStockFilterDto>({
@@ -70,12 +59,6 @@ export default function InventoryStockPage() {
     isFetching: isFetchingLedger,
     refetch: refetchLedger,
   } = useInventoryLedger(ledgerFilter);
-
-  const {
-    data: finishedGoodsData,
-    isLoading: isLoadingFinished,
-    refetch: refetchFinishedGoods,
-  } = useFinishedGoodsInventory(finishedSearch);
 
   const stocks = stocksResult?.items || [];
   const totalStocksCount = stocksResult?.totalCount ?? stocks.length;
@@ -189,7 +172,6 @@ export default function InventoryStockPage() {
                 refetchStocks();
                 refetchAllStocks();
                 refetchLedger();
-                refetchFinishedGoods();
               }}
               className="px-3.5 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded-lg text-sm font-semibold transition shadow-2xs"
             >
@@ -322,18 +304,6 @@ export default function InventoryStockPage() {
           >
             <span>Sổ kho điện tử ({totalLedgerCount})</span>
           </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab("finished")}
-            className={`px-4 py-3 text-sm font-bold border-b-2 -mb-px transition flex items-center gap-2 ${
-              activeTab === "finished"
-                ? "border-emerald-600 text-emerald-700 bg-emerald-50/50 rounded-t-lg"
-                : "border-transparent text-slate-500 hover:text-slate-800"
-            }`}
-          >
-            <span>Kho thành phẩm ({finishedGoodsData?.totalFinishedQty ?? 0} SP)</span>
-          </button>
         </div>
 
         {/* Nội dung Tab đang chọn */}
@@ -348,7 +318,7 @@ export default function InventoryStockPage() {
             onChangeFilter={setStockFilter}
             onInspectStockLedger={(item) => setInspectingStock(item)}
           />
-        ) : activeTab === "ledger" ? (
+        ) : (
           <StockLedgerTable
             transactions={ledgerTransactions}
             allMaterials={referenceAllStocks}
@@ -365,171 +335,6 @@ export default function InventoryStockPage() {
               })
             }
           />
-        ) : (
-          <div className="space-y-6">
-            <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-xs flex flex-wrap items-center justify-between gap-4">
-              <div className="flex flex-wrap items-center gap-6">
-                <div>
-                  <div className="text-xs font-bold uppercase tracking-wider text-slate-500">Tổng thành phẩm nhập kho</div>
-                  <div className="text-2xl font-extrabold text-emerald-700 mt-1">
-                    {(finishedGoodsData?.totalFinishedQty ?? 0).toLocaleString("vi-VN")} SP
-                  </div>
-                </div>
-                <div>
-                  <div className="text-xs font-bold uppercase tracking-wider text-slate-500">Số mã sản phẩm (SKU)</div>
-                  <div className="text-2xl font-extrabold text-slate-900 mt-1">
-                    {finishedGoodsData?.totalSkuCount ?? 0}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-xs font-bold uppercase tracking-wider text-slate-500">Số lô đã nhập kho</div>
-                  <div className="text-2xl font-extrabold text-slate-900 mt-1">
-                    {finishedGoodsData?.totalCompletedBatchesCount ?? 0}
-                  </div>
-                </div>
-              </div>
-
-              <div className="flex gap-2 w-full sm:w-auto">
-                <input
-                  type="text"
-                  value={finishedSearchInput}
-                  onChange={(e) => setFinishedSearchInput(e.target.value)}
-                  onKeyDown={(e) => e.key === "Enter" && setFinishedSearch(finishedSearchInput.trim())}
-                  placeholder="Tìm mã lô, PO, SKU thành phẩm..."
-                  className="flex-1 sm:w-64 px-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                />
-                <button
-                  type="button"
-                  onClick={() => setFinishedSearch(finishedSearchInput.trim())}
-                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold rounded-lg transition cursor-pointer"
-                >
-                  Tìm
-                </button>
-              </div>
-            </div>
-
-            {/* Tổng hợp tồn kho thành phẩm theo SKU */}
-            <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
-              <div className="px-6 py-4 border-b border-slate-200 bg-emerald-50/40">
-                <h2 className="text-base font-bold text-slate-900">Tồn kho thành phẩm theo mã sản phẩm (SKU)</h2>
-              </div>
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse text-sm">
-                  <thead>
-                    <tr className="border-b border-slate-200 text-xs font-bold uppercase tracking-wider text-slate-500 bg-[#F8FAFC]">
-                      <th className="py-3 px-6">Mã SKU</th>
-                      <th className="py-3 px-4">Tên sản phẩm</th>
-                      <th className="py-3 px-4">Vị trí lưu trữ</th>
-                      <th className="py-3 px-4 text-center">Số lô</th>
-                      <th className="py-3 px-4">Nhập gần nhất</th>
-                      <th className="py-3 px-6 text-right">Tổng tồn thành phẩm</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200">
-                    {isLoadingFinished ? (
-                      <tr>
-                        <td colSpan={6} className="py-8 text-center text-slate-400">Đang tải dữ liệu kho thành phẩm...</td>
-                      </tr>
-                    ) : (finishedGoodsData?.skuSummaries.length ?? 0) === 0 ? (
-                      <tr>
-                        <td colSpan={6} className="py-8 text-center text-slate-500">Chưa có thành phẩm nào được nhập kho.</td>
-                      </tr>
-                    ) : (
-                      finishedGoodsData?.skuSummaries.map((sku) => (
-                        <tr key={sku.productCode} className="hover:bg-slate-50">
-                          <td className="py-3.5 px-6 font-mono font-bold text-slate-900">{sku.productCode}</td>
-                          <td className="py-3.5 px-4 font-semibold text-slate-800">{sku.productName}</td>
-                          <td className="py-3.5 px-4">
-                            <div className="flex flex-wrap gap-1">
-                              {sku.warehouseLocations.map((loc) => (
-                                <span key={loc} className="px-2 py-0.5 text-xs font-mono font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200 rounded">
-                                  {loc}
-                                </span>
-                              ))}
-                            </div>
-                          </td>
-                          <td className="py-3.5 px-4 text-center font-semibold text-slate-700">{sku.batchCount}</td>
-                          <td className="py-3.5 px-4 text-slate-600">
-                            {new Date(sku.latestReceivedAt).toLocaleString("vi-VN")}
-                          </td>
-                          <td className="py-3.5 px-6 text-right font-extrabold text-emerald-700">
-                            +{sku.totalQty.toLocaleString("vi-VN")} SP
-                          </td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-
-            {/* Chi tiết các lô thành phẩm đã nhập kho */}
-            <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
-              <div className="px-6 py-4 border-b border-slate-200 bg-slate-50">
-                <h2 className="text-base font-bold text-slate-900">Chi tiết các lô thành phẩm đã nhập kho</h2>
-              </div>
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse text-sm">
-                  <thead>
-                    <tr className="border-b border-slate-200 text-xs font-bold uppercase tracking-wider text-slate-500 bg-[#F8FAFC]">
-                      <th className="py-3 px-6">Ngày nhập kho</th>
-                      <th className="py-3 px-4">Mã lô</th>
-                      <th className="py-3 px-4">Đơn hàng (PO)</th>
-                      <th className="py-3 px-4">Sản phẩm</th>
-                      <th className="py-3 px-4">Vị trí kho</th>
-                      <th className="py-3 px-4">Ghi chú bàn giao</th>
-                      <th className="py-3 px-6 text-right">Số lượng</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200">
-                    {isLoadingFinished ? (
-                      <tr>
-                        <td colSpan={7} className="py-8 text-center text-slate-400">Đang tải chi tiết lô thành phẩm...</td>
-                      </tr>
-                    ) : (finishedGoodsData?.receipts.length ?? 0) === 0 ? (
-                      <tr>
-                        <td colSpan={7} className="py-8 text-center text-slate-500">Chưa có lô thành phẩm nào nhập kho.</td>
-                      </tr>
-                    ) : (
-                      finishedGoodsData?.receipts.map((item) => (
-                        <tr key={item.batchId} className="hover:bg-slate-50">
-                          <td className="py-3 px-6 text-slate-600 whitespace-nowrap">
-                            {new Date(item.receivedAt).toLocaleString("vi-VN")}
-                          </td>
-                          <td className="py-3 px-4 font-mono font-bold text-slate-900 whitespace-nowrap">
-                            {item.batchCode}
-                          </td>
-                          <td className="py-3 px-4 whitespace-nowrap">
-                            <span className="font-mono font-semibold text-blue-700">{item.poNumber}</span>
-                            {item.orderStatus === "COMPLETED" && (
-                              <span className="ml-2 px-1.5 py-0.5 text-[10px] font-bold bg-emerald-100 text-emerald-800 rounded">
-                                ✓ Hoàn thành
-                              </span>
-                            )}
-                          </td>
-                          <td className="py-3 px-4">
-                            <div className="font-semibold text-slate-900">{item.productName}</div>
-                            <div className="font-mono text-xs text-slate-500">{item.productCode}</div>
-                          </td>
-                          <td className="py-3 px-4">
-                            <span className="px-2 py-0.5 text-xs font-mono font-semibold bg-slate-100 text-slate-800 border border-slate-200 rounded">
-                              {item.warehouseLocation}
-                            </span>
-                          </td>
-                          <td className="py-3 px-4 text-xs text-slate-600 max-w-xs truncate" title={item.handoverNote || ""}>
-                            {item.handoverNote || "—"}
-                          </td>
-                          <td className="py-3 px-6 text-right font-bold text-emerald-700 whitespace-nowrap">
-                            +{item.quantity.toLocaleString("vi-VN")} SP
-                          </td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          </div>
         )}
       </div>
 

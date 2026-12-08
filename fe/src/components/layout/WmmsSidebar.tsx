@@ -657,6 +657,7 @@ export default function WmmsSidebar({
                 children: effectiveWarehouseIssueChildren,
               },
               { icon: Icons.audit, label: "Lịch sử nhập / xuất kho", path: "/warehouse/history" },
+              { icon: Icons.bom, label: "Kho thành phẩm", path: "/warehouse/finished-goods" },
             ],
           },
           {
