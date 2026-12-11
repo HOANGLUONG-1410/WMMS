@@ -61,14 +61,18 @@ public class NotificationHubService : INotificationHubService
     {
         if (!hasShortage)
         {
+            var (orderId, spaceKey, poNumber) = await TryResolveOrderContextByBomIdAsync(bomId, cancellationToken);
+            var actionUrl = BuildWarehouseIssueUrl(orderId, spaceKey);
+
             await SaveAndPushAsync(new CreateSystemNotificationRequest
             {
                 TargetRole = RoleConstants.Warehouse,
                 EventType = "BOM_READY_FOR_ISSUE",
                 Title = $"BOM #{bomId} ({productSku}) đủ vật tư khả dụng",
                 Message = $"Định mức BOM #{bomId} của mã SP {productSku} đã chốt đủ vật tư khả dụng. Vui lòng kiểm tra cấp phát xuất kho khi đơn hàng đã khóa vật tư.",
-                ReferenceCode = productSku,
-                ActionUrl = "/warehouse/issues"
+                ReferenceCode = !string.IsNullOrWhiteSpace(poNumber) ? poNumber : productSku,
+                SpaceKey = spaceKey,
+                ActionUrl = actionUrl
             }, cancellationToken);
         }
     }
@@ -143,6 +147,10 @@ public class NotificationHubService : INotificationHubService
         bool isNew,
         CancellationToken cancellationToken = default)
     {
+        var actionUrl = !string.IsNullOrWhiteSpace(poCode)
+            ? $"/warehouse/receipts?poCode={Uri.EscapeDataString(poCode.Trim())}"
+            : "/warehouse/receipts";
+
         await SaveAndPushAsync(new CreateSystemNotificationRequest
         {
             TargetRole = RoleConstants.Warehouse,
@@ -154,7 +162,7 @@ public class NotificationHubService : INotificationHubService
                 ? $"Bộ phận Thu mua đã phát hành đơn mua hàng {poCode} ({supplierName}), dự kiến giao ngày {expectedArrivalDate:dd/MM/yyyy}. Thủ kho vui lòng chuẩn bị tiếp nhận nhập kho."
                 : $"Đơn mua hàng {poCode} ({supplierName}) đã cập nhật ngày giao hàng dự kiến sang {expectedArrivalDate:dd/MM/yyyy}.",
             ReferenceCode = poCode,
-            ActionUrl = "/warehouse/receipts"
+            ActionUrl = actionUrl
         }, cancellationToken);
     }
 
@@ -166,9 +174,8 @@ public class NotificationHubService : INotificationHubService
         long? actorUserId = null,
         CancellationToken cancellationToken = default)
     {
-        var resolvedSpaceKey = !string.IsNullOrWhiteSpace(spaceKey)
-            ? spaceKey
-            : await TryResolveSpaceKeyByPoNumberAsync(poNumber, cancellationToken);
+        var (orderId, resolvedSpaceKey) = await TryResolveOrderContextByPoOrSpaceAsync(poNumber, spaceKey, cancellationToken);
+        var actionUrl = BuildWarehouseIssueUrl(orderId, resolvedSpaceKey);
 
         await SaveAndPushAsync(new CreateSystemNotificationRequest
         {
@@ -178,7 +185,7 @@ public class NotificationHubService : INotificationHubService
             Message = $"Đơn hàng {poNumber} đã đối chiếu & khóa đủ 100% vật tư ({readyItemsCount} mã sản phẩm). Thủ kho vui lòng xác nhận xuất kho cấp phát xuống xưởng.",
             ReferenceCode = poNumber,
             SpaceKey = resolvedSpaceKey,
-            ActionUrl = "/warehouse/issues",
+            ActionUrl = actionUrl,
             CreatedBy = actorUserId
         }, cancellationToken);
     }
@@ -232,7 +239,8 @@ public class NotificationHubService : INotificationHubService
         if (readyOrderPoNumbers != null && readyOrderPoNumbers.Count > 0)
         {
             var joinedPos = string.Join(", ", readyOrderPoNumbers);
-            var firstSpaceKey = await TryResolveSpaceKeyByPoNumberAsync(readyOrderPoNumbers[0], cancellationToken);
+            var (firstOrderId, firstSpaceKey) = await TryResolveOrderContextByPoOrSpaceAsync(readyOrderPoNumbers[0], null, cancellationToken);
+            var actionUrl = BuildWarehouseIssueUrl(firstOrderId, firstSpaceKey);
 
             await SaveAndPushAsync(new CreateSystemNotificationRequest
             {
@@ -242,7 +250,7 @@ public class NotificationHubService : INotificationHubService
                 Message = $"Phiếu nhập kho {grnCode} (thuộc PO: {poCode}) đã bổ sung đủ 100% vật tư cho đơn {joinedPos}. Thủ kho vui lòng vào Xuất kho cấp phát để bàn giao xuống xưởng.",
                 ReferenceCode = readyOrderPoNumbers[0],
                 SpaceKey = firstSpaceKey,
-                ActionUrl = "/warehouse/issues"
+                ActionUrl = actionUrl
             }, cancellationToken);
         }
     }
@@ -504,6 +512,82 @@ public class NotificationHubService : INotificationHubService
         }
 
         await _realtimeDispatcher.DispatchNotificationAsync(saved, ct);
+    }
+
+    /// <summary>Tạo đường dẫn trực tiếp tới màn hình Chi tiết xuất kho cấp phát của đơn hàng (<c>/warehouse/issues/{orderId}</c>).</summary>
+    private static string BuildWarehouseIssueUrl(long orderId, string? spaceKey)
+    {
+        if (orderId <= 0)
+        {
+            return "/warehouse/issues";
+        }
+
+        return !string.IsNullOrWhiteSpace(spaceKey)
+            ? $"/warehouse/issues/{orderId}?spaceKey={Uri.EscapeDataString(spaceKey)}"
+            : $"/warehouse/issues/{orderId}";
+    }
+
+    /// <summary>Truy vấn OrderId và SpaceKey từ mã PO hoặc SpaceKey phục vụ điều hướng thẳng vào đơn hàng cần xuất kho.</summary>
+    private async Task<(long OrderId, string? SpaceKey)> TryResolveOrderContextByPoOrSpaceAsync(
+        string? poNumber,
+        string? spaceKey,
+        CancellationToken ct)
+    {
+        if (!string.IsNullOrWhiteSpace(poNumber))
+        {
+            var trimmedPo = poNumber.Trim();
+            var byPo = await _dbContext.CustomerOrders
+                .AsNoTracking()
+                .Where(o => o.PoNumber == trimmedPo)
+                .Select(o => new
+                {
+                    o.OrderId,
+                    SpaceKey = o.OrderSpace != null ? o.OrderSpace.SpaceKey : null
+                })
+                .FirstOrDefaultAsync(ct);
+
+            if (byPo != null)
+            {
+                return (byPo.OrderId, !string.IsNullOrWhiteSpace(spaceKey) ? spaceKey : byPo.SpaceKey);
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(spaceKey))
+        {
+            var trimmedSpace = spaceKey.Trim();
+            var bySpace = await _dbContext.OrderSpaces
+                .AsNoTracking()
+                .Where(s => s.SpaceKey == trimmedSpace)
+                .Select(s => new { s.OrderId, s.SpaceKey })
+                .FirstOrDefaultAsync(ct);
+
+            if (bySpace != null)
+            {
+                return (bySpace.OrderId, bySpace.SpaceKey);
+            }
+        }
+
+        return (0, spaceKey);
+    }
+
+    /// <summary>Truy vấn OrderId, SpaceKey và PoNumber từ mã BOM (<c>BomId</c>) để điều hướng thông báo kho trực tiếp vào đơn hàng.</summary>
+    private async Task<(long OrderId, string? SpaceKey, string? PoNumber)> TryResolveOrderContextByBomIdAsync(long bomId, CancellationToken ct)
+    {
+        if (bomId <= 0) return (0, null, null);
+        var info = await _dbContext.BomHeaders
+            .AsNoTracking()
+            .Where(b => b.BomId == bomId)
+            .Select(b => new
+            {
+                b.OrderItem.OrderId,
+                PoNumber = b.OrderItem.CustomerOrder.PoNumber,
+                SpaceKey = b.OrderItem.CustomerOrder.OrderSpace != null
+                    ? b.OrderItem.CustomerOrder.OrderSpace.SpaceKey
+                    : null
+            })
+            .FirstOrDefaultAsync(ct);
+
+        return info != null ? (info.OrderId, info.SpaceKey, info.PoNumber) : (0, null, null);
     }
 
     private async Task<string?> TryResolveSpaceKeyByOrderIdAsync(long orderId, CancellationToken ct)

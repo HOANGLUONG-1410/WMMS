@@ -278,8 +278,17 @@ export const router = createBrowserRouter([
       },
 
       // ==========================================
-      // 6. Phân hệ Thủ kho (WAREHOUSE)
+      // 6. Phân hệ Thủ kho (WAREHOUSE) & Kho thành phẩm (WAREHOUSE, OWNER)
       // ==========================================
+      {
+        element: <ProtectedRoute allowedRoles={[ROLES.WAREHOUSE, ROLES.OWNER]} />,
+        children: [
+          {
+            path: "/warehouse/finished-goods",
+            element: <FinishedGoodsWarehousePage />,
+          },
+        ],
+      },
       {
         element: <ProtectedRoute allowedRoles={[ROLES.WAREHOUSE]} />,
         children: [
@@ -290,10 +299,6 @@ export const router = createBrowserRouter([
           {
             path: "/warehouse/history",
             element: <WarehouseHistoryPage />,
-          },
-          {
-            path: "/warehouse/finished-goods",
-            element: <FinishedGoodsWarehousePage />,
           },
           {
             path: "/warehouse/issues",

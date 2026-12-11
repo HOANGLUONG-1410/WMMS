@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useSession } from "../../auth/store/SessionContext";
 import { ROLES } from "../../../constants/roles";
 import { poStatusLabel } from "../../../lib/statusLabels";
@@ -30,6 +30,7 @@ const fmtDate = (v?: string | null) => {
 
 export default function GoodsReceiptPage() {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { currentUser } = useSession();
   // Quản trị viên chỉ được xem, không được xác nhận nhập kho.
   const readOnly = currentUser?.activeRole === ROLES.ADMIN;
@@ -42,6 +43,27 @@ export default function GoodsReceiptPage() {
 
   const { data: pos = [], isLoading, isError } = useOpenPurchaseOrders(search);
   const commitMutation = useCommitGoodsReceipt();
+
+  // Tự động chọn đúng đơn mua hàng PO khi bấm từ thông báo của kho (?poCode=... hoặc ?poId=...)
+  const poCodeParam = (searchParams.get("poCode") || "").trim().toLowerCase();
+  const poIdParam = Number(searchParams.get("poId") || "0");
+  useEffect(() => {
+    if ((!poCodeParam && !(poIdParam > 0)) || pos.length === 0) return;
+    const matched = pos.find(
+      (p) =>
+        (poIdParam > 0 && p.poId === poIdParam) ||
+        (poCodeParam && p.poCode.toLowerCase() === poCodeParam),
+    );
+    if (matched) {
+      setSelectedPoId(matched.poId);
+      setQtyByMaterial({});
+      setNote("");
+      const next = new URLSearchParams(searchParams);
+      next.delete("poCode");
+      next.delete("poId");
+      setSearchParams(next, { replace: true });
+    }
+  }, [pos, poCodeParam, poIdParam, searchParams, setSearchParams]);
 
   const selectedPo = pos.find((p) => p.poId === selectedPoId) ?? null;
 

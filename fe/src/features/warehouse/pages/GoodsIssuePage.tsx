@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useSession } from "../../auth/store/SessionContext";
 import { ROLES } from "../../../constants/roles";
 import { useOrdersForIssue } from "../hooks/useWarehouse";
@@ -12,6 +12,7 @@ const fmtDate = (v?: string | null) => {
 
 export default function GoodsIssuePage() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { currentUser } = useSession();
 
   // Quản trị viên chỉ được xem, không được xác nhận xuất kho.
@@ -23,6 +24,24 @@ export default function GoodsIssuePage() {
   const [search, setSearch] = useState("");
 
   const { data: orders = [], isLoading, isError } = useOrdersForIssue(search);
+
+  // Tự động điều hướng thẳng vào trang chi tiết xuất kho của đơn hàng nếu mở từ thông báo cũ (/warehouse/issues?poNumber=...&spaceKey=...)
+  const targetPoParam = (searchParams.get("poNumber") || "").trim().toLowerCase();
+  const targetSpaceParam = (searchParams.get("spaceKey") || "").trim().toLowerCase();
+  useEffect(() => {
+    if ((!targetPoParam && !targetSpaceParam) || orders.length === 0) return;
+    const matched = orders.find(
+      (o) =>
+        (targetSpaceParam && (o.orderSpaceKey || "").toLowerCase() === targetSpaceParam) ||
+        (targetPoParam && (o.poNumber || "").toLowerCase() === targetPoParam),
+    );
+    if (matched) {
+      const query = matched.orderSpaceKey
+        ? `?spaceKey=${encodeURIComponent(matched.orderSpaceKey)}`
+        : "";
+      navigate(`/warehouse/issues/${matched.orderId}${query}`, { replace: true });
+    }
+  }, [orders, targetPoParam, targetSpaceParam, navigate]);
 
   const handleOpenOrderIssue = (orderId: number, spaceKey?: string) => {
     const query = spaceKey ? `?spaceKey=${encodeURIComponent(spaceKey)}` : "";

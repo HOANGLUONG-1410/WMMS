@@ -575,6 +575,7 @@ export default function WmmsSidebar({
             heading: "TỒN KHO & MUA HÀNG",
             items: [
               { icon: Icons.inventory, label: "Kho vật tư", path: "/inventory/stock" },
+              { icon: Icons.bom, label: "Kho thành phẩm", path: "/warehouse/finished-goods" },
               { icon: Icons.purchasing, label: "Đơn đặt hàng", path: "/purchasing/orders" },
               { icon: Icons.audit, label: "Yêu cầu mua hàng", path: "/purchasing/requisitions" },
             ],

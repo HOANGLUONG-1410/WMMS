@@ -122,6 +122,27 @@ function formatNotificationTimestamp(isoString?: string | null): string {
   });
 }
 
+function resolveNotificationActionUrl(
+  item: Pick<SystemNotificationItemDto, "actionUrl" | "referenceCode" | "spaceKey">,
+): string | null {
+  const raw = (item.actionUrl || "").trim();
+  if (!raw) return null;
+
+  if (raw === "/warehouse/issues") {
+    const params = new URLSearchParams();
+    if (item.referenceCode) params.set("poNumber", item.referenceCode);
+    if (item.spaceKey) params.set("spaceKey", item.spaceKey);
+    const qs = params.toString();
+    return qs ? `/warehouse/issues?${qs}` : raw;
+  }
+
+  if (raw === "/warehouse/receipts" && item.referenceCode) {
+    return `/warehouse/receipts?poCode=${encodeURIComponent(item.referenceCode)}`;
+  }
+
+  return raw;
+}
+
 export default function NotificationBell({ activeRole }: NotificationBellProps) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -275,8 +296,9 @@ export default function NotificationBell({ activeRole }: NotificationBellProps) 
                 if (incoming.notificationId > 0) {
                   markReadMutation.mutate(incoming.notificationId);
                 }
-                if (incoming.actionUrl) {
-                  navigate(incoming.actionUrl);
+                const targetUrl = resolveNotificationActionUrl(incoming);
+                if (targetUrl) {
+                  navigate(targetUrl);
                 }
               },
             }
@@ -332,8 +354,9 @@ export default function NotificationBell({ activeRole }: NotificationBellProps) 
       markReadMutation.mutate(item.notificationId);
     }
     setIsOpen(false);
-    if (item.actionUrl) {
-      navigate(item.actionUrl);
+    const targetUrl = resolveNotificationActionUrl(item);
+    if (targetUrl) {
+      navigate(targetUrl);
     }
   };
 
