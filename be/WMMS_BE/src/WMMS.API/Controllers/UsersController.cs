@@ -19,7 +19,7 @@ namespace WMMS.API.Controllers;
 [Route("api/v1/users")]
 [Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Owner}")]
 [Produces("application/json")]
-public class UsersController : ControllerBase
+public class UsersController : ApiControllerBase
 {
     private readonly IUserService _userService;
     private readonly IValidator<CreateStaffDto> _createStaffValidator;
@@ -143,24 +143,5 @@ public class UsersController : ControllerBase
         var updatedUser = await _userService.UpdateUserStatusAsync(id, dto, adminUserId, GetClientIpAddress(), cancellationToken);
 
         return Ok(ApiResponse<UserDto>.Ok(updatedUser, "Đã cập nhật trạng thái tài khoản thành công."));
-    }
-
-    private long GetCurrentUserId()
-    {
-        var sub = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
-        if (!long.TryParse(sub, out var userId))
-        {
-            throw AppException.Unauthorized("Phiên đăng nhập không hợp lệ. Vui lòng đăng nhập lại.");
-        }
-        return userId;
-    }
-
-    private string? GetClientIpAddress()
-    {
-        if (Request.Headers.TryGetValue("X-Forwarded-For", out var forwardedFor))
-        {
-            return forwardedFor.FirstOrDefault()?.Split(',').FirstOrDefault()?.Trim();
-        }
-        return HttpContext.Connection.RemoteIpAddress?.ToString();
     }
 }

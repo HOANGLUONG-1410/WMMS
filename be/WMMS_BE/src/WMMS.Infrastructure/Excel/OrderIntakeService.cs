@@ -34,18 +34,18 @@ public class OrderIntakeService : IOrderIntakeService
     private readonly WmmsDbContext _context;
     private readonly IExcelOrderParser _excelOrderParser;
     private readonly INotificationHubService? _notificationHubService;
-
-    /// <summary>Đường dẫn thư mục gốc <c>wwwroot</c> do tầng API cấu hình nhằm lưu ảnh bản vẽ đúng vị trí phục vụ tệp tĩnh.</summary>
-    public static string? ConfiguredWebRootPath { get; set; }
+    private readonly ILocalFileStorageService _fileStorageService;
 
     public OrderIntakeService(
         WmmsDbContext context,
         IExcelOrderParser? excelOrderParser = null,
-        INotificationHubService? notificationHubService = null)
+        INotificationHubService? notificationHubService = null,
+        ILocalFileStorageService? fileStorageService = null)
     {
         _context = context;
         _excelOrderParser = excelOrderParser ?? new ExcelOrderParser();
         _notificationHubService = notificationHubService;
+        _fileStorageService = fileStorageService ?? new WMMS.Infrastructure.Storage.LocalFileStorageService();
         ExcelPackage.LicenseContext = LicenseContext.NonCommercial;
     }
 
@@ -2023,10 +2023,10 @@ public class OrderIntakeService : IOrderIntakeService
     }
 
     /// <summary>
-    /// Giai đoạn 2 của kiến trúc Hybrid: Giải mã chuỗi Base64 Data URI (nếu có) khi Owner bấm Confirm
-    /// và lưu thành file ảnh vật lý tại <c>wwwroot/uploads/products/{sku}.{ext}</c>, trả về URL tĩnh lưu vào CSDL.
+    /// Giai đoạn 2 của kiến trúc Hybrid: Giải mã chuỗi Base64 Data URI (nếu có) khi bấm Confirm
+    /// và lưu thành file ảnh vật lý thông qua <see cref="ILocalFileStorageService"/>, trả về URL tĩnh lưu vào CSDL.
     /// </summary>
-    private static async Task<string?> PersistProductImageFromDataUriAsync(
+    private async Task<string?> PersistProductImageFromDataUriAsync(
         string? sku,
         string? imageUrlOrDataUri,
         CancellationToken cancellationToken)
@@ -2070,17 +2070,6 @@ public class OrderIntakeService : IOrderIntakeService
         }
 
         var safeSku = Regex.Replace(string.IsNullOrWhiteSpace(sku) ? "ITEM" : sku.Trim(), @"[^a-zA-Z0-9_\-]", "_");
-        var fileName = $"{safeSku}{ext}";
-
-        var webRoot = !string.IsNullOrWhiteSpace(ConfiguredWebRootPath)
-            ? ConfiguredWebRootPath
-            : Path.Combine(Directory.GetCurrentDirectory(), "wwwroot");
-        var uploadDir = Path.Combine(webRoot, "uploads", "products");
-        Directory.CreateDirectory(uploadDir);
-
-        var fullPath = Path.Combine(uploadDir, fileName);
-        await File.WriteAllBytesAsync(fullPath, imageBytes, cancellationToken);
-
-        return $"/uploads/products/{fileName}";
+        return await _fileStorageService.SaveProductImageAsync(safeSku, ext, imageBytes, cancellationToken);
     }
 }

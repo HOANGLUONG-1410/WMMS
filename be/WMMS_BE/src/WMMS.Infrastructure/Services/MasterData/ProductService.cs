@@ -2,6 +2,7 @@
 using Microsoft.EntityFrameworkCore;
 using WMMS.Application.Common.Models;
 using WMMS.Application.DTOs.MasterData;
+using WMMS.Application.Interfaces.External;
 using WMMS.Application.Interfaces.Services;
 using WMMS.Domain.Entities.CatalogBom;
 using WMMS.Domain.Entities.Identity;
@@ -31,8 +32,13 @@ public class ProductService : IProductService
     private const long MaxCadBytes = 20L * 1024 * 1024;
 
     private readonly WmmsDbContext _context;
+    private readonly ILocalFileStorageService _fileStorageService;
 
-    public ProductService(WmmsDbContext context) => _context = context;
+    public ProductService(WmmsDbContext context, ILocalFileStorageService? fileStorageService = null)
+    {
+        _context = context;
+        _fileStorageService = fileStorageService ?? new WMMS.Infrastructure.Storage.LocalFileStorageService();
+    }
 
     /// <inheritdoc />
     public async Task<PagedResult<ProductDto>> GetProductsAsync(ProductQueryFilterDto filter, CancellationToken cancellationToken = default)
@@ -140,17 +146,11 @@ public class ProductService : IProductService
         if (length <= 0) throw new AppException("Tệp bản vẽ kỹ thuật đang trống, vui lòng chọn tệp hợp lệ.", 400, MessageCodes.Msg13ValidationError);
         if (length > MaxCadBytes) throw new AppException("Dung lượng tệp bản vẽ vượt quá giới hạn 20MB cho phép.", 400, MessageCodes.Msg13ValidationError);
 
-        // Tên file lưu là GUID để chống path traversal / trùng tên.
-        var folder = Path.Combine(Directory.GetCurrentDirectory(), "uploads", "cad");
-        Directory.CreateDirectory(folder);
-        var saved = $"{p.ProductId}_{Guid.NewGuid():N}{ext}";
-        await using (var fs = new FileStream(Path.Combine(folder, saved), FileMode.Create, FileAccess.Write))
-        {
-            await content.CopyToAsync(fs, cancellationToken);
-        }
+        // Lưu tệp bản vẽ thông qua ILocalFileStorageService (tên file GUID chống path traversal / trùng tên)
+        var cadDrawingUrl = await _fileStorageService.SaveCadDrawingAsync(p.ProductId, ext, content, cancellationToken);
 
         var before = ToDto(p);
-        p.CadDrawingUrl = $"/uploads/cad/{saved}";
+        p.CadDrawingUrl = cadDrawingUrl;
         p.UpdatedAt = DateTime.UtcNow;
         MasterDataAudit.Add(_context, userId, MasterDataAudit.ProductCadUploaded, nameof(Product), p.ProductId.ToString(), before, ToDto(p), ipAddress);
         await _context.SaveChangesAsync(cancellationToken);

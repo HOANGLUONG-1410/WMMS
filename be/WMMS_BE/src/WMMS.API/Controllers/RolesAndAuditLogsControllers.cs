@@ -19,7 +19,7 @@ namespace WMMS.API.Controllers;
 [Route("api/v1/roles")]
 [Authorize]
 [Produces("application/json")]
-public class RolesController : ControllerBase
+public class RolesController : ApiControllerBase
 {
     private readonly IRoleService _roleService;
     private readonly IValidator<UpdateRolePermissionsDto> _updatePermissionsValidator;
@@ -60,14 +60,8 @@ public class RolesController : ControllerBase
     {
         await _updatePermissionsValidator.ValidateAndThrowAsync(dto, cancellationToken);
 
-        var sub = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
-        if (!long.TryParse(sub, out var adminUserId))
-        {
-            throw AppException.Unauthorized("Phiên đăng nhập không hợp lệ. Vui lòng đăng nhập lại.");
-        }
-
-        var ip = HttpContext.Connection.RemoteIpAddress?.ToString();
-        var updatedRole = await _roleService.UpdateRolePermissionsAsync(id, dto, adminUserId, ip, cancellationToken);
+        var adminUserId = GetCurrentUserId();
+        var updatedRole = await _roleService.UpdateRolePermissionsAsync(id, dto, adminUserId, GetClientIpAddress(), cancellationToken);
 
         return Ok(ApiResponse<RoleDto>.Ok(updatedRole, "Đã cập nhật phân quyền cho vai trò thành công."));
     }
@@ -81,7 +75,7 @@ public class RolesController : ControllerBase
 [Route("api/v1/audit-logs")]
 [Authorize(Roles = $"{RoleConstants.Admin},{RoleConstants.Owner}")]
 [Produces("application/json")]
-public class AuditLogsController : ControllerBase
+public class AuditLogsController : ApiControllerBase
 {
     private readonly IAuditLogService _auditLogService;
 
@@ -149,14 +143,8 @@ public class AuditLogsController : ControllerBase
         [FromBody] UpdateSystemConfigDto dto,
         CancellationToken cancellationToken)
     {
-        var sub = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
-        if (!long.TryParse(sub, out var actorUserId))
-        {
-            throw AppException.Unauthorized("Phiên đăng nhập không hợp lệ. Vui lòng đăng nhập lại.");
-        }
-
-        var ip = HttpContext.Connection.RemoteIpAddress?.ToString();
-        var updated = await _auditLogService.UpdateSystemConfigAsync(configKey, dto, actorUserId, ip, cancellationToken);
+        var actorUserId = GetCurrentUserId();
+        var updated = await _auditLogService.UpdateSystemConfigAsync(configKey, dto, actorUserId, GetClientIpAddress(), cancellationToken);
         return Ok(ApiResponse<SystemConfigDto>.Ok(updated, "Đã lưu tham số cấu hình vận hành xưởng thành công."));
     }
 }

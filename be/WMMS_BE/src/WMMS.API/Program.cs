@@ -1,109 +1,37 @@
 using System.Reflection;
 using System.Text;
-using FluentValidation;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
 using WMMS.API.Hubs;
 using WMMS.API.Middlewares;
 using WMMS.API.Schedulers;
+using WMMS.Application;
 using WMMS.Application.Interfaces.External;
-using WMMS.Application.Interfaces.Repositories;
-using WMMS.Application.Interfaces.Services;
-using WMMS.Application.Mappers;
-using WMMS.Application.Services.BomRouting;
-using WMMS.Application.Services.InventoryPr;
-using WMMS.Application.Services.ProductionQc;
-using WMMS.Application.Services.ProductionTracking;
-using WMMS.Application.Validators.Auth;
-using WMMS.Application.Validators.BomRouting;
-using WMMS.Infrastructure.Excel;
-using WMMS.Infrastructure.Mail;
+using WMMS.Infrastructure;
 using WMMS.Infrastructure.Persistence;
 using WMMS.Infrastructure.Persistence.Seed;
-using WMMS.Infrastructure.Repositories;
-using WMMS.Infrastructure.Security;
+using WMMS.Infrastructure.Storage;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// 1. Database Context (Code-First with SQL Server)
-var connectionString = builder.Configuration.GetConnectionString("DefaultConnection");
-builder.Services.AddDbContext<WmmsDbContext>(options =>
+var webRootPath = string.IsNullOrWhiteSpace(builder.Environment.WebRootPath)
+    ? Path.Combine(builder.Environment.ContentRootPath, "wwwroot")
+    : builder.Environment.WebRootPath;
+
+var storageOptions = new LocalFileStorageOptions
 {
-    options.UseSqlServer(connectionString, sqlServerOptions =>
-    {
-        sqlServerOptions.MigrationsAssembly(typeof(WmmsDbContext).Assembly.FullName);
-    });
-});
+    WebRootPath = webRootPath,
+    ContentRootPath = builder.Environment.ContentRootPath
+};
 
-// 2. Application & Infrastructure Services (DI)
-builder.Services.AddAutoMapper(typeof(BomMappingProfile).Assembly);
-builder.Services.AddValidatorsFromAssemblyContaining<LoginRequestValidator>();
-builder.Services.AddValidatorsFromAssemblyContaining<CreateBomRequestValidator>();
-builder.Services.AddValidatorsFromAssemblyContaining<WMMS.Application.Validators.MasterData.CreateMaterialValidator>();
+// 1. Composition Root: Đăng ký tầng Application & Infrastructure qua DependencyInjection mở rộng
+builder.Services.AddApplicationServices();
+builder.Services.AddInfrastructureServices(builder.Configuration, storageOptions);
 
-builder.Services.AddScoped<IJwtTokenGenerator, JwtTokenGenerator>();
-builder.Services.AddScoped<IPasswordHasher, BCryptPasswordHasher>();
-builder.Services.AddScoped<IEmailService, SmtpEmailService>();
-
-// Phân hệ 1: Authentication & Session Security (AUT - UC-01..UC-05)
-builder.Services.AddScoped<IAuthService, AuthService>();
-
-// Phân hệ 3: System Administration & Multi-Role RBAC (ADM - UC-06..UC-15)
-builder.Services.AddScoped<IUserService, UserService>();
-builder.Services.AddScoped<IRoleService, RoleService>();
-builder.Services.AddScoped<IAuditLogService, AuditLogService>();
-
-// Phân hệ 4: Order Intake & Order Space Initialization + Hệ thống Chuông Thông báo Nhiệm vụ (ORD - UC-30..UC-35)
+// 2. Presentation Layer: SignalR Real-time Hub & Background Scheduler (JOB-01)
 builder.Services.AddSignalR();
-builder.Services.AddScoped<ISystemNotificationService, WMMS.Infrastructure.Services.System.SystemNotificationService>();
-builder.Services.AddScoped<INotificationHubService, SignalRNotificationHubService>();
-builder.Services.AddScoped<IExcelOrderParser, ExcelOrderParser>();
-builder.Services.AddScoped<IOrderIntakeService, OrderIntakeService>();
-
-// Phân hệ 5, 6, 7, 8: Repositories & Unit of Work (Iteration 1, Iteration 2 & Iteration 3)
-builder.Services.AddScoped<IUnitOfWork, UnitOfWork>();
-builder.Services.AddScoped<IBomRepository, BomRepository>();
-builder.Services.AddScoped<IRoutingRepository, RoutingRepository>();
-builder.Services.AddScoped<ISystemConfigRepository, SystemConfigRepository>();
-builder.Services.AddScoped<IProductRepository, ProductRepository>();
-builder.Services.AddScoped<IMaterialRepository, MaterialRepository>();
-builder.Services.AddScoped<IOrderItemRepository, OrderItemRepository>();
-builder.Services.AddScoped<IMaterialStockRepository, MaterialStockRepository>();
-builder.Services.AddScoped<IMaterialAllocationRepository, MaterialAllocationRepository>();
-builder.Services.AddScoped<IPurchaseRequestRepository, PurchaseRequestRepository>();
-builder.Services.AddScoped<IPurchaseOrderRepository, PurchaseOrderRepository>();
-builder.Services.AddScoped<IProductionBatchRepository, ProductionBatchRepository>();
-builder.Services.AddScoped<IQcInspectionRepository, QcInspectionRepository>();
-
-builder.Services.AddScoped<IExcelBomParser, ExcelBomParser>();
-builder.Services.AddScoped<IBomRoutingService, BomRoutingService>();
-// SC-18, SC-19: Cấu hình Dynamic Routing, Tách lô thông minh & Phát hành Lệnh sản xuất (UC-36, UC-37, UC-62)
-builder.Services.AddScoped<IProductionOrderService, ProductionOrderService>();
-
-// Master Data & Inventory & MRP Auto-Allocation (SC-04..SC-06, SC-12..SC-14)
-builder.Services.AddScoped<IMaterialService, WMMS.Infrastructure.Services.MasterData.MaterialService>();
-builder.Services.AddScoped<IProductService, WMMS.Infrastructure.Services.MasterData.ProductService>();
-builder.Services.AddScoped<ISupplierService, WMMS.Infrastructure.Services.MasterData.SupplierService>();
-builder.Services.AddScoped<ICustomerService, WMMS.Infrastructure.Services.MasterData.CustomerService>();
-builder.Services.AddScoped<IInventoryService, WMMS.Infrastructure.Services.Inventory.InventoryService>();
-builder.Services.AddScoped<IMrpAllocationService, MrpAllocationService>();
-// SC-15: Quản lý PR gộp & luồng phê duyệt của Chủ xưởng (UC-45..UC-48, BR-PUR-02)
-builder.Services.AddScoped<IPurchaseRequestService, PurchaseRequestService>();
-// SC-16: PO gom theo Supplier & theo dõi ETA (UC-49..UC-53, BR-PUR-02, BR-PUR-03)
-builder.Services.AddScoped<IPurchaseOrderService, WMMS.Application.Services.Purchasing.PurchaseOrderService>();
-builder.Services.AddScoped<IGoodsReceiptService, WMMS.Infrastructure.Services.Warehouse.GoodsReceiptService>();
-// SC-20: Kiểm soát Hold Point & luồng phê duyệt ghi đè Overdriver (KBN02, GBR-05)
-builder.Services.AddScoped<IHoldPointService, WMMS.Infrastructure.Services.ProductionQc.HoldPointService>();
-
-// Phân hệ 9 (Iteration 3): Hoàn tất Lô sản xuất, Nhập kho Thành phẩm, Theo dõi Tiến độ Đơn hàng & Dashboard Chủ xưởng (UC-63, UC-64)
-builder.Services.AddScoped<IProductionReportExcelExporter, ProductionReportExcelExporter>();
-builder.Services.AddScoped<IFinishedGoodsService, FinishedGoodsService>();
-builder.Services.AddScoped<IOrderProgressService, OrderProgressService>();
-builder.Services.AddScoped<IProductionDashboardService, ProductionDashboardService>();
-
-// Background Scheduler JOB-01: Auto-unlock expired locked accounts
+builder.Services.AddScoped<IRealtimeNotificationDispatcher, SignalRRealtimeNotificationDispatcher>();
 builder.Services.AddHostedService<AccountUnlockBackgroundService>();
 
 // 3. JWT Authentication
@@ -237,10 +165,6 @@ else
     app.UseHttpsRedirection();
 }
 
-var webRootPath = string.IsNullOrWhiteSpace(app.Environment.WebRootPath)
-    ? Path.Combine(app.Environment.ContentRootPath, "wwwroot")
-    : app.Environment.WebRootPath;
-WMMS.Infrastructure.Excel.OrderIntakeService.ConfiguredWebRootPath = webRootPath;
 Directory.CreateDirectory(Path.Combine(webRootPath, "uploads", "products"));
 app.UseStaticFiles();
 

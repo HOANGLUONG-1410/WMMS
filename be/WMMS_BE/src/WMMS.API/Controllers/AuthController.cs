@@ -17,7 +17,7 @@ namespace WMMS.API.Controllers;
 [ApiController]
 [Route("api/v1/auth")]
 [Produces("application/json")]
-public class AuthController : ControllerBase
+public class AuthController : ApiControllerBase
 {
     private const string RefreshTokenCookieName = "wmms_refresh_token";
 
@@ -210,28 +210,5 @@ public class AuthController : ControllerBase
         });
     }
 
-    private long GetRequiredCurrentUserId()
-    {
-        var userId = TryGetCurrentUserId();
-        if (!userId.HasValue)
-        {
-            throw AppException.Unauthorized("Phiên đăng nhập không hợp lệ hoặc đã hết hạn. Vui lòng đăng nhập lại.");
-        }
-        return userId.Value;
-    }
-
-    private long? TryGetCurrentUserId()
-    {
-        var sub = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
-        return long.TryParse(sub, out var id) ? id : null;
-    }
-
-    private string? GetClientIpAddress()
-    {
-        if (Request.Headers.TryGetValue("X-Forwarded-For", out var forwardedFor))
-        {
-            return forwardedFor.FirstOrDefault()?.Split(',').FirstOrDefault()?.Trim();
-        }
-        return HttpContext.Connection.RemoteIpAddress?.ToString();
-    }
+    private long GetRequiredCurrentUserId() => GetCurrentUserId();
 }

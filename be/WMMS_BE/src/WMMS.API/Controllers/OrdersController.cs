@@ -21,7 +21,7 @@ namespace WMMS.API.Controllers;
 [Route("api/v1/orders")]
 [Authorize(Roles = $"{RoleConstants.Owner},{RoleConstants.Sales},{RoleConstants.Planner},{RoleConstants.Leader},{RoleConstants.Qc},{RoleConstants.Warehouse}")]
 [Produces("application/json")]
-public class OrdersController : ControllerBase
+public class OrdersController : ApiControllerBase
 {
     private readonly IOrderIntakeService _orderIntakeService;
     private readonly IValidator<ValidateStagingGridRequestDto> _validateStagingValidator;
@@ -303,22 +303,5 @@ public class OrdersController : ControllerBase
         return Ok(ApiResponse<PagedResult<OrderChangeHistoryItemDto>>.Ok(result, "Đã tải lịch sử thay đổi đơn hàng."));
     }
 
-    private long GetRequiredCurrentUserId()
-    {
-        var sub = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
-        if (!long.TryParse(sub, out var userId))
-        {
-            throw AppException.Unauthorized("Phiên đăng nhập không hợp lệ. Vui lòng đăng nhập lại.");
-        }
-        return userId;
-    }
-
-    private string? GetClientIpAddress()
-    {
-        if (Request.Headers.TryGetValue("X-Forwarded-For", out var forwardedFor))
-        {
-            return forwardedFor.FirstOrDefault()?.Split(',').FirstOrDefault()?.Trim();
-        }
-        return HttpContext.Connection.RemoteIpAddress?.ToString();
-    }
+    private long GetRequiredCurrentUserId() => GetCurrentUserId();
 }
