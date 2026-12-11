@@ -2,7 +2,7 @@ using System.Text.Json;
 using AutoMapper;
 using WMMS.Application.Common.Helpers;
 using WMMS.Application.DTOs.BomRouting;
-using WMMS.Application.DTOs.KanbanQc;
+using WMMS.Application.DTOs.ProductionQc;
 using WMMS.Application.Interfaces.External;
 using WMMS.Application.Interfaces.Repositories;
 using WMMS.Application.Interfaces.Services;

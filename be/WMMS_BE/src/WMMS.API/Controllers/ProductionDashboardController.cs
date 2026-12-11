@@ -15,7 +15,7 @@ namespace WMMS.API.Controllers;
 ///   1. <c>GET /api/v1/production-dashboard/defect-analytics</c>: Thống kê lỗi KCS theo Trạm máy/Công đoạn, theo Loại gỗ (<c>WoodType</c>) và theo Mã lỗi (<c>DefectCatalog</c>).
 ///   2. <c>GET /api/v1/production-dashboard/overdrive-analytics</c>: Thống kê tần suất phá khóa Hold Point (<c>overdrive_logs</c>) theo Chủ xưởng phê duyệt, Tổ trưởng yêu cầu và Trạm dừng.
 ///   3. <c>GET /api/v1/production-dashboard/quality-and-overdrive-summary</c>: Hợp nhất 2 báo cáo Chất lượng &amp; Overdriver trên 1 payload điều hành.
-///   4. Cụm 4 API <c>GET /api/v1/production-dashboard/export/*-excel</c>: Xuất tệp <c>.xlsx</c> bằng EPPlus cho Thống kê Sản xuất, Phiếu Kiểm định KCS, Lịch sử Điều độ Kanban/Overdriver và Sổ tay Nghiệm thu Tổng hợp 6 sheets.
+///   4. Cụm 4 API <c>GET /api/v1/production-dashboard/export/*-excel</c>: Xuất tệp <c>.xlsx</c> bằng EPPlus cho Thống kê Sản xuất, Phiếu Kiểm định KCS, Lịch sử điều độ sản xuất/Overdriver và Sổ tay Nghiệm thu Tổng hợp 6 sheets.
 /// - Móc nối: Gọi <see cref="IProductionDashboardService"/> (<c>ProductionDashboardService</c>) -&gt; Tổng hợp dữ liệu từ <c>IQcInspectionRepository</c>, <c>IProductionBatchRepository</c>, <c>IOrderItemRepository</c> và kết xuất file qua <see cref="WMMS.Application.Interfaces.External.IProductionReportExcelExporter"/> (<c>ProductionReportExcelExporter</c>).
 /// </para>
 /// </summary>
@@ -132,7 +132,7 @@ public class ProductionDashboardController : ControllerBase
     }
 
     /// <summary>
-    /// Xuất tệp Excel (.xlsx) Lịch sử Điều độ Phân xưởng, Lộ trình Thẻ Lô Kanban &amp; Nhật ký Phá khóa Ngoại lệ Hold Point (EPPlus).
+    /// Xuất tệp Excel (.xlsx) Lịch sử Điều độ Phân xưởng, Lộ trình Lô sản xuất &amp; Nhật ký Phá khóa Ngoại lệ Hold Point (EPPlus).
     /// </summary>
     [HttpGet("export/workshop-dispatch-history-excel")]
     [Authorize(Roles = $"{RoleConstants.Owner},{RoleConstants.Leader}")]
@@ -145,7 +145,7 @@ public class ProductionDashboardController : ControllerBase
     }
 
     /// <summary>
-    /// Xuất Sổ tay Nghiệm thu Tổng hợp Toàn Xưởng (.xlsx) gồm đầy đủ 6 sheets: Tiến độ Đơn hàng, Đối chiếu Hao hụt, Phiếu KCS, Phân tích Lỗi, Điều độ Kanban &amp; Overdriver (EPPlus).
+    /// Xuất Sổ tay Nghiệm thu Tổng hợp Toàn Xưởng (.xlsx) gồm đầy đủ 6 sheets: Tiến độ Đơn hàng, Đối chiếu Hao hụt, Phiếu KCS, Phân tích Lỗi, điều độ sản xuất &amp; Overdriver (EPPlus).
     /// </summary>
     [HttpGet("export/comprehensive-workbook-excel")]
     [Authorize(Roles = $"{RoleConstants.Owner},{RoleConstants.Leader}")]

@@ -3,7 +3,7 @@ using WMMS.Application.Interfaces.External;
 using WMMS.Application.Interfaces.Repositories;
 using WMMS.Application.Interfaces.Services;
 using WMMS.Domain.Constants;
-using WMMS.Domain.Entities.KanbanQc;
+using WMMS.Domain.Entities.ProductionQc;
 using WMMS.Domain.Entities.Orders;
 using WMMS.Domain.Enums;
 using WMMS.Domain.Exceptions;

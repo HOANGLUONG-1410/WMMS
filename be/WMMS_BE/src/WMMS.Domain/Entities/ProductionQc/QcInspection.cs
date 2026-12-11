@@ -1,7 +1,7 @@
 using WMMS.Domain.Entities.Identity;
 using WMMS.Domain.Enums;
 
-namespace WMMS.Domain.Entities.KanbanQc;
+namespace WMMS.Domain.Entities.ProductionQc;
 
 public class QcInspection
 {

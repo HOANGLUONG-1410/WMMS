@@ -1,6 +1,6 @@
 using WMMS.Domain.Entities.CatalogBom;
 using WMMS.Domain.Entities.InventoryPr;
-using WMMS.Domain.Entities.KanbanQc;
+using WMMS.Domain.Entities.ProductionQc;
 using WMMS.Domain.Enums;
 
 namespace WMMS.Domain.Entities.Orders;

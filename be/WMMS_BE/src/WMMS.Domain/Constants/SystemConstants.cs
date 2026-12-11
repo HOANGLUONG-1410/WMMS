@@ -119,18 +119,18 @@ public static class AuditActionConstants
     public const string GoodsReceiptCommitted = "COMMIT_GRN";
     public const string CommitGrn = "COMMIT_GRN";
 
-    // Phân hệ 8: Production Kanban, 97-3 Branching & QC Gate (KBN - QT-05, QT-06, SC-18..SC-20)
+    // Phân hệ 8: Production Execution, 97-3 Branching & QC Gate (QT-05, QT-06, SC-18..SC-20)
     public const string ProductionOrderReleased = "PRODUCTION_ORDER_RELEASED";
-    public const string KanbanBatchGenerated = "KANBAN_BATCH_GENERATED";
-    public const string KanbanGoodsIssuedUnlocked = "KANBAN_GOODS_ISSUED_UNLOCKED";
-    public const string KanbanStepUpdated = "KANBAN_STEP_UPDATED";
+    public const string ProductionBatchGenerated = "PRODUCTION_BATCH_GENERATED";
+    public const string BatchGoodsIssuedUnlocked = "BATCH_GOODS_ISSUED_UNLOCKED";
+    public const string BatchStepUpdated = "BATCH_STEP_UPDATED";
     public const string QcInspectionRecorded = "QC_INSPECTION_RECORDED";
-    public const string KanbanSubBatchSpawned = "KANBAN_SUB_BATCH_SPAWNED";
+    public const string ReworkSubBatchSpawned = "REWORK_SUB_BATCH_SPAWNED";
     public const string HoldPointOverdriveApproved = "HOLD_POINT_OVERDRIVE_APPROVED";
     public const string HoldPointOverdriveRequested = "HOLD_POINT_OVERDRIVE_REQUESTED";
     public const string HoldPointOverdriveRejected = "HOLD_POINT_OVERDRIVE_REJECTED";
     public const string HoldPointBlocked = "HOLD_POINT_BLOCKED";
-    public const string KanbanStageAdvanced = "KANBAN_STAGE_ADVANCED";
+    public const string BatchStageAdvanced = "BATCH_STAGE_ADVANCED";
     public const string ReworkReinspected = "REWORK_REINSPECTED";
     public const string SubBatchMerged = "SUB_BATCH_MERGED";
     public const string SubBatchContinued = "SUB_BATCH_CONTINUED";
@@ -167,6 +167,6 @@ public static class BusinessRuleConstants
     public const string BrInv01ExcludeAllocatedStock = "BR-INV-01";
     public const string BrInv02SoftAllocationLock = "BR-INV-02";
     public const string BrPur01ConsolidatedDailyPr = "BR-PUR-01";
-    public const string BrPrd01KanbanBranching973 = "BR-PRD-01";
+    public const string BrPrd01QcBranching973 = "BR-PRD-01";
     public const string BrPrd02HoldPointGateOverdrive = "BR-PRD-02";
 }

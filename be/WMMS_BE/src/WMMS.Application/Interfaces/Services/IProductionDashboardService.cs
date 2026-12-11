@@ -58,14 +58,14 @@ public interface IProductionDashboardService
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Xuất tệp Excel (.xlsx) Lịch sử Điều độ Phân xưởng, Lộ trình Thẻ Lô Kanban &amp; Nhật ký Phá khóa Hold Point (Overdriver).
+    /// Xuất tệp Excel (.xlsx) Lịch sử Điều độ Phân xưởng, Lộ trình Lô sản xuất &amp; Nhật ký Phá khóa Hold Point (Overdriver).
     /// </summary>
     Task<ExcelExportFileDto> ExportWorkshopDispatchHistoryExcelAsync(
         QualityAnalyticsFilterDto? filter = null,
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Xuất Sổ tay Nghiệm thu Tổng hợp Toàn Xưởng (.xlsx) gồm đầy đủ 6 sheets (Tiến độ Đơn hàng, Đối chiếu Hao hụt, Phiếu KCS, Phân tích Lỗi, Điều độ Kanban &amp; Overdriver).
+    /// Xuất Sổ tay Nghiệm thu Tổng hợp Toàn Xưởng (.xlsx) gồm đầy đủ 6 sheets (Tiến độ Đơn hàng, Đối chiếu Hao hụt, Phiếu KCS, Phân tích Lỗi, điều độ sản xuất &amp; Overdriver).
     /// </summary>
     Task<ExcelExportFileDto> ExportComprehensiveWorkshopWorkbookExcelAsync(
         QualityAnalyticsFilterDto? filter = null,

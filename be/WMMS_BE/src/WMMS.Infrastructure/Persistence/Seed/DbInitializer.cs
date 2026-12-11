@@ -3,7 +3,7 @@ using WMMS.Domain.Constants;
 using WMMS.Domain.Entities.CatalogBom;
 using WMMS.Domain.Entities.Identity;
 using WMMS.Domain.Entities.InventoryPr;
-using WMMS.Domain.Entities.KanbanQc;
+using WMMS.Domain.Entities.ProductionQc;
 using WMMS.Domain.Entities.Orders;
 using WMMS.Domain.Entities.System;
 using WMMS.Domain.Entities.WarehousePo;
@@ -73,7 +73,7 @@ public static class DbInitializer
                 new() { RoleCode = RoleConstants.Planner, RoleName = "Kỹ sư Kế hoạch / Kỹ thuật BOM", PermissionsJson = "{\"manage_boms\": true, \"manage_batches\": true, \"manage_prs\": true}" },
                 new() { RoleCode = RoleConstants.Purchasing, RoleName = "Chuyên viên Thu mua", PermissionsJson = "{\"manage_pos\": true, \"manage_suppliers\": true}" },
                 new() { RoleCode = RoleConstants.Warehouse, RoleName = "Thủ kho", PermissionsJson = "{\"manage_inventory\": true, \"manage_grns\": true}" },
-                new() { RoleCode = RoleConstants.Leader, RoleName = "Tổ trưởng / Quản đốc Sản xuất", PermissionsJson = "{\"manage_routing\": true, \"view_kanban\": true}" },
+                new() { RoleCode = RoleConstants.Leader, RoleName = "Tổ trưởng / Quản đốc Sản xuất", PermissionsJson = "{\"manage_routing\": true, \"view_production\": true}" },
                 new() { RoleCode = RoleConstants.Qc, RoleName = "Kiểm tra Chất lượng (KCS/QC)", PermissionsJson = "{\"manage_qc\": true, \"log_defects\": true}" }
             };
 

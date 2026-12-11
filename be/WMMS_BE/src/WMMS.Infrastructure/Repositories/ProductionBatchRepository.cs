@@ -1,13 +1,13 @@
 using Microsoft.EntityFrameworkCore;
 using WMMS.Application.Interfaces.Repositories;
-using WMMS.Domain.Entities.KanbanQc;
+using WMMS.Domain.Entities.ProductionQc;
 using WMMS.Domain.Enums;
 using WMMS.Infrastructure.Persistence;
 
 namespace WMMS.Infrastructure.Repositories;
 
 /// <summary>
-/// Thực thi kho lưu trữ Thẻ Sản xuất Kanban (<c>production_batches</c>) và Công đoạn Thực thi (<c>batch_routing_steps</c>)
+/// Thực thi kho lưu trữ Lô sản xuất (<c>production_batches</c>) và Công đoạn Thực thi (<c>batch_routing_steps</c>)
 /// phục vụ SC-18, SC-19 và BR-PRD-01 (Tách thẻ nhánh 97-3).
 /// </summary>
 public class ProductionBatchRepository : IProductionBatchRepository
@@ -68,7 +68,7 @@ public class ProductionBatchRepository : IProductionBatchRepository
     }
 
     /// <summary>
-    /// Lấy danh sách các thẻ sản xuất Kanban đang hoạt động (tùy chọn lọc theo trạng thái).
+    /// Lấy danh sách các Lô sản xuất đang hoạt động (tùy chọn lọc theo trạng thái).
     /// Sắp xếp trong SQL theo khóa chính <c>BatchId</c> và sắp xếp theo <c>EtdDate</c> trên bộ nhớ ứng dụng
     /// để tránh toán tử Sort chiếm Memory Grant lớn (<c>RESOURCE_SEMAPHORE</c>) trên SQL Server.
     /// </summary>
@@ -219,7 +219,7 @@ public class ProductionBatchRepository : IProductionBatchRepository
     }
 
     /// <summary>
-    /// Xây dựng truy vấn nạp đồ thị Thẻ Sản xuất Kanban (<c>production_batches</c>), sản phẩm, đơn hàng,
+    /// Xây dựng truy vấn nạp đồ thị Lô sản xuất (<c>production_batches</c>), sản phẩm, đơn hàng,
     /// công đoạn, kiểm định KCS và nhật ký ngoại lệ Overdrive phục vụ SC-20, SC-20b và Iter 3 (<c>UC-64</c>, <c>BR-PRD-01</c>).
     /// Chỉ nối nhánh <c>BomHeader -&gt; BomDetails -&gt; Material</c> khi <paramref name="includeBomDetails"/> là <c>true</c>
     /// để tránh cấp phát Memory Grant thừa trên SQL Server, đồng thời áp dụng <c>AsSplitQuery()</c>.

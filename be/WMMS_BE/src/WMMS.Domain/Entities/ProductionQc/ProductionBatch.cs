@@ -2,7 +2,7 @@ using WMMS.Domain.Common;
 using WMMS.Domain.Entities.Orders;
 using WMMS.Domain.Enums;
 
-namespace WMMS.Domain.Entities.KanbanQc;
+namespace WMMS.Domain.Entities.ProductionQc;
 
 public class ProductionBatch : BaseEntity
 {

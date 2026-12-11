@@ -173,7 +173,7 @@ public class OrderItemProgressDto
 }
 
 /// <summary>
-/// Tiến độ công đoạn của từng thẻ/lô Kanban thuộc dòng sản phẩm.
+/// Tiến độ công đoạn của từng Lô sản xuất thuộc dòng sản phẩm.
 /// </summary>
 public class BatchStageProgressDto
 {
@@ -544,7 +544,7 @@ public class DefectLogExportRowDto
 }
 
 /// <summary>
-/// Dòng dữ liệu xuất Excel cho Lịch sử Điều độ Phân xưởng &amp; Lộ trình Thẻ Lô Kanban.
+/// Dòng dữ liệu xuất Excel cho Lịch sử Điều độ Phân xưởng &amp; Lộ trình Lô sản xuất.
 /// </summary>
 public class WorkshopDispatchExportRowDto
 {

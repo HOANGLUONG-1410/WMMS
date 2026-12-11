@@ -1,4 +1,4 @@
-namespace WMMS.Domain.Entities.KanbanQc;
+namespace WMMS.Domain.Entities.ProductionQc;
 
 public class DefectCatalog
 {

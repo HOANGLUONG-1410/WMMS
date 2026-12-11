@@ -28,18 +28,18 @@
     <Folder Include="Services\BomRouting\" />
     <Folder Include="Services\InventoryPr\" />
     <Folder Include="Services\Warehouse\" />
-    <Folder Include="Services\KanbanQc\" />
+    <Folder Include="Services\ProductionQc\" />
     <Folder Include="Services\MasterData\" />
     <Folder Include="DTOs\Auth\" />
     <Folder Include="DTOs\Orders\" />
     <Folder Include="DTOs\BomRouting\" />
     <Folder Include="DTOs\InventoryPr\" />
     <Folder Include="DTOs\Warehouse\" />
-    <Folder Include="DTOs\KanbanQc\" />
+    <Folder Include="DTOs\ProductionQc\" />
     <Folder Include="DTOs\MasterData\" />
     <Folder Include="Validators\Orders\" />
     <Folder Include="Validators\BomRouting\" />
-    <Folder Include="Validators\KanbanQc\" />
+    <Folder Include="Validators\ProductionQc\" />
     <Folder Include="Mappers\" />
   </ItemGroup>
 

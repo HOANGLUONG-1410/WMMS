@@ -11,7 +11,7 @@ export type BatchStepStatus =
   | "BLOCKED";
 
 /**
- * Trạng thái của thẻ lô Kanban / Production Batch (khớp 100% với BatchStatusEnum ở Backend)
+ * Trạng thái của lô sản xuất / Production Batch (khớp 100% với BatchStatusEnum ở Backend)
  */
 export type ProductionBatchStatus =
   | "LOCKED"
@@ -29,7 +29,7 @@ export type ProductionBatchType =
   | "REPLENISH_LOT";
 
 /**
- * DTO Thẻ Lô Sản xuất Kanban (SC-19, QT-05)
+ * DTO Lô Sản xuất (SC-19, QT-05)
  */
 export interface ProductionBatchDto {
   batchId: number;
@@ -285,7 +285,7 @@ export interface FinishedGoodsReceiptResultDto {
 }
 
 /**
- * DTO Tiến độ công đoạn của từng thẻ/lô Kanban thuộc dòng sản phẩm (ProductionTrackingDtos)
+ * DTO Tiến độ công đoạn của từng lô sản xuất thuộc dòng sản phẩm (ProductionTrackingDtos)
  */
 export interface BatchStageProgressDto {
   batchId: number;

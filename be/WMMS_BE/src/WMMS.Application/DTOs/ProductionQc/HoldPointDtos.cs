@@ -1,6 +1,6 @@
 using WMMS.Application.Common.Helpers;
 
-namespace WMMS.Application.DTOs.KanbanQc;
+namespace WMMS.Application.DTOs.ProductionQc;
 
 /// <summary>
 /// DTO Chi tiết trạng thái điểm dừng Hold Point và tiến độ công đoạn của Thẻ Lô Sản Xuất (SC-20, KBN02).
@@ -133,7 +133,7 @@ public class OverdriveLogDto
 }
 
 /// <summary>
-/// DTO Yêu cầu chuyển công đoạn sản xuất (Advance Stage / Move Kanban Card).
+/// DTO Yêu cầu chuyển công đoạn sản xuất (Advance Stage / Advance Batch Stage).
 /// </summary>
 public class AdvanceStageRequestDto
 {

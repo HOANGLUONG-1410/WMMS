@@ -193,7 +193,7 @@ export default function ProvisionUserModal({
                 Kế hoạch vật tư (Bóc tách BOM &amp; tính toán nhu cầu)
               </option>
               <option value="LEADER">
-                Quản đốc sản xuất (Điều phối Kanban xưởng)
+                Quản đốc sản xuất (Điều phối lô sản xuất & công đoạn)
               </option>
               <option value="QC">
                 Nhân viên QC (Kiểm soát chất lượng tại trạm)

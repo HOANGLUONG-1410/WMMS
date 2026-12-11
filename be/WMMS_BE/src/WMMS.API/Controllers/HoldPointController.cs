@@ -1,7 +1,7 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using WMMS.Application.Common.Models;
-using WMMS.Application.DTOs.KanbanQc;
+using WMMS.Application.DTOs.ProductionQc;
 using WMMS.Application.Interfaces.Services;
 using WMMS.Domain.Constants;
 

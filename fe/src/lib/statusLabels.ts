@@ -117,6 +117,20 @@ const AUDIT_ACTION: Record<string, string> = {
   INVENTORY_AUTO_ALLOCATED: "Tự động phân bổ tồn kho",
   INVENTORY_REALLOCATED_BY_ETD: "Phân bổ lại tồn kho theo ngày giao",
   INVENTORY_ALLOCATION_RELEASED: "Giải phóng giữ chỗ tồn kho",
+  PRODUCTION_ORDER_RELEASED: "Phát hành lệnh sản xuất",
+  PRODUCTION_BATCH_GENERATED: "Tách lô sản xuất",
+  BATCH_GOODS_ISSUED_UNLOCKED: "Mở khóa lô sau xuất kho vật tư",
+  BATCH_STEP_UPDATED: "Cập nhật công đoạn sản xuất",
+  BATCH_STAGE_ADVANCED: "Chuyển công đoạn sản xuất",
+  QC_INSPECTION_RECORDED: "Ghi nhận nghiệm thu KCS",
+  REWORK_SUB_BATCH_SPAWNED: "Tách lô phụ xử lý lỗi (3%)",
+  HOLD_POINT_BLOCKED: "Khóa lô tại chốt kiểm soát Hold Point",
+  HOLD_POINT_OVERDRIVE_REQUESTED: "Gửi yêu cầu chạy trước (Overdrive)",
+  HOLD_POINT_OVERDRIVE_APPROVED: "Duyệt chạy trước (Overdrive)",
+  HOLD_POINT_OVERDRIVE_REJECTED: "Từ chối chạy trước (Overdrive)",
+  ORDER_ITEM_ADDED: "Thêm sản phẩm vào đơn hàng",
+  ORDER_ITEM_UPDATED: "Cập nhật sản phẩm đơn hàng",
+  ORDER_ITEM_REMOVED: "Xóa sản phẩm khỏi đơn hàng",
 };
 
 export const userStatusLabel = (code?: string | null) => pick(USER_STATUS, code, "Tạm khóa");

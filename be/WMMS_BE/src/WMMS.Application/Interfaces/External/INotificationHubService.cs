@@ -113,7 +113,7 @@ public interface INotificationHubService
         => Task.CompletedTask;
 
     /// <summary>
-    /// Bước 7A (Leader -> QC): Phát thông báo khi Tổ trưởng phát hành Lệnh sản xuất &amp; Tách lô Kanban (SC-19, UC-62).
+    /// Bước 7A (Leader -> QC): Phát thông báo khi Tổ trưởng phát hành Lệnh sản xuất &amp; Tách lô sản xuất (SC-19, UC-62).
     /// </summary>
     Task NotifyProductionOrderReleasedAsync(
         long orderItemId,

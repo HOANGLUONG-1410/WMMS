@@ -3,7 +3,7 @@ using WMMS.Domain.Common;
 using WMMS.Domain.Entities.CatalogBom;
 using WMMS.Domain.Entities.Identity;
 using WMMS.Domain.Entities.InventoryPr;
-using WMMS.Domain.Entities.KanbanQc;
+using WMMS.Domain.Entities.ProductionQc;
 using WMMS.Domain.Entities.Orders;
 using WMMS.Domain.Entities.System;
 using WMMS.Domain.Entities.WarehousePo;
@@ -51,7 +51,7 @@ public class WmmsDbContext : DbContext
     public DbSet<GoodsReceipt> GoodsReceipts => Set<GoodsReceipt>();
     public DbSet<InventoryTransaction> InventoryTransactions => Set<InventoryTransaction>();
 
-    // Kanban & QC
+    // Production Execution & QC
     public DbSet<ProductionBatch> ProductionBatches => Set<ProductionBatch>();
     public DbSet<BatchRoutingStep> BatchRoutingSteps => Set<BatchRoutingStep>();
     public DbSet<QcInspection> QcInspections => Set<QcInspection>();

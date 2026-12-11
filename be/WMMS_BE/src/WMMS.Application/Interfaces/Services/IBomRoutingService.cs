@@ -1,5 +1,5 @@
 using WMMS.Application.DTOs.BomRouting;
-using WMMS.Application.DTOs.KanbanQc;
+using WMMS.Application.DTOs.ProductionQc;
 
 namespace WMMS.Application.Interfaces.Services;
 

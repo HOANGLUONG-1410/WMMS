@@ -1,6 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using WMMS.Application.DTOs.KanbanQc;
+using WMMS.Application.DTOs.ProductionQc;
 using WMMS.Application.Interfaces.External;
 using WMMS.Application.Interfaces.Repositories;
 using WMMS.Application.Interfaces.Services;
@@ -8,23 +8,23 @@ using WMMS.Domain.Constants;
 using WMMS.Domain.Entities.CatalogBom;
 using WMMS.Domain.Entities.Identity;
 using WMMS.Domain.Entities.InventoryPr;
-using WMMS.Domain.Entities.KanbanQc;
+using WMMS.Domain.Entities.ProductionQc;
 using WMMS.Domain.Entities.Orders;
 using WMMS.Domain.Enums;
 using WMMS.Domain.Exceptions;
 
-namespace WMMS.Application.Services.KanbanQc;
+namespace WMMS.Application.Services.ProductionQc;
 
 /// <summary>
-/// Triển khai Dịch vụ Điều độ &amp; Phát hành Lệnh sản xuất, Tách lô thông minh &amp; Cưỡng chế Kanban tuần tự (Phân hệ 8 - SC-18, SC-19, SC-20, UC-62..UC-64).
+/// Triển khai Dịch vụ Điều độ &amp; Phát hành Lệnh sản xuất, Tách lô thông minh &amp; Cưỡng chế công đoạn tuần tự (Phân hệ 8 - SC-18, SC-19, SC-20, UC-62..UC-64).
 /// <para>
 /// <b>CÁC TRỤ CỘT NGHIỆP VỤ CỐT LÕI (CORE BUSINESS RULES):</b>
 /// <list type="bullet">
 ///   <item>
-///     <term>1. Bảng điều độ Kanban kiểu Jira (Jira-style Kanban Board):</term>
+///     <term>1. Quy trình điều độ lô sản xuất tuần tự (Sequential Stage-Gate):</term>
 ///     <description>
 ///       - Cột (Columns): Đại diện cho các công đoạn sản xuất tuần tự (Routing Stages: 1. Pha phôi -&gt; 2. Cắt định hình -&gt; 3. Bào/Chà nhám -&gt; 4. CNC Tenoning -&gt; 5. Lắp ráp ép vam -&gt; 6. Sơn PU -&gt; 7. Đóng thùng KCS).<br/>
-///       - Thẻ (Cards): Đại diện cho các Lô sản xuất (Kanban Lots: <c>LOT-POxxx-01-01</c>).<br/>
+///       - Thẻ (Cards): Đại diện cho các Lô sản xuất (Lô sản xuất: <c>LOT-POxxx-01-01</c>).<br/>
 ///       - Phân quyền Multi-role: Thủ kho (xuất NVL), Tổ trưởng (điều độ/Overdrive), KCS (kiểm định 100%), Chủ xưởng (phê duyệt Overdrive).
 ///     </description>
 ///   </item>
@@ -95,11 +95,11 @@ public class ProductionOrderService : IProductionOrderService
 
     // =========================================================================
     // [SC-19 CORE]: PHÂN ĐOẠN 1 - THUẬT TOÁN TÁCH LÔ & PHÁT HÀNH LỆNH SẢN XUẤT (UC-62, BR-005)
-    // Tách đơn hàng thành các thẻ Kanban Lots theo công suất trạm máy hoặc số lượng tùy chỉnh.
+    // Tách đơn hàng thành các thẻ Lô sản xuất theo công suất trạm máy hoặc số lượng tùy chỉnh.
     // Kiểm tra chốt chặn 100% vật tư đầu vào (BR-008) hoặc kích hoạt cơ chế chạy trước Overdrive (QT-06, KBN02).
     // =========================================================================
     /// <summary>
-    /// Phát hành Lệnh sản xuất &amp; Tách lô thông minh thành các thẻ Kanban Lots (SC-19, UC-62).
+    /// Phát hành Lệnh sản xuất &amp; Tách lô thông minh thành các thẻ Lô sản xuất (SC-19, UC-62).
     /// <para>
     /// <b>CÁC BƯỚC THỰC THI CHÍNH:</b>
     /// <list type="number">
@@ -109,7 +109,7 @@ public class ProductionOrderService : IProductionOrderService
     ///   <item><b>Bước 3:</b> Thuật toán tách lô thông minh theo công suất trạm máy: <c>N = ceil(Q / StationCapacity)</c> hoặc mảng tùy chỉnh.</item>
     ///   <item><b>Bước 4:</b> Trích xuất quy trình công nghệ (Routing) &amp; Xác định điểm dừng kỹ thuật Hold Point (mặc định Trạm 5 - Lắp ráp).</item>
     ///   <item><b>Bước 5:</b> Đánh giá chốt chặn 100% NVL đầu vào (BR-008) hoặc cơ chế chạy trước Overdrive (QT-06, KBN02).</item>
-    ///   <item><b>Bước 6:</b> Mở giao dịch ACID: Sinh các thẻ Kanban Lots (<c>LOT-POxxx-01-01</c>) kèm các công đoạn Routing Steps.</item>
+    ///   <item><b>Bước 6:</b> Mở giao dịch ACID: Sinh các thẻ Lô sản xuất (<c>LOT-POxxx-01-01</c>) kèm các công đoạn Routing Steps.</item>
     ///   <item><b>Bước 7:</b> Chuyển trạng thái OrderItem và CustomerOrder sang IN_PRODUCTION / IN_PROD.</item>
     ///   <item><b>Bước 8:</b> Lưu vết kiểm toán bất biến GBR-05 vào bảng audit_logs.</item>
     ///   <item><b>Bước 9:</b> Phát sự kiện Real-time qua SignalR Hub tới toàn bộ màn hình phân xưởng.</item>
@@ -119,7 +119,7 @@ public class ProductionOrderService : IProductionOrderService
     /// <param name="request">DTO chứa OrderItemId, MaxBatchSize (công suất trạm), CustomBatchSplits, AllowOverdrive, Justification.</param>
     /// <param name="currentUserId">ID người dùng đang thực hiện (Quản đốc / Quản trị viên).</param>
     /// <param name="cancellationToken">Token hủy tác vụ bất đồng bộ.</param>
-    /// <returns>DTO tổng hợp lệnh sản xuất kèm danh sách chi tiết các thẻ lô Kanban.</returns>
+    /// <returns>DTO tổng hợp lệnh sản xuất kèm danh sách chi tiết các Lô sản xuất.</returns>
     public async Task<ProductionOrderSummaryDto> GenerateProductionOrderAndSplitLotsAsync(
         GenerateBatchesRequestDto request,
         long currentUserId,
@@ -298,7 +298,7 @@ public class ProductionOrderService : IProductionOrderService
             initialBatchStatus = BatchStatusEnum.LOCKED;
         }
 
-        // [SC-19 CORE]: Bước 6 - Giao dịch nguyên tử (ACID Transaction) sinh các thẻ Kanban Lot & Danh sách công đoạn Routing Steps
+        // [SC-19 CORE]: Bước 6 - Giao dịch nguyên tử (ACID Transaction) sinh các thẻ Lô sản xuất & Danh sách công đoạn Routing Steps
         await _unitOfWork.BeginTransactionAsync();
         try
         {
@@ -617,14 +617,14 @@ public class ProductionOrderService : IProductionOrderService
     }
 
     // =========================================================================
-    // [SC-19 CORE & QT-05]: PHÂN ĐOẠN 2 - CƯỠNG CHẾ TUẦN TỰ (S -> S+1) & 100% QC PASS TRÊN KANBAN
+    // [SC-19 CORE & QT-05]: PHÂN ĐOẠN 2 - CƯỠNG CHẾ TUẦN TỰ (S -> S+1) & 100% QC PASS theo lộ trình công đoạn
     // Cưỡng chế quy tắc:
     // 1. Công đoạn hiện tại phải đạt 100% sản phẩm Pass (PassedQty >= BatchQty hoặc StepStatus == PASSED).
     // 2. Chuyển tuần tự State Machine: Target = Current + 1; cấm nhảy cóc và cấm lùi bước.
     // 3. Chốt chặn Hold Point Barrier: Lô Overdrive tiến tới Hold Point mà phụ kiện chưa xuất kho sẽ bị KHÓA CỨNG (HOLD_POINT_BLOCKED).
     // =========================================================================
     /// <summary>
-    /// Cưỡng chế tuần tự di chuyển thẻ công đoạn trên Bảng Kanban (Sequential State Machine - S -&gt; S+1) (SC-19, QT-05).
+    /// Cưỡng chế tuần tự di chuyển thẻ công đoạn theo lộ trình công đoạn (Sequential State Machine - S -&gt; S+1) (SC-19, QT-05).
     /// <para>
     /// <b>CÁC ĐIỀU KIỆN RÀNG BUỘC NGHIỆP VỤ (BUSINESS RULES):</b>
     /// <list type="bullet">
@@ -745,7 +745,7 @@ public class ProductionOrderService : IProductionOrderService
             await _bomRepository.AddAuditLogAsync(new AuditLog
             {
                 UserId = currentUserId,
-                ActionType = AuditActionConstants.KanbanStepUpdated,
+                ActionType = AuditActionConstants.BatchStepUpdated,
                 EntityName = "ProductionBatch",
                 EntityId = batch.BatchCode,
                 BeforeState = $"Stage_{currentSeq}",
@@ -1104,7 +1104,7 @@ public class ProductionOrderService : IProductionOrderService
                     await _bomRepository.AddAuditLogAsync(new AuditLog
                     {
                         UserId = currentUserId,
-                        ActionType = AuditActionConstants.KanbanSubBatchSpawned,
+                        ActionType = AuditActionConstants.ReworkSubBatchSpawned,
                         EntityName = "ProductionBatch",
                         EntityId = subBatch.BatchCode,
                         BeforeState = $"MainCard_{batch.BatchCode}_Qty_{request.InspectedQty}",
@@ -1752,7 +1752,7 @@ public class ProductionOrderService : IProductionOrderService
             await _bomRepository.AddAuditLogAsync(new AuditLog
             {
                 UserId = currentUserId,
-                ActionType = AuditActionConstants.KanbanGoodsIssuedUnlocked,
+                ActionType = AuditActionConstants.BatchGoodsIssuedUnlocked,
                 EntityName = "ProductionBatch",
                 EntityId = batch.BatchCode,
                 BeforeState = previousStatus.ToString(),

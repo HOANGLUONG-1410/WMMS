@@ -4,7 +4,7 @@ namespace WMMS.Application.Interfaces.Services;
 
 /// <summary>
 /// Giao diện dịch vụ Quản lý Tiến độ Đơn hàng &amp; Tính toán Tỷ lệ Hoàn thành Tự động (Order Progress Tracking Engine - UC-64).
-/// Tổng hợp tiến độ thực tế từ các thẻ/lô Kanban (`MAIN_CARD`, `REWORK_SUB_CARD`, `REPLENISH_LOT`) lên cấp `OrderItem` và `CustomerOrder`.
+/// Tổng hợp tiến độ thực tế từ các Lô sản xuất (`MAIN_CARD`, `REWORK_SUB_CARD`, `REPLENISH_LOT`) lên cấp `OrderItem` và `CustomerOrder`.
 /// </summary>
 public interface IOrderProgressService
 {

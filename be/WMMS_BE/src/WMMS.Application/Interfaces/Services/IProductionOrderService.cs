@@ -1,4 +1,4 @@
-using WMMS.Application.DTOs.KanbanQc;
+using WMMS.Application.DTOs.ProductionQc;
 
 namespace WMMS.Application.Interfaces.Services;
 
@@ -17,21 +17,21 @@ public interface IProductionOrderService
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Lấy danh sách thẻ lô sản xuất Kanban theo mã OrderItemId.
+    /// Lấy danh sách Lô sản xuất theo mã OrderItemId.
     /// </summary>
     Task<List<ProductionBatchDto>> GetBatchesByOrderItemIdAsync(
         long orderItemId,
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Lấy danh sách thẻ lô sản xuất Kanban theo mã đơn hàng OrderId.
+    /// Lấy danh sách Lô sản xuất theo mã đơn hàng OrderId.
     /// </summary>
     Task<List<ProductionBatchDto>> GetBatchesByOrderIdAsync(
         long orderId,
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Lấy danh sách thẻ lô sản xuất Kanban theo mã Không gian đơn hàng (Order Space Key).
+    /// Lấy danh sách Lô sản xuất theo mã Không gian đơn hàng (Order Space Key).
     /// </summary>
     Task<List<ProductionBatchDto>> GetBatchesBySpaceKeyAsync(
         string spaceKey,
@@ -55,7 +55,7 @@ public interface IProductionOrderService
     List<StandardQualityGateDto> GetStandardQualityGates();
 
     /// <summary>
-    /// SC-19 &amp; QT-05: Cưỡng chế tuần tự di chuyển thẻ công đoạn trên Kanban (S -> S + 1).
+    /// SC-19 &amp; QT-05: Cưỡng chế tuần tự di chuyển thẻ công đoạn theo lộ trình công đoạn (S -> S + 1).
     /// Bắt buộc điều kiện PassedQty == BatchQty tại công đoạn hiện tại (100% QC Pass - BR-008) mới cho phép chuyển bước.
     /// Tự động kích hoạt khóa chốt chặn kỹ thuật (Hold Point Lock Engine) nếu là lô Overdrive chưa xuất phụ kiện.
     /// </summary>

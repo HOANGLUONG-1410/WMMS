@@ -3,14 +3,14 @@ using FluentValidation;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using WMMS.Application.Common.Models;
-using WMMS.Application.DTOs.KanbanQc;
+using WMMS.Application.DTOs.ProductionQc;
 using WMMS.Application.Interfaces.Services;
 using WMMS.Domain.Constants;
 
 namespace WMMS.API.Controllers;
 
 /// <summary>
-/// API Controller quản lý Điều độ, Phát hành Lệnh sản xuất, Tách lô thông minh &amp; Cưỡng chế tuần tự Kanban (Phân hệ 8 - SC-18, SC-19, SC-20, UC-62..UC-64).
+/// API Controller quản lý Điều độ, Phát hành Lệnh sản xuất, Tách lô thông minh &amp; Cưỡng chế tuần tự sản xuất (Phân hệ 8 - SC-18, SC-19, SC-20, UC-62..UC-64).
 /// </summary>
 [ApiController]
 [Route("api/v1/production-orders")]
@@ -65,7 +65,7 @@ public class ProductionOrderController : ControllerBase
     /// </list>
     /// </remarks>
     /// <param name="request">DTO chứa OrderItemId, MaxBatchSize, CustomBatchSplits, AllowOverdrive, Justification.</param>
-    /// <response code="200">Phát hành lệnh sản xuất thành công, trả về danh sách các thẻ lô Kanban.</response>
+    /// <response code="200">Phát hành lệnh sản xuất thành công, trả về danh sách các Lô sản xuất.</response>
     /// <response code="400">Dữ liệu yêu cầu không hợp lệ hoặc vi phạm quy tắc chia lô / BOM chưa duyệt.</response>
     /// <response code="404">Không tìm thấy dòng sản phẩm đơn hàng.</response>
     [HttpPost("generate-batches")]
@@ -90,7 +90,7 @@ public class ProductionOrderController : ControllerBase
     }
 
     /// <summary>
-    /// SC-19 &amp; QT-05: Cưỡng chế tuần tự di chuyển thẻ công đoạn trên Kanban (S -> S + 1).
+    /// SC-19 &amp; QT-05: Cưỡng chế tuần tự di chuyển thẻ công đoạn theo lộ trình công đoạn (S -> S + 1).
     /// Bắt buộc điều kiện PassedQty == BatchQty tại công đoạn hiện tại (100% QC Pass - BR-008) mới cho phép chuyển bước.
     /// Tự động kích hoạt khóa chốt chặn kỹ thuật (Hold Point Lock Engine) nếu là lô Overdrive chưa xuất phụ kiện.
     /// </summary>
@@ -270,7 +270,7 @@ public class ProductionOrderController : ControllerBase
     }
 
     /// <summary>
-    /// Lấy danh sách thẻ lô Kanban theo dòng sản phẩm đơn hàng (OrderItemId).
+    /// Lấy danh sách Lô sản xuất theo dòng sản phẩm đơn hàng (OrderItemId).
     /// </summary>
     [HttpGet("order-item/{orderItemId:long}")]
     public async Task<ActionResult<ApiResponse<List<ProductionBatchDto>>>> GetBatchesByOrderItem(long orderItemId)
@@ -280,7 +280,7 @@ public class ProductionOrderController : ControllerBase
     }
 
     /// <summary>
-    /// Lấy danh sách thẻ lô Kanban của toàn bộ đơn hàng (OrderId).
+    /// Lấy danh sách Lô sản xuất của toàn bộ đơn hàng (OrderId).
     /// </summary>
     [HttpGet("order/{orderId:long}")]
     public async Task<ActionResult<ApiResponse<List<ProductionBatchDto>>>> GetBatchesByOrder(long orderId)
@@ -290,7 +290,7 @@ public class ProductionOrderController : ControllerBase
     }
 
     /// <summary>
-    /// Lấy danh sách thẻ lô Kanban theo Không gian đơn hàng (Order Space Key - ví dụ: SPACE-PO-110205).
+    /// Lấy danh sách Lô sản xuất theo Không gian đơn hàng (Order Space Key - ví dụ: SPACE-PO-110205).
     /// </summary>
     [HttpGet("space/{spaceKey}")]
     public async Task<ActionResult<ApiResponse<List<ProductionBatchDto>>>> GetBatchesBySpace(string spaceKey)
@@ -339,7 +339,7 @@ public class ProductionOrderController : ControllerBase
     /// </summary>
     /// <param name="request">DTO chứa OrderItemId, ReplenishQty, Reason.</param>
     /// <param name="cancellationToken">Token hủy tác vụ bất đồng bộ.</param>
-    /// <returns>Thông tin Lô sản xuất bù kèm tiến trình 7 công đoạn trên Bảng Kanban.</returns>
+    /// <returns>Thông tin Lô sản xuất bù kèm tiến trình 7 công đoạn theo lộ trình công đoạn.</returns>
     [HttpPost("batches/issue-replenish-lot")]
     [Authorize(Roles = $"{RoleConstants.Owner},{RoleConstants.Leader},{RoleConstants.Planner}")]
     [ProducesResponseType(typeof(ApiResponse<ProductionBatchDto>), StatusCodes.Status200OK)]

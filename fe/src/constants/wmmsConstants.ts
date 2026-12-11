@@ -57,7 +57,7 @@ export const ROLE_CONFIG = {
     roleTitle: 'Quản đốc sản xuất',
     badgeClass: 'bg-orange-700 text-white',
     pillClass: 'bg-orange-100 text-orange-800 border-orange-200',
-    operationalScope: 'Điều phối Kanban xưởng, yêu cầu vượt chốt (Overdriver)',
+    operationalScope: 'Điều phối Lô sản xuất & Công đoạn, yêu cầu vượt chốt (Overdriver)',
     defaultUser: { fullName: 'Pham Van Tien', initials: 'PT', email: 'leader@nguyenkhoa.vn' }
   },
   QC: {
@@ -150,7 +150,7 @@ export const ROLE_PERMISSION_MATRIX_ROWS = [
     warehouse: { label: 'NO', type: 'no' }
   },
   {
-    functionalDomain: 'Điều phối Kanban',
+    functionalDomain: 'Điều phối Sản xuất',
     actionScope: 'Chuyển lô giữa các trạm',
     workshopOwner: { label: 'MONITOR', type: 'monitor' },
     productionLeader: { label: 'ĐẦY ĐỦ (KIỂM ĐỊNH TOÀN BỘ)', type: 'full' },

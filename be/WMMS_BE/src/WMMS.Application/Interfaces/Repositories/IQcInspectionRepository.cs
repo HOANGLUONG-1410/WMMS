@@ -1,4 +1,4 @@
-using WMMS.Domain.Entities.KanbanQc;
+using WMMS.Domain.Entities.ProductionQc;
 
 namespace WMMS.Application.Interfaces.Repositories;
 

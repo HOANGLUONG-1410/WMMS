@@ -162,7 +162,7 @@ export default function AnalyticsReportsPage() {
           >
             {exportingKey === "workshop-dispatch-history-excel"
               ? "Đang xuất..."
-              : "Xuất Điều độ Kanban (.xlsx)"}
+              : "Xuất Lịch sử Điều độ SX (.xlsx)"}
           </button>
           {canExportComprehensive && (
             <button

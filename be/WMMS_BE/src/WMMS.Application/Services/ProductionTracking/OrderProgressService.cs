@@ -12,7 +12,7 @@ namespace WMMS.Application.Services.ProductionTracking;
 
 /// <summary>
 /// Dịch vụ Quản lý Tiến độ Đơn hàng &amp; Tính toán Tỷ lệ Hoàn thành Tự động (Order Progress Tracking Engine - UC-64).
-/// Tổng hợp tiến độ sản xuất thực tế từ các thẻ/lô Kanban (`MAIN_CARD`, `REWORK_SUB_CARD`, `REPLENISH_LOT`)
+/// Tổng hợp tiến độ sản xuất thực tế từ các Lô sản xuất (`MAIN_CARD`, `REWORK_SUB_CARD`, `REPLENISH_LOT`)
 /// lên cấp dòng sản phẩm (`OrderItem`) và đơn hàng bán (`CustomerOrder`), đồng thời cảnh báo rủi ro trễ hạn giao hàng ETD.
 /// </summary>
 public class OrderProgressService : IOrderProgressService

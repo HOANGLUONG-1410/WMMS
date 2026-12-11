@@ -1,7 +1,7 @@
 using FluentValidation;
-using WMMS.Application.DTOs.KanbanQc;
+using WMMS.Application.DTOs.ProductionQc;
 
-namespace WMMS.Application.Validators.KanbanQc;
+namespace WMMS.Application.Validators.ProductionQc;
 
 /// <summary>
 /// Validator cho DTO Yêu cầu Ghi đè điểm dừng Hold Point do Tổ trưởng SX gửi lên (SC-20, KBN02).

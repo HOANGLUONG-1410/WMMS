@@ -14,7 +14,7 @@
     <Folder Include="Entities\CatalogBom\" />
     <Folder Include="Entities\InventoryPr\" />
     <Folder Include="Entities\WarehousePo\" />
-    <Folder Include="Entities\KanbanQc\" />
+    <Folder Include="Entities\ProductionQc\" />
     <Folder Include="Entities\System\" />
     <Folder Include="Enums\" />
     <Folder Include="Constants\" />

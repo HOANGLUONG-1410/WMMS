@@ -12,7 +12,7 @@ namespace WMMS.Infrastructure.Excel;
 /// - Chức năng (4 chế độ xuất tệp <c>.xlsx</c>):
 ///   1. <see cref="ExportProductionStatisticsExcel"/>: 2 Sheets (<c>1_TongKetTienDoDonHang</c>, <c>2_DoiChieuHaoHutBOM</c>) — Thống kê KPI sản xuất, tiến độ từng PO/SKU và đối chiếu hao hụt thực tế so với định mức BOM.
 ///   2. <see cref="ExportQualityInspectionSheetExcel"/>: 2 Sheets (<c>1_PhieuKiemDinhCongDoan</c>, <c>2_NhatKyLoi_PhanTichTram</c>) — Phiếu kiểm định KCS từng công đoạn, phân tích lỗi theo Trạm máy, theo Loại gỗ (<c>DefectsByWoodType</c>) và nhật ký lỗi chi tiết.
-///   3. <see cref="ExportWorkshopDispatchHistoryExcel"/>: 2 Sheets (<c>1_LichSuDieuDoKanban</c>, <c>2_NhatKyPhaKhoaHoldPoint</c>) — Lộ trình thẻ lô Kanban (Main/Rework/Replenish) và thống kê tần suất phá khóa Overdriver theo Người duyệt, Trạm dừng &amp; Nhật ký chi tiết.
+///   3. <see cref="ExportWorkshopDispatchHistoryExcel"/>: 2 Sheets (<c>1_LichSuDieuDoSanXuat</c>, <c>2_NhatKyPhaKhoaHoldPoint</c>) — Lộ trình lô sản xuất (Main/Rework/Replenish) và thống kê tần suất phá khóa Overdriver theo Người duyệt, Trạm dừng &amp; Nhật ký chi tiết.
 ///   4. <see cref="ExportComprehensiveWorkshopWorkbookExcel"/>: Sổ tay Nghiệm thu Tổng hợp Toàn Xưởng gồm trọn bộ 6 Sheets trên trong một tệp <c>.xlsx</c> duy nhất.
 /// - Móc nối: Được gọi trực tiếp bởi <c>ProductionDashboardService</c> thông qua interface <see cref="IProductionReportExcelExporter"/> và trả mảng byte <c>.xlsx</c> về <c>ProductionDashboardController</c>.
 /// </para>
@@ -69,13 +69,13 @@ public class ProductionReportExcelExporter : IProductionReportExcelExporter
         ExcelPackage.LicenseContext = LicenseContext.NonCommercial;
         using var package = new ExcelPackage();
 
-        BuildWorkshopDispatchKanbanSheet(package, "1_LichSuDieuDoKanban", dispatchRows);
+        BuildWorkshopDispatchHistorySheet(package, "1_LichSuDieuDoSanXuat", dispatchRows);
         BuildOverdriveHistoryAndAnalyticsSheet(package, "2_NhatKyPhaKhoaHoldPoint", overdriveAnalytics);
 
         return new ExcelExportFileDto
         {
             FileContents = package.GetAsByteArray(),
-            FileName = $"WMMS_LichSu_DieuDo_Kanban_Overdriver_{DateTime.UtcNow:yyyyMMdd_HHmm}.xlsx",
+            FileName = $"WMMS_LichSu_DieuDo_SanXuat_Overdriver_{DateTime.UtcNow:yyyyMMdd_HHmm}.xlsx",
             ContentType = ExcelContentType
         };
     }
@@ -98,7 +98,7 @@ public class ProductionReportExcelExporter : IProductionReportExcelExporter
         BuildScrapVarianceSheet(package, "2_DoiChieuHaoHutBOM", scrapVarianceReport);
         BuildQcInspectionStageSheet(package, "3_PhieuKiemDinhCongDoan", inspectionRows, defectAnalytics);
         BuildDefectLogAndStationAnalyticsSheet(package, "4_NhatKyLoi_PhanTichTram", defectRows, defectAnalytics);
-        BuildWorkshopDispatchKanbanSheet(package, "5_LichSuDieuDoKanban", dispatchRows);
+        BuildWorkshopDispatchHistorySheet(package, "5_LichSuDieuDoSanXuat", dispatchRows);
         BuildOverdriveHistoryAndAnalyticsSheet(package, "6_NhatKyPhaKhoaHoldPoint", overdriveAnalytics);
 
         return new ExcelExportFileDto
@@ -126,7 +126,7 @@ public class ProductionReportExcelExporter : IProductionReportExcelExporter
         var kpiHeaders = new[]
         {
             "Đơn đang chạy", "Đơn hoàn tất", "Đơn trễ ETD", "Đơn sắp tới ETD",
-            "Tổng số lô Kanban", "Lô đang chạy", "Lô hoàn tất (DONE)", "Lô khóa Hold Point",
+            "Tổng số lô sản xuất", "Lô đang chạy", "Lô hoàn tất (DONE)", "Lô khóa Hold Point",
             "Thẻ phụ 3% Rework/Bù", "Tỷ lệ đạt chuẩn (%)", "Tỷ lệ lỗi (%)", "Số trạm có WIP"
         };
         var kpiValues = new object[]
@@ -280,7 +280,7 @@ public class ProductionReportExcelExporter : IProductionReportExcelExporter
 
         string[] headers =
         {
-            "Mã KCS", "Mã Lô Kanban", "Loại Thẻ", "Mã PO#", "Mã SKU",
+            "Mã KCS", "Mã Lô Sản Xuất", "Loại Lô", "Mã PO#", "Mã SKU",
             "Tên Sản phẩm", "Loại Gỗ", "Thứ tự Trạm", "Tên Công đoạn / Trạm máy",
             "Hold Point", "SL Kiểm định", "SL Đạt (Pass)", "SL Lỗi (Fail)",
             "Kết quả & Người nghiệm thu"
@@ -461,7 +461,7 @@ public class ProductionReportExcelExporter : IProductionReportExcelExporter
         AutoFitColumnsSafe(ws, detailHeaders.Length);
     }
 
-    private static void BuildWorkshopDispatchKanbanSheet(
+    private static void BuildWorkshopDispatchHistorySheet(
         ExcelPackage package,
         string sheetName,
         IReadOnlyList<WorkshopDispatchExportRowDto> dispatchRows)
@@ -469,15 +469,15 @@ public class ProductionReportExcelExporter : IProductionReportExcelExporter
         var ws = package.Workbook.Worksheets.Add(sheetName);
         WriteBannerTitle(
             ws,
-            "LỊCH SỬ ĐIỀU ĐỘ PHÂN XƯỞNG & LỘ TRÌNH THẺ LÔ SẢN XUẤT KANBAN",
-            $"Tổng số thẻ lô Kanban (Thẻ chính + Thẻ nhánh 3%): {dispatchRows.Count} thẻ | Kết xuất lúc: {DateTime.UtcNow:dd/MM/yyyy HH:mm} UTC",
+            "LỊCH SỬ ĐIỀU ĐỘ PHÂN XƯỞNG & LỘ TRÌNH LÔ SẢN XUẤT",
+            $"Tổng số lô sản xuất (Lô chính + Lô nhánh 3%): {dispatchRows.Count} lô | Kết xuất lúc: {DateTime.UtcNow:dd/MM/yyyy HH:mm} UTC",
             14);
 
         string[] headers =
         {
-            "Mã Batch ID", "Mã Thẻ Lô Kanban", "Loại Thẻ", "Thẻ Chính Cha", "Mã PO#",
+            "Mã Batch ID", "Mã Lô Sản Xuất", "Loại Lô", "Lô Chính Cha", "Mã PO#",
             "Khách hàng", "Ngày ETD", "Mã SKU & Sản phẩm", "SL Ban đầu",
-            "SL Hiện tại", "Công đoạn Hiện tại", "Trạng thái Thẻ", "Chế độ Overdriver / Hold Point",
+            "SL Hiện tại", "Công đoạn Hiện tại", "Trạng thái Lô", "Chế độ Overdriver / Hold Point",
             "Tiến độ Lộ trình Công đoạn"
         };
         WriteHeaderRow(ws, 4, headers, Color.FromArgb(31, 78, 120));
@@ -485,7 +485,7 @@ public class ProductionReportExcelExporter : IProductionReportExcelExporter
         int row = 5;
         if (dispatchRows.Count == 0)
         {
-            WriteEmptyStateRow(ws, row, headers.Length, "(Không có thẻ lô Kanban nào khớp với bộ lọc hiện tại)");
+            WriteEmptyStateRow(ws, row, headers.Length, "(Không có lô sản xuất nào khớp với bộ lọc hiện tại)");
             row++;
         }
         else

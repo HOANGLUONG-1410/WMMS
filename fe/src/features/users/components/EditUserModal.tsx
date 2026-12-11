@@ -32,7 +32,7 @@ const ALL_ROLES = [
   {
     code: "LEADER",
     title: "Quản đốc sản xuất",
-    desc: "Điều phối Kanban xưởng, trạm máy & yêu cầu cấp phát",
+    desc: "Điều phối lô sản xuất, trạm máy & yêu cầu cấp phát",
     badgeClass: "bg-orange-50 text-orange-800 border-orange-200",
   },
   {

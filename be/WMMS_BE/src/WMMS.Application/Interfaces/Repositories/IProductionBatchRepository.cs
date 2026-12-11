@@ -1,11 +1,11 @@
-using WMMS.Domain.Entities.KanbanQc;
+using WMMS.Domain.Entities.ProductionQc;
 using WMMS.Domain.Enums;
 
 namespace WMMS.Application.Interfaces.Repositories;
 
 /// <summary>
-/// Giao diện kho lưu trữ Thẻ Sản xuất Kanban (<c>production_batches</c>) và Công đoạn Thực thi (<c>batch_routing_steps</c>)
-/// phục vụ phân hệ Điều độ Sản xuất Kanban, Tách thẻ nhánh 97-3 (BR-PRD-01) và Khóa xuất kho (SC-18, SC-19).
+/// Giao diện kho lưu trữ Lô sản xuất (<c>production_batches</c>) và Công đoạn Thực thi (<c>batch_routing_steps</c>)
+/// phục vụ phân hệ Điều độ sản xuất, Tách thẻ nhánh 97-3 (BR-PRD-01) và Khóa xuất kho (SC-18, SC-19).
 /// </summary>
 public interface IProductionBatchRepository
 {

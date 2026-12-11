@@ -6,7 +6,7 @@ namespace WMMS.Application.Interfaces.External;
 /// Giao diện bộ xuất báo cáo Excel chuẩn xưởng gỗ (<c>.xlsx</c>) bằng thư viện EPPlus (Iteration 3):
 /// 1. Mẫu Báo cáo Thống kê Sản xuất &amp; Tổng kết Tiến độ Đơn hàng + Đối chiếu Hao hụt BOM.
 /// 2. Mẫu Phiếu Kiểm định Chất lượng KCS &amp; Bảng Nhật ký Kiểm định Từng Công đoạn phục vụ lưu trữ nghiệm thu.
-/// 3. Mẫu Lịch sử Điều độ Phân xưởng, Lộ trình Thẻ Lô Kanban &amp; Nhật ký Phá khóa Ngoại lệ Hold Point.
+/// 3. Mẫu Lịch sử Điều độ Phân xưởng, Lộ trình Lô sản xuất &amp; Nhật ký Phá khóa Ngoại lệ Hold Point.
 /// 4. Sổ tay Nghiệm thu Tổng hợp Toàn Xưởng (All-in-One Workbook).
 /// </summary>
 public interface IProductionReportExcelExporter
@@ -28,14 +28,14 @@ public interface IProductionReportExcelExporter
         DefectAnalyticsReportDto defectAnalytics);
 
     /// <summary>
-    /// Xuất tệp Excel (.xlsx) Lịch sử Điều độ Phân xưởng, Lộ trình Thẻ Lô Kanban &amp; Thống kê Phá khóa Hold Point (Overdriver).
+    /// Xuất tệp Excel (.xlsx) Lịch sử Điều độ Phân xưởng, Lộ trình Lô sản xuất &amp; Thống kê Phá khóa Hold Point (Overdriver).
     /// </summary>
     ExcelExportFileDto ExportWorkshopDispatchHistoryExcel(
         IReadOnlyList<WorkshopDispatchExportRowDto> dispatchRows,
         OverdriveAnalyticsReportDto overdriveAnalytics);
 
     /// <summary>
-    /// Xuất Sổ tay Nghiệm thu Tổng hợp Toàn Xưởng (.xlsx) bao gồm tất cả các sheet: Tiến độ Đơn hàng, Đối chiếu Hao hụt, Phiếu Kiểm định KCS, Phân tích Lỗi, Lịch sử Điều độ Kanban &amp; Nhật ký Overdriver.
+    /// Xuất Sổ tay Nghiệm thu Tổng hợp Toàn Xưởng (.xlsx) bao gồm tất cả các sheet: Tiến độ Đơn hàng, Đối chiếu Hao hụt, Phiếu Kiểm định KCS, Phân tích Lỗi, Lịch sử điều độ sản xuất &amp; Nhật ký Overdriver.
     /// </summary>
     ExcelExportFileDto ExportComprehensiveWorkshopWorkbookExcel(
         ProductionOverviewDashboardDto overview,

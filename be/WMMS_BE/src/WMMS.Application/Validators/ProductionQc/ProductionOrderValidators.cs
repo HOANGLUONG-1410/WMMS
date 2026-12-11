@@ -1,7 +1,7 @@
 using FluentValidation;
-using WMMS.Application.DTOs.KanbanQc;
+using WMMS.Application.DTOs.ProductionQc;
 
-namespace WMMS.Application.Validators.KanbanQc;
+namespace WMMS.Application.Validators.ProductionQc;
 
 /// <summary>
 /// Bộ kiểm tra hợp lệ dữ liệu cho yêu cầu chia lô và phát hành lệnh sản xuất (SC-19, UC-62).

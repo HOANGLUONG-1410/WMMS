@@ -1,6 +1,6 @@
 using WMMS.Application.Common.Helpers;
 
-namespace WMMS.Application.DTOs.KanbanQc;
+namespace WMMS.Application.DTOs.ProductionQc;
 
 /// <summary>
 /// DTO Yêu cầu chia lô sản xuất thông minh và phát hành lệnh sản xuất (SC-19, UC-62).
@@ -34,7 +34,7 @@ public class GenerateBatchesRequestDto
 }
 
 /// <summary>
-/// DTO Kết quả phát hành Lệnh sản xuất tổng hợp kèm danh sách thẻ Lô Kanban (SC-19).
+/// DTO Kết quả phát hành Lệnh sản xuất tổng hợp kèm danh sách Lô sản xuất (SC-19).
 /// </summary>
 public class ProductionOrderSummaryDto
 {
@@ -56,7 +56,7 @@ public class ProductionOrderSummaryDto
 }
 
 /// <summary>
-/// DTO Thẻ Lô Sản xuất Kanban trên bảng điều độ phân xưởng (Jira-style Kanban Card - QT-05, Table 1.22).
+/// DTO Lô sản xuất trên bảng điều độ phân xưởng (QT-05, Table 1.22).
 /// </summary>
 public class ProductionBatchDto
 {
@@ -130,7 +130,7 @@ public class StandardQualityGateDto
 }
 
 /// <summary>
-/// DTO Yêu cầu chuyển bước công đoạn tuần tự trên bảng Kanban (SC-19, QT-05).
+/// DTO Yêu cầu chuyển bước công đoạn tuần tự theo lộ trình công đoạn (SC-19, QT-05).
 /// </summary>
 public class AdvanceStepRequestDto
 {

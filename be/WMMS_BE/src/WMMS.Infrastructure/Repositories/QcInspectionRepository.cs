@@ -1,6 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using WMMS.Application.Interfaces.Repositories;
-using WMMS.Domain.Entities.KanbanQc;
+using WMMS.Domain.Entities.ProductionQc;
 using WMMS.Infrastructure.Persistence;
 
 namespace WMMS.Infrastructure.Repositories;

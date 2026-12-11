@@ -1,5 +1,5 @@
 using WMMS.Application.Common.Models;
-using WMMS.Application.DTOs.KanbanQc;
+using WMMS.Application.DTOs.ProductionQc;
 
 namespace WMMS.Application.Interfaces.Services;
 
@@ -43,7 +43,7 @@ public interface IHoldPointService
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Tổ trưởng SX (LEADER) hoặc ADMIN kéo thẻ chuyển công đoạn tiếp theo (Advance Stage / Move Kanban Card).
+    /// Tổ trưởng SX (LEADER) hoặc ADMIN kéo thẻ chuyển công đoạn tiếp theo (Advance Stage / Advance Batch Stage).
     /// Kiểm soát chặn nghiêm ngặt: yêu cầu 100% QC Pass và chặn nếu gặp trạm Hold Point mà vật tư chưa xuất kho (KBN01, KBN02).
     /// </summary>
     Task<AdvanceStageResultDto> AdvanceStageAsync(

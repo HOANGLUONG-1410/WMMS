@@ -1,18 +1,18 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using WMMS.Application.Common.Models;
-using WMMS.Application.DTOs.KanbanQc;
+using WMMS.Application.DTOs.ProductionQc;
 using WMMS.Application.Interfaces.External;
 using WMMS.Application.Interfaces.Services;
-using WMMS.Application.Validators.KanbanQc;
+using WMMS.Application.Validators.ProductionQc;
 using WMMS.Domain.Constants;
 using WMMS.Domain.Entities.Identity;
-using WMMS.Domain.Entities.KanbanQc;
+using WMMS.Domain.Entities.ProductionQc;
 using WMMS.Domain.Enums;
 using WMMS.Domain.Exceptions;
 using WMMS.Infrastructure.Persistence;
 
-namespace WMMS.Infrastructure.Services.KanbanQc;
+namespace WMMS.Infrastructure.Services.ProductionQc;
 
 /// <summary>
 /// [Dev-Iter 2] Thực thi dịch vụ kiểm soát Điểm dừng Kiểm tra Hold Point &amp; Luồng Gửi yêu cầu / Phê duyệt Ghi đè Overdriver (SC-20, KBN01, KBN02, GBR-05).
@@ -638,7 +638,7 @@ public class HoldPointService : IHoldPointService
             await _context.AuditLogs.AddAsync(new AuditLog
             {
                 UserId = currentUserId,
-                ActionType = AuditActionConstants.KanbanStageAdvanced,
+                ActionType = AuditActionConstants.BatchStageAdvanced,
                 EntityName = nameof(ProductionBatch),
                 EntityId = batch.BatchId.ToString(),
                 Reason = request?.Notes ?? $"Hoàn thành công đoạn cuối ({currentStep.StageName}). Thẻ Lô hoàn tất.",
@@ -702,7 +702,7 @@ public class HoldPointService : IHoldPointService
         await _context.AuditLogs.AddAsync(new AuditLog
         {
             UserId = currentUserId,
-            ActionType = AuditActionConstants.KanbanStageAdvanced,
+            ActionType = AuditActionConstants.BatchStageAdvanced,
             EntityName = nameof(ProductionBatch),
             EntityId = batch.BatchId.ToString(),
             Reason = request?.Notes ?? $"Chuyển công đoạn từ {currentStep.StageSequence} ({currentStep.StageName}) sang {nextStep.StageSequence} ({nextStep.StageName}).",

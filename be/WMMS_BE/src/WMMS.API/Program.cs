@@ -14,7 +14,7 @@ using WMMS.Application.Interfaces.Services;
 using WMMS.Application.Mappers;
 using WMMS.Application.Services.BomRouting;
 using WMMS.Application.Services.InventoryPr;
-using WMMS.Application.Services.KanbanQc;
+using WMMS.Application.Services.ProductionQc;
 using WMMS.Application.Services.ProductionTracking;
 using WMMS.Application.Validators.Auth;
 using WMMS.Application.Validators.BomRouting;
@@ -95,7 +95,7 @@ builder.Services.AddScoped<IPurchaseRequestService, PurchaseRequestService>();
 builder.Services.AddScoped<IPurchaseOrderService, WMMS.Application.Services.Purchasing.PurchaseOrderService>();
 builder.Services.AddScoped<IGoodsReceiptService, WMMS.Infrastructure.Services.Warehouse.GoodsReceiptService>();
 // SC-20: Kiểm soát Hold Point & luồng phê duyệt ghi đè Overdriver (KBN02, GBR-05)
-builder.Services.AddScoped<IHoldPointService, WMMS.Infrastructure.Services.KanbanQc.HoldPointService>();
+builder.Services.AddScoped<IHoldPointService, WMMS.Infrastructure.Services.ProductionQc.HoldPointService>();
 
 // Phân hệ 9 (Iteration 3): Hoàn tất Lô sản xuất, Nhập kho Thành phẩm, Theo dõi Tiến độ Đơn hàng & Dashboard Chủ xưởng (UC-63, UC-64)
 builder.Services.AddScoped<IProductionReportExcelExporter, ProductionReportExcelExporter>();

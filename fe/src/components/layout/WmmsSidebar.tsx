@@ -100,11 +100,6 @@ const Icons = {
       <path strokeLinecap="round" strokeLinejoin="round" d="M3 3h2l.4 2M7 13h10l4-8H5.4M7 13L5.4 5M7 13l-2.293 2.293c-.63.63-.184 1.707.707 1.707H17m0 0a2 2 0 100 4 2 2 0 000-4zm-8 2a2 2 0 11-4 0 2 2 0 014 0z" />
     </svg>
   ),
-  kanban: (
-    <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-      <path strokeLinecap="round" strokeLinejoin="round" d="M9 17V7m0 10a2 2 0 01-2 2H5a2 2 0 01-2-2V7a2 2 0 012-2h2a2 2 0 012 2m0 10a2 2 0 002 2h2a2 2 0 002-2M9 7a2 2 0 012-2h2a2 2 0 012 2m0 10V7m0 10a2 2 0 002 2h2a2 2 0 002-2V7a2 2 0 00-2-2h-2a2 2 0 00-2 2" />
-    </svg>
-  ),
   bolt: (
     <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
       <path strokeLinecap="round" strokeLinejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
@@ -268,9 +263,7 @@ export default function WmmsSidebar({
   const isInOrderHistoryPage = location.pathname.startsWith("/orders/history");
   const isInBomPage = location.pathname.startsWith("/bom");
   const isInReconciliation = location.pathname.startsWith("/inventory/reconciliation");
-  const isInProductionPage =
-    location.pathname.startsWith("/production/progress") ||
-    location.pathname.startsWith("/production/kanban");
+  const isInProductionPage = location.pathname.startsWith("/production/progress");
 
   // Lấy spaceKey từ URL: hoặc /orders/spaces/:spaceKey hoặc /bom?spaceKey=... hoặc /inventory/reconciliation?spaceKey=... hoặc /production/progress?spaceKey=...
   const spaceFromPath = location.pathname.startsWith("/orders/spaces/")
@@ -752,10 +745,7 @@ export default function WmmsSidebar({
 
     // 2c. Trang Tiến trình sản xuất
     if (path.startsWith("/production/progress")) {
-      return (
-        location.pathname.startsWith("/production/progress") ||
-        location.pathname.startsWith("/production/kanban")
-      );
+      return location.pathname.startsWith("/production/progress");
     }
 
     // 3. Trang Danh sách đơn hàng: chỉ kích hoạt khi đúng URL danh sách, không nhận vơ các trang con /spaces hay /staging
