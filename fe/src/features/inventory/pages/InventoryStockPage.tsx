@@ -9,6 +9,7 @@ import {
   useInventoryLedger,
   useInventoryStocks,
 } from "../hooks/useInventory";
+import { useWmmsRealtime } from "../../notifications/hooks/useWmmsRealtime";
 import type {
   InventoryLedgerFilterDto,
   InventoryStockDto,
@@ -59,6 +60,15 @@ export default function InventoryStockPage() {
     isFetching: isFetchingLedger,
     refetch: refetchLedger,
   } = useInventoryLedger(ledgerFilter);
+
+  useWmmsRealtime(
+    ["GRN_", "GOODS_ISSUED_", "READY_FOR_GOODS_ISSUE", "PR_", "BOM_", "PO_", "SCRAP_"],
+    () => {
+      void refetchStocks();
+      void refetchAllStocks();
+      void refetchLedger();
+    },
+  );
 
   const stocks = stocksResult?.items || [];
   const totalStocksCount = stocksResult?.totalCount ?? stocks.length;

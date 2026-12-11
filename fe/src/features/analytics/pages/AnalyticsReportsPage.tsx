@@ -3,6 +3,7 @@ import { isAxiosError } from "axios";
 import DateInputDdMmYyyy from "../../../components/ui/DateInputDdMmYyyy";
 import { ROLES } from "../../../constants/roles";
 import { useSession } from "../../auth/store/SessionContext";
+import { useWmmsRealtime } from "../../notifications/hooks/useWmmsRealtime";
 import {
   dashboardApi,
   type ExcelReportEndpoint,
@@ -84,6 +85,10 @@ export default function AnalyticsReportsPage() {
   useEffect(() => {
     loadAnalytics();
   }, [loadAnalytics]);
+
+  useWmmsRealtime(["QC_", "SCRAP_", "HOLD_POINT_", "OVERDRIVE_", "PRODUCTION"], () => {
+    void loadAnalytics(currentFilter());
+  });
 
   const handleApplyFilter = (e: React.FormEvent) => {
     e.preventDefault();

@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { isAxiosError } from "axios";
 import { ROLES } from "../../../constants/roles";
 import { useSession } from "../../auth/store/SessionContext";
+import { useWmmsRealtime } from "../../notifications/hooks/useWmmsRealtime";
 import { dashboardApi } from "../api/dashboardApi";
 import type {
   ProductionOverviewDashboardDto,
@@ -76,6 +77,10 @@ export default function ExecutiveDashboardPage() {
   useEffect(() => {
     loadDashboard();
   }, [loadDashboard]);
+
+  useWmmsRealtime(["*"], () => {
+    void loadDashboard();
+  });
 
   const urgentOrders =
     overview?.priorityOrders?.filter(

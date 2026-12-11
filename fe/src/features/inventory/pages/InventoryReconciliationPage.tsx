@@ -4,6 +4,7 @@ import { ApiError } from "../../../lib/api/apiError";
 import { HeaderTopLeft } from "../../../components/layout/WmmsAppShell";
 import { useWmms } from "../../auth/hooks/WmmsContext";
 import { useSession } from "../../auth/store/SessionContext";
+import { useWmmsRealtime } from "../../notifications/hooks/useWmmsRealtime";
 import { orderIntakeApi } from "../../../services/wmmsApi";
 import { mrpApi } from "../api/mrpApi";
 import { formatDotNumber } from "../../../lib/numberFormat";
@@ -189,6 +190,15 @@ export default function InventoryReconciliationPage() {
   useEffect(() => {
     loadOrderSpaceData(activeSpaceKey);
   }, [activeSpaceKey]);
+
+  useWmmsRealtime(
+    ["BOM_", "PR_", "GRN_", "GOODS_ISSUED_", "READY_FOR_GOODS_ISSUE", "SCRAP_", "ORDER_"],
+    () => {
+      if (activeSpaceKey) {
+        void loadOrderSpaceData(activeSpaceKey);
+      }
+    },
+  );
 
   // Thực thi Khóa phân bổ mềm (Soft-Allocation) & Gom PR ngày cho Space này
   const handleExecuteAutoAllocation = async () => {

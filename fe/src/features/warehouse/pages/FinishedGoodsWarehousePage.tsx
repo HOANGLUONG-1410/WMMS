@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { useFinishedGoodsInventory } from "../../inventory/hooks/useInventory";
+import { useWmmsRealtime } from "../../notifications/hooks/useWmmsRealtime";
 import type { FinishedGoodsInventoryEntryDto } from "../../inventory/types";
 
 const parseUtcDate = (v?: string | null): Date | null => {
@@ -43,6 +44,10 @@ export default function FinishedGoodsWarehousePage() {
   const [selectedOrderKey, setSelectedOrderKey] = useState<string | null>(null);
 
   const { data, isLoading, isError, refetch } = useFinishedGoodsInventory(search);
+
+  useWmmsRealtime(["QC_", "PRODUCTION", "GOODS_", "ORDER_"], () => {
+    void refetch();
+  });
 
   const orderGroups = useMemo(() => {
     const receipts = data?.receipts ?? [];

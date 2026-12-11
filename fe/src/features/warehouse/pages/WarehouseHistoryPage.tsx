@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { poStatusLabel } from "../../../lib/statusLabels";
 import { useGoodsReceiptHistory, useWarehouseDailyHistory } from "../hooks/useWarehouse";
+import { useWmmsRealtime } from "../../notifications/hooks/useWmmsRealtime";
 import { formatDotNumber } from "../../../lib/numberFormat";
 import type { GoodsReceiptHistoryItem } from "../types";
 
@@ -66,6 +67,7 @@ export default function WarehouseHistoryPage() {
     data: receiptPaged,
     isLoading: isLoadingReceipts,
     isError: isErrorReceipts,
+    refetch: refetchReceipts,
   } = useGoodsReceiptHistory({
     search: receiptSearch || undefined,
     page: 1,
@@ -76,6 +78,7 @@ export default function WarehouseHistoryPage() {
     data: dailyPaged,
     isLoading: isLoadingDaily,
     isError: isErrorDaily,
+    refetch: refetchDaily,
   } = useWarehouseDailyHistory({
     txType: dailyTxType || undefined,
     search: dailySearch || undefined,
@@ -83,6 +86,11 @@ export default function WarehouseHistoryPage() {
     toDate: dailyToDate || undefined,
     page: dailyPage,
     pageSize: 10,
+  });
+
+  useWmmsRealtime(["GRN_", "GOODS_ISSUED_", "PO_", "READY_FOR_GOODS_ISSUE"], () => {
+    void refetchReceipts();
+    void refetchDaily();
   });
 
   // Gom nhóm các phiếu GRN theo từng đơn PO ở danh sách bên trái
