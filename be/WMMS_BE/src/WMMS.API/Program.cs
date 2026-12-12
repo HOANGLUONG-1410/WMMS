@@ -1,6 +1,8 @@
 using System.Reflection;
 using System.Text;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
 using WMMS.API.Hubs;
@@ -77,7 +79,14 @@ builder.Services.AddAuthentication(options =>
 
 builder.Services.AddAuthorization();
 
-// 4. CORS
+// 4. CORS & Reverse Proxy Forwarded Headers (Nginx -> Kestrel)
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+    options.KnownNetworks.Clear();
+    options.KnownProxies.Clear();
+});
+
 var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? new[] { "http://localhost:5173" };
 builder.Services.AddCors(options =>
 {
@@ -145,6 +154,9 @@ builder.Services.AddSwaggerGen(options =>
 
 var app = builder.Build();
 
+// Đọc X-Forwarded-Proto / X-Forwarded-For từ Nginx Reverse Proxy để Request.IsHttps và IP thật chính xác
+app.UseForwardedHeaders();
+
 // Global Exception Handling Middleware (standardized JSON ApiResponse with MSG01..MSG13)
 app.UseMiddleware<GlobalExceptionMiddleware>();
 
@@ -159,10 +171,6 @@ if (app.Environment.IsDevelopment())
     {
         c.SwaggerEndpoint("/swagger/v1/swagger.json", "WMMS API v1");
     });
-}
-else
-{
-    app.UseHttpsRedirection();
 }
 
 Directory.CreateDirectory(Path.Combine(webRootPath, "uploads", "products"));
@@ -179,22 +187,42 @@ app.UseStaticFiles(new StaticFileOptions
 app.UseAuthentication();
 app.UseAuthorization();
 
-// Seed initial database records
+// Tự động chạy EF Core Migration (với retry khi SQL Server container đang khởi động) và Seed dữ liệu
 using (var scope = app.Services.CreateScope())
 {
     var services = scope.ServiceProvider;
+    var logger = services.GetRequiredService<ILogger<Program>>();
     try
     {
         var context = services.GetRequiredService<WmmsDbContext>();
+        if (context.Database.IsRelational() &&
+            context.Database.ProviderName?.Contains("SqlServer", StringComparison.OrdinalIgnoreCase) == true)
+        {
+            const int maxRetries = 10;
+            for (var attempt = 1; attempt <= maxRetries; attempt++)
+            {
+                try
+                {
+                    await context.Database.MigrateAsync();
+                    break;
+                }
+                catch (Exception ex) when (attempt < maxRetries)
+                {
+                    logger.LogWarning(ex, "Database not ready yet (attempt {Attempt}/{MaxRetries}). Retrying in 3s...", attempt, maxRetries);
+                    await Task.Delay(TimeSpan.FromSeconds(3));
+                }
+            }
+        }
+
         await DbInitializer.SeedAsync(context);
     }
     catch (Exception ex)
     {
-        var logger = services.GetRequiredService<ILogger<Program>>();
-        logger.LogError(ex, "An error occurred while seeding the database.");
+        logger.LogError(ex, "An error occurred while migrating or seeding the database.");
     }
 }
 
+app.MapGet("/health", () => Results.Ok(new { status = "ok", utc = DateTime.UtcNow })).AllowAnonymous();
 app.MapControllers();
 app.MapHub<WmmsNotificationHub>("/hubs/notifications");
 
