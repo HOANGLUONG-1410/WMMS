@@ -149,12 +149,14 @@ public class ProductionDashboardService : IProductionDashboardService
 
         // Tra cứu lịch sử KCS/Tổ trưởng đã gửi đơn đối chiếu cấp bù phế phẩm (SCRAP_REPLENISHMENT_REQUESTED)
         // và thời điểm Chủ xưởng duyệt gần nhất (SCRAP_REPLENISHMENT_APPROVED_BY_OWNER) để tách riêng từng đợt phế phẩm
-        var submittedScrapLogs = allOrderItemIds.Count > 0
-            ? await _unitOfWork.Boms.GetAuditLogsAsync("OrderItem", allOrderItemIds, "SCRAP_REPLENISHMENT_REQUESTED", cancellationToken)
+        var submittedScrapLogs = allOrderItemIds.Count > 0 && _unitOfWork.Boms != null
+            ? (await _unitOfWork.Boms.GetAuditLogsAsync("OrderItem", allOrderItemIds, "SCRAP_REPLENISHMENT_REQUESTED", cancellationToken)
+               ?? new List<WMMS.Domain.Entities.Identity.AuditLog>())
             : new List<WMMS.Domain.Entities.Identity.AuditLog>();
 
-        var approvedScrapLogs = allOrderItemIds.Count > 0
-            ? await _unitOfWork.Boms.GetAuditLogsAsync("OrderItem", allOrderItemIds, "SCRAP_REPLENISHMENT_APPROVED_BY_OWNER", cancellationToken)
+        var approvedScrapLogs = allOrderItemIds.Count > 0 && _unitOfWork.Boms != null
+            ? (await _unitOfWork.Boms.GetAuditLogsAsync("OrderItem", allOrderItemIds, "SCRAP_REPLENISHMENT_APPROVED_BY_OWNER", cancellationToken)
+               ?? new List<WMMS.Domain.Entities.Identity.AuditLog>())
             : new List<WMMS.Domain.Entities.Identity.AuditLog>();
 
         var submittedLogsByOrderItem = submittedScrapLogs
@@ -295,7 +297,9 @@ public class ProductionDashboardService : IProductionDashboardService
                 }
                 else if (totalReplenishScrapQty > 0 && remainingToReplenishQty == 0)
                 {
-                    evaluation = $"ĐÃ PHÁT HÀNH ĐỦ LÔ BÙ ({totalReplenishScrapQty} SP): Tổng sản lượng đã đủ {currentActiveAndDoneQty}/{item.OrderedQty} SP.";
+                    evaluation = isExceeding
+                        ? $"CẢNH BÁO VƯỢT ĐỊNH MỨC (+{scrapVariancePercent}%) — ĐÃ PHÁT HÀNH ĐỦ LÔ BÙ ({totalReplenishScrapQty} SP): Tỷ lệ lỗi/hao hụt thực tế ({actualDefectRatePercent}%) vượt định mức BOM ({plannedScrapPercent}%), tổng sản lượng đã đủ {currentActiveAndDoneQty}/{item.OrderedQty} SP."
+                        : $"TRONG NGƯỠNG AN TOÀN — ĐÃ PHÁT HÀNH ĐỦ LÔ BÙ ({totalReplenishScrapQty} SP): Tổng sản lượng đã đủ {currentActiveAndDoneQty}/{item.OrderedQty} SP.";
                 }
                 else if (isExceeding)
                 {

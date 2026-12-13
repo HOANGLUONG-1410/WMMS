@@ -1,7 +1,10 @@
 using System.Reflection;
 using System.Text;
+using System.Text.Json;
+using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
@@ -9,7 +12,9 @@ using WMMS.API.Hubs;
 using WMMS.API.Middlewares;
 using WMMS.API.Schedulers;
 using WMMS.Application;
+using WMMS.Application.Common.Models;
 using WMMS.Application.Interfaces.External;
+using WMMS.Domain.Constants;
 using WMMS.Infrastructure;
 using WMMS.Infrastructure.Persistence;
 using WMMS.Infrastructure.Persistence.Seed;
@@ -36,9 +41,26 @@ builder.Services.AddSignalR();
 builder.Services.AddScoped<IRealtimeNotificationDispatcher, SignalRRealtimeNotificationDispatcher>();
 builder.Services.AddHostedService<AccountUnlockBackgroundService>();
 
-// 3. JWT Authentication
+// 3. JWT Authentication (Fail-fast ở Production nếu thiếu hoặc dùng khóa mặc định không an toàn - BR-SEC-01)
 var jwtSettings = builder.Configuration.GetSection("JwtSettings");
-var secretKey = jwtSettings["SecretKey"] ?? "WMMS_DEFAULT_FALLBACK_KEY_AT_LEAST_32_CHARS_LONG";
+var configuredSecretKey = jwtSettings["SecretKey"];
+if (!builder.Environment.IsDevelopment())
+{
+    const string insecureRepoDefaultKey = "WMMS_SECRET_KEY_WOODEN_MANUFACTURING_MANAGEMENT_SYSTEM_2026_SECURITY_KEY";
+    const string insecureFallbackKey = "WMMS_DEFAULT_FALLBACK_KEY_AT_LEAST_32_CHARS_LONG";
+    if (string.IsNullOrWhiteSpace(configuredSecretKey) ||
+        configuredSecretKey.Length < 32 ||
+        string.Equals(configuredSecretKey, insecureRepoDefaultKey, StringComparison.Ordinal) ||
+        string.Equals(configuredSecretKey, insecureFallbackKey, StringComparison.Ordinal))
+    {
+        throw new InvalidOperationException(
+            "Cấu hình bảo mật nghiêm trọng: JwtSettings:SecretKey chưa được thiết lập khóa riêng an toàn (>= 32 ký tự) cho môi trường Production.");
+    }
+}
+
+var secretKey = !string.IsNullOrWhiteSpace(configuredSecretKey)
+    ? configuredSecretKey
+    : "WMMS_DEFAULT_FALLBACK_KEY_AT_LEAST_32_CHARS_LONG";
 
 builder.Services.AddAuthentication(options =>
 {
@@ -47,7 +69,7 @@ builder.Services.AddAuthentication(options =>
 })
 .AddJwtBearer(options =>
 {
-    options.RequireHttpsMetadata = false;
+    options.RequireHttpsMetadata = !builder.Environment.IsDevelopment();
     options.SaveToken = true;
     options.TokenValidationParameters = new TokenValidationParameters
     {
@@ -78,6 +100,43 @@ builder.Services.AddAuthentication(options =>
 });
 
 builder.Services.AddAuthorization();
+
+// 3b. IP Rate Limiting chống vét cạn mật khẩu & OTP trên nhóm API xác thực (BR-SEC-02, BR-SEC-03)
+var authPermitLimit = builder.Configuration.GetValue<int?>(
+    "RateLimiting:AuthPermitLimitPerMinute") ?? (builder.Environment.IsDevelopment() ? 500 : 15);
+
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.OnRejected = async (context, cancellationToken) =>
+    {
+        context.HttpContext.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+        context.HttpContext.Response.ContentType = "application/json";
+        var payload = ApiResponse<object>.Fail(
+            "Hệ thống nhận quá nhiều yêu cầu xác thực từ địa chỉ IP của bạn. Vui lòng thử lại sau 1 phút.",
+            new List<string> { MessageCodes.Msg09RateLimitExceeded },
+            MessageCodes.Msg09RateLimitExceeded);
+
+        await context.HttpContext.Response.WriteAsync(
+            JsonSerializer.Serialize(payload, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase }),
+            cancellationToken);
+    };
+
+    options.AddPolicy("AuthEndpoints", httpContext =>
+    {
+        var clientIp = httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+        return RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: clientIp,
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = authPermitLimit,
+                Window = TimeSpan.FromMinutes(1),
+                QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
+                QueueLimit = 0,
+                AutoReplenishment = true
+            });
+    });
+});
 
 // 4. CORS & Reverse Proxy Forwarded Headers (Nginx -> Kestrel)
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
@@ -160,8 +219,9 @@ app.UseForwardedHeaders();
 // Global Exception Handling Middleware (standardized JSON ApiResponse with MSG01..MSG13)
 app.UseMiddleware<GlobalExceptionMiddleware>();
 
-// CORS MUST be placed before UseStaticFiles and UseHttpsRedirection to handle cross-origin browser requests properly
+// CORS MUST be placed before UseRateLimiter and UseStaticFiles to handle cross-origin browser requests properly
 app.UseCors("WmmsCorsPolicy");
+app.UseRateLimiter();
 
 // Auto-seed database during development if needed
 if (app.Environment.IsDevelopment())
@@ -203,7 +263,31 @@ using (var scope = app.Services.CreateScope())
             {
                 try
                 {
-                    await context.Database.MigrateAsync();
+                    var canConnect = await context.Database.CanConnectAsync();
+                    var shouldRunMigrations = true;
+
+                    if (canConnect)
+                    {
+                        await using var conn = context.Database.GetDbConnection();
+                        if (conn.State != System.Data.ConnectionState.Open)
+                        {
+                            await conn.OpenAsync();
+                        }
+
+                        await using var checkCmd = conn.CreateCommand();
+                        checkCmd.CommandText = @"
+                            SELECT CASE
+                                WHEN OBJECT_ID(N'[users]', N'U') IS NOT NULL
+                                 AND OBJECT_ID(N'[__EFMigrationsHistory]', N'U') IS NULL
+                                THEN 0 ELSE 1 END";
+                        var scalar = await checkCmd.ExecuteScalarAsync();
+                        shouldRunMigrations = Convert.ToInt32(scalar) == 1;
+                    }
+
+                    if (shouldRunMigrations)
+                    {
+                        await context.Database.MigrateAsync();
+                    }
                     break;
                 }
                 catch (Exception ex) when (attempt < maxRetries)

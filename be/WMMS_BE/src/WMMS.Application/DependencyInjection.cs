@@ -1,7 +1,6 @@
 using FluentValidation;
 using Microsoft.Extensions.DependencyInjection;
 using WMMS.Application.Interfaces.Services;
-using WMMS.Application.Mappers;
 using WMMS.Application.Services.BomRouting;
 using WMMS.Application.Services.InventoryPr;
 using WMMS.Application.Services.ProductionQc;
@@ -21,7 +20,6 @@ public static class DependencyInjection
     /// </summary>
     public static IServiceCollection AddApplicationServices(this IServiceCollection services)
     {
-        services.AddAutoMapper(typeof(BomMappingProfile).Assembly);
         services.AddValidatorsFromAssemblyContaining<LoginRequestValidator>();
 
         // Nghiệp vụ BOM, Dynamic Routing, MRP Allocation, PR/PO, Production Execution & Tracking

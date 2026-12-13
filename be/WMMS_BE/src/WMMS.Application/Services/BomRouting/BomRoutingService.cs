@@ -1,11 +1,11 @@
 using System.Text.Json;
-using AutoMapper;
 using WMMS.Application.Common.Helpers;
 using WMMS.Application.DTOs.BomRouting;
 using WMMS.Application.DTOs.ProductionQc;
 using WMMS.Application.Interfaces.External;
 using WMMS.Application.Interfaces.Repositories;
 using WMMS.Application.Interfaces.Services;
+using WMMS.Application.Mappers;
 using WMMS.Domain.Constants;
 using WMMS.Domain.Entities.CatalogBom;
 using WMMS.Domain.Entities.Identity;
@@ -34,7 +34,6 @@ public class BomRoutingService : IBomRoutingService
     private readonly ISystemConfigRepository _systemConfigRepository;
     private readonly IExcelBomParser _excelBomParser;
     private readonly IUnitOfWork _unitOfWork;
-    private readonly IMapper _mapper;
     private readonly INotificationHubService? _notificationHubService;
 
     public BomRoutingService(
@@ -46,7 +45,6 @@ public class BomRoutingService : IBomRoutingService
         ISystemConfigRepository systemConfigRepository,
         IExcelBomParser excelBomParser,
         IUnitOfWork unitOfWork,
-        IMapper mapper,
         INotificationHubService? notificationHubService = null)
     {
         _bomRepository = bomRepository;
@@ -57,7 +55,6 @@ public class BomRoutingService : IBomRoutingService
         _systemConfigRepository = systemConfigRepository;
         _excelBomParser = excelBomParser;
         _unitOfWork = unitOfWork;
-        _mapper = mapper;
         _notificationHubService = notificationHubService;
     }
 
@@ -66,13 +63,13 @@ public class BomRoutingService : IBomRoutingService
         var bom = await _bomRepository.GetByIdAsync(bomId);
         if (bom == null) return null;
 
-        var dto = _mapper.Map<BomDto>(bom);
+        var dto = BomMappingProfile.ToBomDto(bom);
         dto.HasActivePurchaseRequest = await _bomRepository.HasActivePurchaseRequestForOrderItemAsync(bom.OrderItemId);
         var routing = await _routingRepository.GetActiveRoutingByProductIdAsync(bom.ProductId);
         if (routing != null)
         {
             dto.RoutingStages = EnrichWorkstationAndQualityGate(
-                _mapper.Map<List<RoutingStageDto>>(routing.RoutingStages.OrderBy(s => s.StageSequence)));
+                BomMappingProfile.ToRoutingStageDtos(routing.RoutingStages.OrderBy(s => s.StageSequence)));
         }
 
         return dto;
@@ -83,13 +80,13 @@ public class BomRoutingService : IBomRoutingService
         var bom = await _bomRepository.GetByOrderItemIdAsync(orderItemId);
         if (bom == null) return null;
 
-        var dto = _mapper.Map<BomDto>(bom);
+        var dto = BomMappingProfile.ToBomDto(bom);
         dto.HasActivePurchaseRequest = await _bomRepository.HasActivePurchaseRequestForOrderItemAsync(bom.OrderItemId);
         var routing = await _routingRepository.GetActiveRoutingByProductIdAsync(bom.ProductId);
         if (routing != null)
         {
             dto.RoutingStages = EnrichWorkstationAndQualityGate(
-                _mapper.Map<List<RoutingStageDto>>(routing.RoutingStages.OrderBy(s => s.StageSequence)));
+                BomMappingProfile.ToRoutingStageDtos(routing.RoutingStages.OrderBy(s => s.StageSequence)));
         }
 
         return dto;
@@ -112,13 +109,13 @@ public class BomRoutingService : IBomRoutingService
 
         if (existingBom != null)
         {
-            result.Details = _mapper.Map<List<BomDetailDto>>(existingBom.BomDetails);
+            result.Details = BomMappingProfile.ToBomDetailDtos(existingBom.BomDetails);
         }
 
         if (routing != null)
         {
             result.RoutingStages = EnrichWorkstationAndQualityGate(
-                _mapper.Map<List<RoutingStageDto>>(routing.RoutingStages.OrderBy(s => s.StageSequence)));
+                BomMappingProfile.ToRoutingStageDtos(routing.RoutingStages.OrderBy(s => s.StageSequence)));
         }
         else
         {
@@ -135,7 +132,7 @@ public class BomRoutingService : IBomRoutingService
     public async Task<List<VisualCatalogProductDto>> GetVisualCatalogAsync(string? category = null)
     {
         var products = await _productRepository.GetAllAsync(category);
-        var dtos = _mapper.Map<List<VisualCatalogProductDto>>(products)
+        var dtos = BomMappingProfile.ToVisualCatalogProductDtos(products)
             .Where(d => d.HasActiveBom)
             .ToList();
 
@@ -160,7 +157,7 @@ public class BomRoutingService : IBomRoutingService
         if (routing != null && routing.RoutingStages.Any())
         {
             return EnrichWorkstationAndQualityGate(
-                _mapper.Map<List<RoutingStageDto>>(routing.RoutingStages.OrderBy(s => s.StageSequence)));
+                BomMappingProfile.ToRoutingStageDtos(routing.RoutingStages.OrderBy(s => s.StageSequence)));
         }
 
         return GetStandardWoodworkingStages();
@@ -177,11 +174,11 @@ public class BomRoutingService : IBomRoutingService
         var routing = await _routingRepository.GetActiveRoutingByProductIdAsync(productId);
         if (routing != null)
         {
-            var dto = _mapper.Map<RoutingDto>(routing);
+            var dto = BomMappingProfile.ToRoutingDto(routing);
             dto.ProductSku = product.ProductSku;
             dto.ProductName = product.ProductName;
             dto.Stages = EnrichWorkstationAndQualityGate(
-                _mapper.Map<List<RoutingStageDto>>(routing.RoutingStages.OrderBy(s => s.StageSequence)));
+                BomMappingProfile.ToRoutingStageDtos(routing.RoutingStages.OrderBy(s => s.StageSequence)));
             return dto;
         }
 
@@ -275,7 +272,7 @@ public class BomRoutingService : IBomRoutingService
                 VersionCode = updatedRouting?.VersionCode ?? template.VersionCode,
                 IsActive = updatedRouting?.IsActive ?? template.IsActive,
                 Stages = EnrichWorkstationAndQualityGate(
-                    _mapper.Map<List<RoutingStageDto>>(updatedRouting?.RoutingStages != null ? updatedRouting.RoutingStages.OrderBy(s => s.StageSequence) : Enumerable.Empty<RoutingStage>()))
+                    BomMappingProfile.ToRoutingStageDtos(updatedRouting?.RoutingStages != null ? updatedRouting.RoutingStages.OrderBy(s => s.StageSequence) : Enumerable.Empty<RoutingStage>()))
             };
 
             return resultDto;

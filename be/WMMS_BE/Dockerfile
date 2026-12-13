@@ -14,16 +14,21 @@ COPY ["src/", "src/"]
 WORKDIR "/src/src/WMMS.API"
 RUN dotnet publish "WMMS.API.csproj" -c Release -o /app/publish /p:UseAppHost=false
 
-# Stage 2: Runtime image
+# Stage 2: Hardened Non-Root Runtime Image
 FROM mcr.microsoft.com/dotnet/aspnet:8.0 AS final
 WORKDIR /app
 
 ENV ASPNETCORE_URLS=http://+:5000
 ENV ASPNETCORE_ENVIRONMENT=Production
 
-RUN mkdir -p /app/uploads /app/wwwroot/uploads/products
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends curl \
+    && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p /app/uploads/cad /app/wwwroot/uploads/products \
+    && chown -R $APP_UID:$APP_UID /app
 
-COPY --from=build /app/publish .
+COPY --from=build --chown=$APP_UID:$APP_UID /app/publish .
 
+USER $APP_UID
 EXPOSE 5000
 ENTRYPOINT ["dotnet", "WMMS.API.dll"]

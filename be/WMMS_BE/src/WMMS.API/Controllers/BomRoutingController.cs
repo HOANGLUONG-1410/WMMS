@@ -3,6 +3,7 @@ using FluentValidation;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using WMMS.Application.Common.Models;
+using WMMS.Application.Common.Security;
 using WMMS.Application.DTOs.BomRouting;
 using WMMS.Application.DTOs.ProductionQc;
 using WMMS.Application.Interfaces.Services;
@@ -230,6 +231,7 @@ public class BomRoutingController : ControllerBase
     /// </summary>
     [HttpPost("staging-preview")]
     [Authorize(Roles = BomWriteRoles)]
+    [RequestSizeLimit(10 * 1024 * 1024)]
     [Consumes("multipart/form-data")]
     public async Task<ActionResult<ApiResponse<BomStagingPreviewDto>>> PreviewStaging(
         IFormFile file,
@@ -248,6 +250,7 @@ public class BomRoutingController : ControllerBase
         }
 
         using var stream = file.OpenReadStream();
+        FileSignatureValidator.ValidateExcelStreamOrThrow(stream, file.FileName);
         var preview = await _bomRoutingService.PreviewBomExcelStagingAsync(stream, file.FileName, orderItemId, productId);
         return Ok(ApiResponse<BomStagingPreviewDto>.Ok(preview, preview.HasErrors ? "Tệp Excel có dòng dữ liệu lỗi, vui lòng kiểm tra và chỉnh sửa trên bảng tạm." : "Dữ liệu hợp lệ, sẵn sàng xác nhận định mức BOM."));
     }
