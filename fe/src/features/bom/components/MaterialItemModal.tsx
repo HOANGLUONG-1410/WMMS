@@ -5,7 +5,41 @@ import type { MaterialCatalogDto } from "../../catalog/types";
 import type { BomDetailDto } from "../types";
 import { isDiscreteUom } from "../../../lib/numberFormat";
 
-const CATEGORIES = ["LUMBER", "HARDWARE", "FINISH_PAINT", "PACKAGING"];
+const MATERIAL_GROUP_OPTIONS = [
+  { value: "LUMBER", label: "Gỗ & ván ép (LUMBER)" },
+  { value: "HARDWARE", label: "Phụ kiện kim khí (HARDWARE)" },
+  { value: "FINISH_PAINT", label: "Sơn & hóa chất hoàn thiện (FINISH_PAINT)" },
+  { value: "PACKAGING", label: "Bao bì & đóng gói (PACKAGING)" },
+];
+
+const UOM_OPTIONS = [
+  { value: "M3", label: "M3 — Mét khối (số thập phân)" },
+  { value: "M2", label: "M2 — Mét vuông (số thập phân)" },
+  { value: "LITER", label: "LITER — Lít (số thập phân)" },
+  { value: "KG", label: "KG — Kilogram (số thập phân)" },
+  { value: "PCS", label: "PCS — Cái / Chiếc (số nguyên)" },
+  { value: "SET", label: "SET — Bộ (số nguyên)" },
+  { value: "SHEET", label: "SHEET — Tấm (số nguyên)" },
+  { value: "BOX", label: "BOX — Thùng (số nguyên)" },
+  { value: "ROLL", label: "ROLL — Cuộn (số nguyên)" },
+];
+
+const getMaterialGroupLabel = (group?: string | null) => {
+  const found = MATERIAL_GROUP_OPTIONS.find((g) => g.value === group);
+  return found ? found.label : group || "";
+};
+
+/**
+ * Kiểm tra Quy cách kích thước hợp lệ: chỉ chấp nhận thông số kích thước số học
+ * (VD: "26mm x 150mm x 2400mm", "26 x 150 x 2400", "20L", "500ml"), không cho nhập chữ tự do.
+ */
+const isValidDimensionSpec = (raw: string): boolean => {
+  const trimmed = raw.trim();
+  if (!trimmed) return true;
+  return /^\d+(\.\d+)?\s*(mm|cm|m|l|ml|kg)?(\s*[x×*]\s*\d+(\.\d+)?\s*(mm|cm|m|l|ml|kg)?)*$/i.test(
+    trimmed,
+  );
+};
 
 interface MaterialItemModalProps {
   isOpen: boolean;
@@ -34,7 +68,6 @@ export default function MaterialItemModal({
   const [dimensionSpec, setDimensionSpec] = useState("");
   const [unitOfMeasure, setUnitOfMeasure] = useState("");
   const [netQtyPerUnit, setNetQtyPerUnit] = useState("0.025");
-  const [notes, setNotes] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
 
   // State cho chế độ tạo mới vật tư khi không có trong danh mục gốc
@@ -97,7 +130,6 @@ export default function MaterialItemModal({
       setDimensionSpec(editingItem.dimensionSpec || "");
       setUnitOfMeasure(editingItem.unitOfMeasure || "");
       setNetQtyPerUnit(String(editingItem.netQtyPerUnit));
-      setNotes(editingItem.notes || "");
     } else {
       setSelectedMaterialId(null);
       setSearchQuery("");
@@ -107,7 +139,6 @@ export default function MaterialItemModal({
       setDimensionSpec("");
       setUnitOfMeasure("");
       setNetQtyPerUnit("0.025");
-      setNotes("");
     }
   }, [isOpen, editingItem]);
 
@@ -138,9 +169,21 @@ export default function MaterialItemModal({
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
+  const selectedMaterial = useMemo(
+    () => masterMaterials.find((m) => m.materialId === selectedMaterialId),
+    [masterMaterials, selectedMaterialId],
+  );
+
   const filteredMaterials = useMemo(() => {
     const kw = searchQuery.trim().toLowerCase();
     if (!kw) return masterMaterials;
+    // Khi ô tìm kiếm đang hiển thị đúng nhãn của vật tư vừa chọn -> hiển thị toàn bộ danh sách để người dùng dễ đổi sang vật tư khác
+    if (
+      selectedMaterial &&
+      kw === `[${selectedMaterial.materialCode}] ${selectedMaterial.materialName}`.toLowerCase()
+    ) {
+      return masterMaterials;
+    }
     return masterMaterials.filter(
       (m) =>
         m.materialCode.toLowerCase().includes(kw) ||
@@ -148,13 +191,10 @@ export default function MaterialItemModal({
         m.materialGroup.toLowerCase().includes(kw) ||
         (m.dimensionSpec || "").toLowerCase().includes(kw),
     );
-  }, [masterMaterials, searchQuery]);
+  }, [masterMaterials, searchQuery, selectedMaterial]);
 
   if (!isOpen) return null;
 
-  const selectedMaterial = masterMaterials.find(
-    (m) => m.materialId === selectedMaterialId,
-  );
   const canSubmit = Boolean(selectedMaterial && selectedMaterialId);
 
   const handleSelectMaterialOption = (mat: MaterialCatalogDto) => {
@@ -210,9 +250,13 @@ export default function MaterialItemModal({
     setErrorMsg("");
     setNewMaterialCode("");
     setNewMaterialGroup("LUMBER");
-    setNewMaterialName(searchQuery.trim());
+    const isFormattedSelected =
+      selectedMaterial &&
+      searchQuery.trim().toLowerCase() ===
+        `[${selectedMaterial.materialCode}] ${selectedMaterial.materialName}`.toLowerCase();
+    setNewMaterialName(isFormattedSelected ? "" : searchQuery.trim());
     setNewDimensionSpec("");
-    setNewUnitOfMeasure("PCS");
+    setNewUnitOfMeasure("M3");
     setNewFscCertified(false);
   };
 
@@ -236,7 +280,13 @@ export default function MaterialItemModal({
       return;
     }
     if (!uom) {
-      setErrorMsg("Vui lòng nhập Đơn vị tính (ĐVT).");
+      setErrorMsg("Vui lòng chọn Đơn vị tính (ĐVT) / Quy ước cách tính.");
+      return;
+    }
+    if (newDimensionSpec.trim() && !isValidDimensionSpec(newDimensionSpec)) {
+      setErrorMsg(
+        "Quy cách kích thước không được nhập chữ tự do. Vui lòng nhập theo dạng số kích thước (VD: 26mm x 150mm x 2400mm hoặc 20L).",
+      );
       return;
     }
 
@@ -305,7 +355,12 @@ export default function MaterialItemModal({
       return;
     }
 
-    const parsedQty = Number(netQtyPerUnit);
+    const trimmedQty = netQtyPerUnit.trim();
+    if (!trimmedQty || !/^\d+(\.\d+)?$/.test(trimmedQty)) {
+      setErrorMsg("Định mức trên 1 sản phẩm phải là số dương hợp lệ, không được chứa chữ cái.");
+      return;
+    }
+    const parsedQty = Number(trimmedQty);
     if (Number.isNaN(parsedQty) || parsedQty <= 0) {
       setErrorMsg("Định mức thực trên mỗi sản phẩm phải lớn hơn 0.");
       return;
@@ -333,7 +388,7 @@ export default function MaterialItemModal({
       netQtyPerUnit: parsedQty,
       grossTotalDemand: editingItem?.grossTotalDemand || 0,
       availableStock: selectedMaterial.currentStockQty ?? editingItem?.availableStock,
-      notes: notes.trim() || null,
+      notes: null,
     });
     onClose();
   };
@@ -406,7 +461,7 @@ export default function MaterialItemModal({
 
                 <div>
                   <label className="block text-sm font-medium text-slate-700 mb-1.5">
-                    Nhóm vật tư <span className="text-rose-500">*</span>
+                    Nhóm nguyên liệu <span className="text-rose-500">*</span>
                   </label>
                   <select
                     value={newMaterialGroup}
@@ -416,9 +471,9 @@ export default function MaterialItemModal({
                     }}
                     className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600 bg-white"
                   >
-                    {CATEGORIES.map((cat) => (
-                      <option key={cat} value={cat}>
-                        {cat}
+                    {MATERIAL_GROUP_OPTIONS.map((grp) => (
+                      <option key={grp.value} value={grp.value}>
+                        {grp.label}
                       </option>
                     ))}
                   </select>
@@ -444,12 +499,15 @@ export default function MaterialItemModal({
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="block text-sm font-medium text-slate-700 mb-1.5">
-                    Quy cách kích thước
+                    Quy cách kích thước (chỉ nhập số)
                   </label>
                   <input
                     type="text"
                     value={newDimensionSpec}
-                    onChange={(e) => setNewDimensionSpec(e.target.value)}
+                    onChange={(e) => {
+                      setNewDimensionSpec(e.target.value);
+                      setErrorMsg("");
+                    }}
                     className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600 bg-white"
                     placeholder="VD: 26mm x 150mm x 2400mm"
                   />
@@ -457,18 +515,22 @@ export default function MaterialItemModal({
 
                 <div>
                   <label className="block text-sm font-medium text-slate-700 mb-1.5">
-                    Đơn vị tính (ĐVT) <span className="text-rose-500">*</span>
+                    Đơn vị tính / Quy ước tính <span className="text-rose-500">*</span>
                   </label>
-                  <input
-                    type="text"
+                  <select
                     value={newUnitOfMeasure}
                     onChange={(e) => {
                       setNewUnitOfMeasure(e.target.value);
                       setErrorMsg("");
                     }}
                     className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600 bg-white"
-                    placeholder="M3, M2, PCS, LITER"
-                  />
+                  >
+                    {UOM_OPTIONS.map((uom) => (
+                      <option key={uom.value} value={uom.value}>
+                        {uom.label}
+                      </option>
+                    ))}
+                  </select>
                 </div>
               </div>
 
@@ -502,13 +564,28 @@ export default function MaterialItemModal({
                     type="text"
                     value={searchQuery}
                     onFocus={() => setIsDropdownOpen(true)}
+                    onClick={() => setIsDropdownOpen(true)}
                     onChange={(e) => handleSearchInputChange(e.target.value)}
                     onKeyDown={(e) => {
                       if (e.key === "Escape") setIsDropdownOpen(false);
                     }}
                     placeholder="Nhập mã hoặc tên vật tư để tìm kiếm..."
-                    className="w-full pl-3.5 pr-9 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600 font-medium text-slate-800"
+                    className="w-full pl-3.5 pr-16 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600 font-medium text-slate-800"
                   />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      tabIndex={-1}
+                      onClick={() => {
+                        handleSearchInputChange("");
+                        setIsDropdownOpen(true);
+                      }}
+                      aria-label="Xóa vật tư đang chọn"
+                      className="absolute inset-y-0 right-8 my-1 w-6 flex items-center justify-center rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer text-xs font-bold"
+                    >
+                      ✕
+                    </button>
+                  )}
                   <button
                     type="button"
                     tabIndex={-1}
@@ -532,60 +609,62 @@ export default function MaterialItemModal({
                 </div>
 
                 {isDropdownOpen && (
-                  <div className="absolute z-30 mt-1 w-full max-h-60 overflow-y-auto rounded-lg border border-slate-200 bg-white shadow-lg divide-y divide-slate-100">
-                    {filteredMaterials.length > 0 ? (
-                      filteredMaterials.map((mat) => {
-                        const isSelected = selectedMaterialId === mat.materialId;
-                        return (
-                          <button
-                            key={mat.materialId}
-                            type="button"
-                            onClick={() => handleSelectMaterialOption(mat)}
-                            className={`w-full px-3.5 py-2.5 text-left text-sm flex items-center justify-between gap-2 transition cursor-pointer ${
-                              isSelected
-                                ? "bg-blue-50 text-blue-700 font-semibold"
-                                : "hover:bg-slate-50 text-slate-800"
-                            }`}
-                          >
-                            <div className="min-w-0">
-                              <div className="truncate">{mat.materialName}</div>
-                              <div className="text-[11px] text-slate-400 font-mono truncate">
-                                {mat.materialCode}
-                                {mat.dimensionSpec ? ` • ${mat.dimensionSpec}` : ""}
-                              </div>
-                            </div>
-                            <div className="text-right shrink-0">
-                              <div className="text-xs font-semibold text-slate-600">
-                                {mat.unitOfMeasure} • {mat.materialGroup}
-                              </div>
-                              {mat.currentStockQty !== undefined && (
-                                <div className="text-[11px] text-slate-400">
-                                  Tồn: {mat.currentStockQty}
+                  <div className="absolute z-30 mt-1 w-full rounded-lg border border-slate-200 bg-white shadow-lg overflow-hidden">
+                    <div className="max-h-56 overflow-y-auto overscroll-contain divide-y divide-slate-100">
+                      {filteredMaterials.length > 0 ? (
+                        filteredMaterials.map((mat) => {
+                          const isSelected = selectedMaterialId === mat.materialId;
+                          return (
+                            <button
+                              key={mat.materialId}
+                              type="button"
+                              onClick={() => handleSelectMaterialOption(mat)}
+                              className={`w-full px-3.5 py-2.5 text-left text-sm flex items-center justify-between gap-2 transition cursor-pointer ${
+                                isSelected
+                                  ? "bg-blue-50 text-blue-700 font-semibold"
+                                  : "hover:bg-slate-50 text-slate-800"
+                              }`}
+                            >
+                              <div className="min-w-0">
+                                <div className="truncate">{mat.materialName}</div>
+                                <div className="text-[11px] text-slate-400 font-mono truncate">
+                                  {mat.materialCode}
+                                  {mat.dimensionSpec ? ` • ${mat.dimensionSpec}` : ""}
                                 </div>
-                              )}
-                            </div>
-                          </button>
-                        );
-                      })
-                    ) : (
-                      <div className="divide-y divide-slate-100">
+                              </div>
+                              <div className="text-right shrink-0">
+                                <div className="text-xs font-semibold text-slate-600">
+                                  {mat.unitOfMeasure} • {mat.materialGroup}
+                                </div>
+                                {mat.currentStockQty !== undefined && (
+                                  <div className="text-[11px] text-slate-400">
+                                    Tồn: {mat.currentStockQty}
+                                  </div>
+                                )}
+                              </div>
+                            </button>
+                          );
+                        })
+                      ) : (
                         <div className="px-3.5 py-2.5 text-xs text-rose-600 font-medium bg-rose-50/60">
                           Không tìm thấy vật tư nào phù hợp trong danh mục gốc.
                         </div>
-                        {!editingItem && (
-                          <button
-                            type="button"
-                            onClick={handleStartCreateFromSearch}
-                            className="w-full px-3.5 py-2.5 text-left text-xs font-bold text-emerald-700 bg-emerald-50/60 hover:bg-emerald-100/80 transition cursor-pointer flex items-center gap-1.5"
-                          >
-                            <span>
-                              {searchQuery.trim()
-                                ? `+ Tạo vật tư mới "${searchQuery.trim()}" vào danh mục gốc`
-                                : "+ Tạo vật tư mới vào danh mục gốc"}
-                            </span>
-                          </button>
-                        )}
-                      </div>
+                      )}
+                    </div>
+
+                    {/* Nút tạo vật tư mới luôn ghim cố định ở cuối thanh dropdown */}
+                    {!editingItem && (
+                      <button
+                        type="button"
+                        onClick={handleStartCreateFromSearch}
+                        className="w-full px-3.5 py-2.5 text-left text-xs font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border-t border-emerald-200 transition cursor-pointer flex items-center gap-1.5"
+                      >
+                        <span>
+                          {searchQuery.trim() && !selectedMaterial
+                            ? `+ Tạo vật tư mới "${searchQuery.trim()}" vào danh mục gốc`
+                            : "+ Tạo vật tư mới vào danh mục gốc"}
+                        </span>
+                      </button>
                     )}
                   </div>
                 )}
@@ -607,12 +686,12 @@ export default function MaterialItemModal({
 
                 <div>
                   <label className="block text-sm font-medium text-slate-700 mb-1.5">
-                    Nhóm vật tư
+                    Nhóm nguyên liệu
                   </label>
                   <input
                     type="text"
                     readOnly
-                    value={materialGroup}
+                    value={getMaterialGroupLabel(materialGroup)}
                     className="w-full px-3.5 py-2 text-sm border border-slate-200 bg-slate-50 text-slate-600 rounded-lg focus:outline-none"
                     placeholder="Tự động điền khi chọn"
                   />
@@ -660,38 +739,52 @@ export default function MaterialItemModal({
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-sm font-medium text-slate-700 mb-1.5">
-                    Định mức trên 1 sản phẩm <span className="text-rose-500">*</span>
-                  </label>
-                  <input
-                    type="number"
-                    step={isDiscreteUom(unitOfMeasure) ? "1" : "any"}
-                    min={isDiscreteUom(unitOfMeasure) ? "1" : "0.0001"}
-                    value={netQtyPerUnit}
-                    onChange={(e) => setNetQtyPerUnit(e.target.value)}
-                    className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600 font-bold"
-                  />
-                  {isDiscreteUom(unitOfMeasure) && (
-                    <p className="text-[11px] text-slate-500 mt-1">
-                      Đơn vị {unitOfMeasure}: chỉ nhập số nguyên (1, 2, 3...).
-                    </p>
-                  )}
-                </div>
-
-                <div>
-                  <label className="block text-sm font-medium text-slate-700 mb-1.5">
-                    Ghi chú kỹ thuật
-                  </label>
-                  <input
-                    type="text"
-                    value={notes}
-                    onChange={(e) => setNotes(e.target.value)}
-                    className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
-                    placeholder="VD: Khung chính / Sơn phủ"
-                  />
-                </div>
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1.5">
+                  Định mức trên 1 sản phẩm <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  inputMode={isDiscreteUom(unitOfMeasure) ? "numeric" : "decimal"}
+                  value={netQtyPerUnit}
+                  onKeyDown={(e) => {
+                    const allowedControl = [
+                      "Backspace",
+                      "Delete",
+                      "Tab",
+                      "ArrowLeft",
+                      "ArrowRight",
+                      "Home",
+                      "End",
+                    ];
+                    if (allowedControl.includes(e.key) || e.ctrlKey || e.metaKey) return;
+                    if (isDiscreteUom(unitOfMeasure)) {
+                      if (!/^\d$/.test(e.key)) e.preventDefault();
+                    } else {
+                      if (!/^[\d.]$/.test(e.key) || (e.key === "." && netQtyPerUnit.includes("."))) {
+                        e.preventDefault();
+                      }
+                    }
+                  }}
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    if (isDiscreteUom(unitOfMeasure)) {
+                      const cleaned = raw.replace(/\D/g, "");
+                      setNetQtyPerUnit(cleaned);
+                    } else {
+                      const cleaned = raw.replace(/[^0-9.]/g, "").replace(/(\..*)\./g, "$1");
+                      setNetQtyPerUnit(cleaned);
+                    }
+                    setErrorMsg("");
+                  }}
+                  placeholder={isDiscreteUom(unitOfMeasure) ? "VD: 2" : "VD: 0.025"}
+                  className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600 font-bold"
+                />
+                {isDiscreteUom(unitOfMeasure) && (
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    Đơn vị {unitOfMeasure}: chỉ nhập số nguyên (1, 2, 3...).
+                  </p>
+                )}
               </div>
             </>
           )}

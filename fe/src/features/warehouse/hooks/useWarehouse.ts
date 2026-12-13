@@ -49,6 +49,8 @@ export function useCommitGoodsReceipt() {
       qc.invalidateQueries({ queryKey: ["warehouse"] });
       qc.invalidateQueries({ queryKey: ["inventory"] });
       qc.invalidateQueries({ queryKey: ["purchase-orders"] });
+      qc.invalidateQueries({ queryKey: ["order-space"] });
+      qc.invalidateQueries({ queryKey: ["sales-orders"] });
     },
   });
 }
@@ -74,13 +76,18 @@ export function useOrderAllocations(orderId: number | null) {
 export function useIssueOrderAllocations() {
   const qc = useQueryClient();
   return useMutation({
+    meta: { skipGlobalErrorToast: true },
     mutationFn: ({ orderId, reason }: { orderId: number; reason?: string }) =>
       warehouseApi.issueOrderAllocations(orderId, reason),
     onSuccess: (_, variables) => {
+      qc.invalidateQueries({ queryKey: ["warehouse"] });
       qc.invalidateQueries({ queryKey: ["warehouse", "order-allocations", variables.orderId] });
       qc.invalidateQueries({ queryKey: ["warehouse", "issue-orders"] });
       qc.invalidateQueries({ queryKey: ["inventory"] });
       qc.invalidateQueries({ queryKey: ["production"] });
+      qc.invalidateQueries({ queryKey: ["order-space"] });
+      qc.invalidateQueries({ queryKey: ["order-space-batches"] });
+      qc.invalidateQueries({ queryKey: ["sales-orders"] });
     },
   });
 }

@@ -91,22 +91,38 @@ export default function GoodsIssueDetailPage() {
   const totalReserved = allocations.reduce((s, a) => s + a.reservedQty, 0);
   const totalIssued = allocations.reduce((s, a) => s + a.issuedQty, 0);
   const totalShortage = allocations.reduce((s, a) => s + a.shortageQty, 0);
+  // Chỉ những dòng đang thực sự ở trạng thái RESERVED mới có thể bấm Xuất kho (các dòng ISSUED_TO_SHOP chỉ còn giữ lại quỹ hao hụt BOM)
+  const issuableAllocations = allocations.filter(
+    (a) =>
+      String(a.allocationStatus || "").toUpperCase() === "RESERVED" &&
+      a.reservedQty > 0,
+  );
+  const issuableReservedQty = issuableAllocations.reduce(
+    (s, a) => s + a.reservedQty,
+    0,
+  );
+  const isAllIssuedToShop =
+    allocations.length > 0 &&
+    issuableAllocations.length === 0 &&
+    totalIssued > 0 &&
+    totalShortage <= 0;
+
   // Chỉ cho phép xuất kho MỘT PHẦN (Overdrive) khi Tổ trưởng ĐÃ phát hành lệnh Overdrive
   const hasOverdriveOrder = orderBatches.some(
     (b) => b.isOverdriver && b.batchStatus !== "DONE",
   );
-  const isPartialIssue = totalShortage > 0 && totalReserved > 0;
+  const isPartialIssue = totalShortage > 0 && issuableReservedQty > 0;
   const canIssuePartialOverdrive = isPartialIssue && hasOverdriveOrder;
   const isIssueDisabled =
     issueMutation.isPending ||
-    totalReserved <= 0 ||
+    issuableAllocations.length === 0 ||
     (isPartialIssue && !hasOverdriveOrder);
 
   const handleConfirmIssue = () => {
     if (!numericOrderId) return;
-    if (totalReserved <= 0) {
-      toast.error(
-        "Đơn hàng này không còn vật tư ở trạng thái giữ chỗ (cần xuất) để thực hiện xuất kho.",
+    if (issuableAllocations.length === 0) {
+      toast.info(
+        "Toàn bộ vật tư định mức của đơn hàng đã được xuất kho xuống phân xưởng.",
       );
       return;
     }
@@ -307,13 +323,17 @@ export default function GoodsIssueDetailPage() {
           {!readOnly && (
             <div className="px-6 py-4 border-t border-slate-200 bg-slate-50/50 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="text-xs text-slate-600">
-                {totalReserved <= 0 ? (
+                {isAllIssuedToShop ? (
+                  <span className="text-emerald-700 font-semibold">
+                    ✓ Toàn bộ vật tư định mức của đơn hàng đã được xuất kho xuống phân xưởng (phần giữ chỗ còn lại là quỹ hao hụt BOM dự phòng).
+                  </span>
+                ) : issuableAllocations.length === 0 ? (
                   <span>
                     Tất cả vật tư giữ chỗ đã được xuất kho hoặc chưa phân bổ giữ chỗ.
                   </span>
                 ) : canIssuePartialOverdrive ? (
                   <span className="text-amber-700 font-semibold">
-                    ⚡ Tổ trưởng đã phát hành lệnh chạy trước (Overdrive). Bạn có thể xuất trước phần vật tư đã giữ chỗ ({fmtNum(totalReserved)}) xuống phân xưởng (còn thiếu {fmtNum(totalShortage)}).
+                    ⚡ Tổ trưởng đã phát hành lệnh chạy trước (Overdrive). Bạn có thể xuất trước phần vật tư đã giữ chỗ ({fmtNum(issuableReservedQty)}) xuống phân xưởng (còn thiếu {fmtNum(totalShortage)}).
                   </span>
                 ) : isPartialIssue ? (
                   <span className="text-rose-600 font-semibold">

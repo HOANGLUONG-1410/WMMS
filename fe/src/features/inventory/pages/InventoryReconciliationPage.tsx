@@ -1,11 +1,13 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 import { ApiError } from "../../../lib/api/apiError";
 import { HeaderTopLeft } from "../../../components/layout/WmmsAppShell";
 import { useWmms } from "../../auth/hooks/WmmsContext";
 import { useSession } from "../../auth/store/SessionContext";
 import { orderIntakeApi } from "../../../services/wmmsApi";
 import { mrpApi } from "../api/mrpApi";
+import { useWmmsRealtime } from "../../notifications/hooks/useWmmsRealtime";
 import { formatDotNumber } from "../../../lib/numberFormat";
 import type {
   AutoAllocationResultDto,
@@ -38,6 +40,7 @@ const SUPPLY_BADGE_CLASS: Record<string, string> = {
 
 export default function InventoryReconciliationPage() {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const [searchParams] = useSearchParams();
   const { currentSpaceKey, setCurrentSpaceKey } = useWmms();
   const { currentUser } = useSession();
@@ -189,6 +192,17 @@ export default function InventoryReconciliationPage() {
   useEffect(() => {
     loadOrderSpaceData(activeSpaceKey);
   }, [activeSpaceKey]);
+
+  // Đồng bộ real-time qua SignalR khi có thay đổi BOM, Nhập/Xuất kho hoặc Khóa phân bổ vật tư
+  useWmmsRealtime(
+    ["BOM", "INVENTORY", "PR_", "PO_", "GRN", "GOODS_ISSUED", "READY_FOR_GOODS_ISSUE", "ORDER_"],
+    (ev) => {
+      if (ev.spaceKey && activeSpaceKey && ev.spaceKey !== activeSpaceKey) return;
+      void loadOrderSpaceData(activeSpaceKey);
+      void queryClient.invalidateQueries({ queryKey: ["order-space"] });
+    },
+    Boolean(activeSpaceKey),
+  );
 
   // Thực thi Khóa phân bổ mềm (Soft-Allocation) & Gom PR ngày cho Space này
   const handleExecuteAutoAllocation = async () => {

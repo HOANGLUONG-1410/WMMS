@@ -173,6 +173,8 @@ export function useSaveBomDraft() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["bom"] });
+      queryClient.invalidateQueries({ queryKey: ["order-space"] });
+      queryClient.invalidateQueries({ queryKey: ["sales-orders"] });
     },
   });
 }
@@ -184,6 +186,8 @@ export function useApproveBom() {
     mutationFn: (bomId: number) => bomApi.approveBom(bomId),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["bom"] });
+      queryClient.invalidateQueries({ queryKey: ["order-space"] });
+      queryClient.invalidateQueries({ queryKey: ["sales-orders"] });
     },
   });
 }
@@ -210,6 +214,8 @@ export function useConfirmBomStaging() {
     mutationFn: (payload: ConfirmBomStagingRequestDto) => bomApi.confirmBomStaging(payload),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["bom"] });
+      queryClient.invalidateQueries({ queryKey: ["order-space"] });
+      queryClient.invalidateQueries({ queryKey: ["sales-orders"] });
     },
   });
 }

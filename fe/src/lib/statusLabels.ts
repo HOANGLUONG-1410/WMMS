@@ -122,7 +122,7 @@ const AUDIT_ACTION: Record<string, string> = {
   BATCH_GOODS_ISSUED_UNLOCKED: "Mở khóa lô sau xuất kho vật tư",
   BATCH_STEP_UPDATED: "Cập nhật công đoạn sản xuất",
   BATCH_STAGE_ADVANCED: "Chuyển công đoạn sản xuất",
-  QC_INSPECTION_RECORDED: "Ghi nhận nghiệm thu KCS",
+  QC_INSPECTION_RECORDED: "Ghi nhận kiểm tra SP",
   REWORK_SUB_BATCH_SPAWNED: "Tách lô phụ xử lý lỗi (3%)",
   HOLD_POINT_BLOCKED: "Khóa lô tại chốt kiểm soát Hold Point",
   HOLD_POINT_OVERDRIVE_REQUESTED: "Gửi yêu cầu chạy trước (Overdrive)",

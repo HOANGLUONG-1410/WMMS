@@ -13,7 +13,6 @@ import type {
   ScrapVarianceReportDto,
 } from "../../dashboard/types";
 
-const fmtPct = (v: number) => `${Number(v || 0).toFixed(1)}%`;
 const fmtQty = (v?: number | null) => formatDotNumber(v, 4);
 
 /** Bảng tóm tắt ngắn gọn dành cho Chủ xưởng: chỉ hiển thị cần bù bao nhiêu & thiếu bao nhiêu (không hiện công thức từng bước). */
@@ -239,7 +238,7 @@ export default function ReplacementApprovalPage() {
   );
 
   const items = report?.items || [];
-  // Chỉ hiển thị các mục đã được KCS/Tổ trưởng gửi đơn đối chiếu cấp bù lên Chủ xưởng hoặc Chủ xưởng đã duyệt phát hành lô bù
+  // Chỉ hiển thị các mục đã được Kiểm tra SP/Tổ trưởng gửi đơn đối chiếu cấp bù lên Chủ xưởng hoặc Chủ xưởng đã duyệt phát hành lô bù
   const approvalQueueItems = items.filter(
     (x) => Boolean(x.hasSubmittedReplenishRequest) || (x.totalReplenishedQty ?? 0) > 0,
   );
@@ -268,7 +267,7 @@ export default function ReplacementApprovalPage() {
       // 1. Dòng vừa mới duyệt luôn ghim ngay dòng đầu tiên để người dùng thấy trạng thái "Đã duyệt"
       if (a.orderItemId === lastApprovedOrderItemId) return -1;
       if (b.orderItemId === lastApprovedOrderItemId) return 1;
-      // 2. Dòng đang chờ duyệt phát hành lô bù (đã được KCS gửi đơn)
+      // 2. Dòng đang chờ duyệt phát hành lô bù (đã được Kiểm tra SP gửi đơn)
       const aCan = a.canIssueReplenishLot && a.hasSubmittedReplenishRequest ? 1 : 0;
       const bCan = b.canIssueReplenishLot && b.hasSubmittedReplenishRequest ? 1 : 0;
       if (aCan !== bCan) return bCan - aCan;
@@ -435,11 +434,11 @@ export default function ReplacementApprovalPage() {
         </div>
       )}
 
-      {/* KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+      {/* 3 KPI Cards (đã bỏ khung tỷ lệ lỗi Kiểm tra SP thực tế TB / hao hụt BOM TB) */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
         <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs">
           <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
-            Đơn KCS đã gửi chờ duyệt bù
+            Đơn Kiểm tra SP đã gửi chờ duyệt bù
           </span>
           <div className="text-2xl font-extrabold text-amber-600 mt-2">
             {isLoading ? "—" : pendingApprovalCount}
@@ -458,7 +457,7 @@ export default function ReplacementApprovalPage() {
             <span className="text-sm font-semibold text-slate-400">SP</span>
           </div>
           <span className="text-xs text-slate-500 mt-1 block">
-            Phôi hủy không phục hồi từ KCS
+            Phôi hủy không phục hồi từ Kiểm tra SP
           </span>
         </div>
 
@@ -470,22 +469,7 @@ export default function ReplacementApprovalPage() {
             {isLoading ? "—" : report?.exceededThresholdItemsCount ?? 0}
           </div>
           <span className="text-xs text-slate-500 mt-1 block">
-            Hao hụt BOM TB:{" "}
-            {fmtPct(report?.averagePlannedBomScrapRatePercent ?? 0)}
-          </span>
-        </div>
-
-        <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs">
-          <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
-            Tỷ lệ lỗi KCS thực tế TB
-          </span>
-          <div className="text-2xl font-extrabold text-blue-700 mt-2">
-            {isLoading
-              ? "—"
-              : fmtPct(report?.averageActualDefectScrapRatePercent ?? 0)}
-          </div>
-          <span className="text-xs text-slate-500 mt-1 block">
-            Chênh lệch tổng: {fmtPct(report?.overallScrapVariancePercent ?? 0)}
+            Các dòng sản phẩm phát sinh vượt định mức
           </span>
         </div>
       </div>
@@ -525,21 +509,20 @@ export default function ReplacementApprovalPage() {
                 <th className="py-3 px-4">SL đặt / Đạt</th>
                 <th className="py-3 px-4">Làm lại (Rework)</th>
                 <th className="py-3 px-4">Phế phẩm (Scrap)</th>
-                <th className="py-3 px-4">Hao hụt BOM / Thực tế</th>
-                <th className="py-3 px-4">Đánh giá</th>
+                <th className="py-3 px-4 min-w-[300px]">Đánh giá</th>
                 <th className="py-3 px-4 text-right">Thao tác</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200 text-sm">
               {isLoading ? (
                 <tr>
-                  <td colSpan={8} className="py-8 text-center text-slate-500">
+                  <td colSpan={7} className="py-8 text-center text-slate-500">
                     Đang tải danh sách sản lượng &amp; phế phẩm...
                   </td>
                 </tr>
               ) : filteredItems.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-8 text-center text-slate-500">
+                  <td colSpan={7} className="py-8 text-center text-slate-500">
                     Không có dòng sản phẩm nào khớp điều kiện lọc.
                   </td>
                 </tr>
@@ -566,23 +549,19 @@ export default function ReplacementApprovalPage() {
                     <td className="py-3.5 px-4 font-semibold text-amber-700">
                       {item.totalReworkQty} SP
                     </td>
-                    <td className="py-3.5 px-4 font-bold text-rose-600">
+                    <td className="py-3.5 px-4 font-bold text-rose-600 whitespace-nowrap">
                       {item.totalScrappedQty} SP
                     </td>
-                    <td className="py-3.5 px-4 text-xs text-slate-700">
-                      BOM: {fmtPct(item.plannedBomScrapRatePercent)} • Thực tế:{" "}
-                      <strong>{fmtPct(item.actualDefectRatePercent)}</strong>
-                    </td>
                     <td className="py-3.5 px-4">
-                      <span
-                        className={`inline-flex px-2.5 py-0.5 rounded-full text-xs font-bold border ${item.totalScrappedQty > 0 ||
+                      <div
+                        className={`px-3 py-1.5 rounded-lg text-xs font-medium leading-relaxed border ${item.totalScrappedQty > 0 ||
                           item.isExceedingPlannedScrap
-                          ? "bg-rose-50 text-rose-700 border-rose-200"
-                          : "bg-emerald-50 text-emerald-700 border-emerald-200"
+                          ? "bg-rose-50/80 text-rose-800 border-rose-200"
+                          : "bg-emerald-50/80 text-emerald-800 border-emerald-200"
                           }`}
                       >
                         {item.varianceEvaluation || "Ổn định"}
-                      </span>
+                      </div>
                     </td>
                     <td className="py-3.5 px-4 text-right whitespace-nowrap">
                       {item.canIssueReplenishLot && item.hasSubmittedReplenishRequest ? (
@@ -649,7 +628,7 @@ export default function ReplacementApprovalPage() {
                   Sản phẩm: <strong>{selectedItem.productName}</strong>
                 </div>
                 <div>
-                  Phế phẩm KCS ghi nhận:{" "}
+                  Phế phẩm Kiểm tra SP ghi nhận:{" "}
                   <strong className="text-rose-600">
                     {selectedItem.totalScrappedQty} SP
                   </strong>

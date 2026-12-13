@@ -34,6 +34,7 @@ export default function BomBuilderPage() {
   // Modal tùy chỉnh quy trình sản xuất cho sản phẩm đang chọn
   const [routingModalItem, setRoutingModalItem] = useState<OrderSpaceLineItemForBom | null>(null);
   const [routingStages, setRoutingStages] = useState<RoutingStageDto[]>([]);
+  const [isRoutingLocked, setIsRoutingLocked] = useState<boolean>(false);
   const [isLoadingRouting, setIsLoadingRouting] = useState<boolean>(false);
 
   const [toastBanner, setToastBanner] = useState<{
@@ -116,9 +117,16 @@ export default function BomBuilderPage() {
     setToastBanner(null);
     try {
       let stages: RoutingStageDto[] = [];
+      let locked = item.itemStatus === "IN_PROD" || item.itemStatus === "DONE";
       try {
         const res = await bomApi.getProductRouting(item.productId);
-        const raw = res?.data as RoutingStageDto[] | { stages?: RoutingStageDto[] } | undefined;
+        const raw = res?.data as
+          | RoutingStageDto[]
+          | { stages?: RoutingStageDto[]; isLockedForProduction?: boolean }
+          | undefined;
+        if (!Array.isArray(raw) && raw?.isLockedForProduction) {
+          locked = true;
+        }
         const resolved = Array.isArray(raw) ? raw : Array.isArray(raw?.stages) ? raw.stages : [];
         if (resolved.length > 0) {
           stages = resolved;
@@ -132,6 +140,7 @@ export default function BomBuilderPage() {
         stages = defRes?.data || [];
       }
 
+      setIsRoutingLocked(locked);
       setRoutingStages(stages);
       setRoutingModalItem(item);
     } catch (err: any) {
@@ -318,10 +327,11 @@ export default function BomBuilderPage() {
         )}
       </div>
 
-      {/* Modal: Tùy chỉnh quy trình sản xuất */}
+      {/* Modal: Tùy chỉnh / Xem quy trình sản xuất */}
       <DynamicRoutingModal
         isOpen={Boolean(routingModalItem)}
         stages={routingStages}
+        readOnly={isRoutingLocked}
         onClose={() => setRoutingModalItem(null)}
         onSave={handleSaveProductRouting}
       />

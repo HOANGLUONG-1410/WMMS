@@ -46,8 +46,25 @@ export interface ProductionBatchDto {
   goodsIssuedUnlocked: boolean;
   batchStatus: ProductionBatchStatus | string;
   batchStatusText?: string;
+  originDefectDescription?: string | null;
+  originDefectDetails?: BatchStepDefectDetailDto[];
   createdAt: string;
   steps: BatchRoutingStepDto[];
+}
+
+/**
+ * Chi tiết lỗi KCS ghi nhận tại công đoạn thực thi (hiển thị cho Tổ trưởng & quản lý)
+ */
+export interface BatchStepDefectDetailDto {
+  defectLogId: number;
+  defectCode: string;
+  defectName: string;
+  defectQty: number;
+  handlingMethod?: string | null;
+  defectLocation?: string | null;
+  disposition: "REWORK_SUB_CARD" | "SCRAP_REPLENISH" | string;
+  spawnedSubBatchCode?: string | null;
+  inspectedAt: string;
 }
 
 /**
@@ -60,9 +77,6 @@ export interface BatchRoutingStepDto {
   stageName: string;
   workstationCode: string;
   workstationName: string;
-  qualityGateCode: string;
-  qualityGateName: string;
-  inspectionCriteria: string;
   isHoldPoint: boolean;
   targetQty: number;
   passedQty: number;
@@ -70,6 +84,32 @@ export interface BatchRoutingStepDto {
   stepStatus: BatchStepStatus | string;
   stepStatusText?: string;
   completedAt?: string | null;
+  inspectedAt?: string | null;
+  defectDetails?: BatchStepDefectDetailDto[];
+}
+
+/**
+ * DTO Tổ trưởng lập đơn xác nhận hoàn thiện sản phẩm tại công đoạn hiện tại và gửi thông báo QC kiểm tra
+ */
+export interface RequestStageQcInspectionDto {
+  batchStepId: number;
+  notes?: string | null;
+}
+
+/**
+ * DTO Kết quả Tổ trưởng xác nhận hoàn thiện công đoạn
+ */
+export interface RequestStageQcInspectionResultDto {
+  batchId: number;
+  batchCode: string;
+  batchStepId: number;
+  stageSequence: number;
+  stageName: string;
+  completedQty: number;
+  stepStatus: BatchStepStatus | string;
+  batchStatus: ProductionBatchStatus | string;
+  requestedAt: string;
+  message: string;
 }
 
 /**
@@ -113,6 +153,17 @@ export interface AdvanceStepRequestDto {
 }
 
 /**
+ * Chi tiết từng dòng lỗi QC tự điền khi nghiệm thu KCS
+ */
+export interface QcDefectEntryDto {
+  defectName: string;
+  defectQty: number;
+  handlingMethod: string;
+  defectLocation: string;
+  disposition?: "REWORK_SUB_CARD" | "SCRAP_REPLENISH" | string;
+}
+
+/**
  * DTO Ghi nhận kết quả kiểm định KCS tại cổng QC Gate (SC-19, QT-06, KBN01)
  */
 export interface RecordQcInspectionDto {
@@ -122,8 +173,16 @@ export interface RecordQcInspectionDto {
   failQty: number;
   defectCode?: string | null;
   defectName?: string | null;
+  defectEntries?: QcDefectEntryDto[] | null;
   disposition: "REWORK_SUB_CARD" | "SCRAP_REPLENISH" | string;
   notes?: string | null;
+}
+
+export interface SpawnedSubBatchInfoDto {
+  subBatchId: number;
+  subBatchCode: string;
+  defectQty: number;
+  defectName: string;
 }
 
 /**
@@ -139,6 +198,9 @@ export interface QcInspectionResultDto {
   isBranched: boolean;
   spawnedSubBatchId?: number | null;
   spawnedSubBatchCode?: string | null;
+  spawnedSubBatches?: SpawnedSubBatchInfoDto[];
+  reworkQty?: number;
+  scrappedQty?: number;
   requiresScrapReplenishment?: boolean;
   shortageMaterialsCount?: number;
   consolidatedPrCode?: string | null;

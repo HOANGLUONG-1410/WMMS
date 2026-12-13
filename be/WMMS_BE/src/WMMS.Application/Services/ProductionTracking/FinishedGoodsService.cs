@@ -1,5 +1,6 @@
 using System.Text.Json;
 using WMMS.Application.DTOs.ProductionTracking;
+using WMMS.Application.Interfaces.External;
 using WMMS.Application.Interfaces.Repositories;
 using WMMS.Application.Interfaces.Services;
 using WMMS.Domain.Constants;
@@ -17,10 +18,14 @@ namespace WMMS.Application.Services.ProductionTracking;
 public class FinishedGoodsService : IFinishedGoodsService
 {
     private readonly IUnitOfWork _unitOfWork;
+    private readonly INotificationHubService? _notificationHubService;
 
-    public FinishedGoodsService(IUnitOfWork unitOfWork)
+    public FinishedGoodsService(
+        IUnitOfWork unitOfWork,
+        INotificationHubService? notificationHubService = null)
     {
         _unitOfWork = unitOfWork;
+        _notificationHubService = notificationHubService;
     }
 
     /// <inheritdoc />
@@ -146,7 +151,7 @@ public class FinishedGoodsService : IFinishedGoodsService
             {
                 StepStatusEnum.WAITING => "Chờ thực hiện",
                 StepStatusEnum.IN_PROGRESS => "Đang gia công",
-                StepStatusEnum.QC_PENDING => "Đang chờ kiểm định KCS",
+                StepStatusEnum.QC_PENDING => "Đang chờ Kiểm tra SP",
                 StepStatusEnum.BLOCKED => "Đang bị khóa tại trạm dừng kỹ thuật",
                 _ => incompleteStep.StepStatus.ToString()
             };
@@ -177,7 +182,7 @@ public class FinishedGoodsService : IFinishedGoodsService
         if (finalCompletedQty < batch.BatchQty)
         {
             throw new AppException(
-                $"Số lượng thành phẩm bàn giao ({finalCompletedQty}) phải khớp với toàn bộ sản lượng đã nghiệm thu đạt chuẩn của lô ({batch.BatchQty}). Nếu phát sinh hao hụt/lỗi ở khâu đóng gói, vui lòng ghi nhận tại bước kiểm định KCS trước khi đóng lô.",
+                $"Số lượng thành phẩm bàn giao ({finalCompletedQty}) phải khớp với toàn bộ sản lượng đã nghiệm thu đạt chuẩn của lô ({batch.BatchQty}). Nếu phát sinh hao hụt/lỗi ở khâu đóng gói, vui lòng ghi nhận tại bước Kiểm tra SP trước khi đóng lô.",
                 400,
                 MessageCodes.Msg13ValidationError);
         }
@@ -346,6 +351,33 @@ public class FinishedGoodsService : IFinishedGoodsService
 
             await _unitOfWork.SaveChangesAsync(cancellationToken);
             await _unitOfWork.CommitTransactionAsync();
+
+            var resolvedPoNumber = order?.PoNumber ?? batch.OrderItem?.CustomerOrder?.PoNumber ?? string.Empty;
+            var resolvedProductSku = targetOrderItem?.Product?.ProductSku ?? batch.OrderItem?.Product?.ProductSku ?? string.Empty;
+            var resolvedProductName = targetOrderItem?.Product?.ProductName ?? batch.OrderItem?.Product?.ProductName ?? string.Empty;
+            var resolvedSpaceKey = order?.OrderSpace?.SpaceKey;
+
+            if (_notificationHubService != null)
+            {
+                try
+                {
+                    await _notificationHubService.NotifyFinishedGoodsReceivedAsync(
+                        batch.BatchId,
+                        batch.BatchCode,
+                        resolvedPoNumber,
+                        resolvedSpaceKey,
+                        resolvedProductSku,
+                        resolvedProductName,
+                        finalCompletedQty,
+                        request.WarehouseLocation,
+                        currentUserId > 0 ? currentUserId : null,
+                        cancellationToken);
+                }
+                catch
+                {
+                    // Không làm ảnh hưởng kết quả nhập kho thành phẩm đã commit
+                }
+            }
 
             var remainingQty = Math.Max(0, orderedQty - totalCompletedForOrderItem);
             var completionPercent = orderedQty > 0

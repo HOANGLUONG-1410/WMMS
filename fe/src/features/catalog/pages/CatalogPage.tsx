@@ -15,8 +15,8 @@ export default function CatalogPage() {
   );
   const effectiveTab: ActiveTab = isPurchasing ? "materials" : activeTab;
 
-  // Fetch dữ liệu tóm tắt cho stats bar
-  const { data: products } = useVisualProducts();
+  // Fetch dữ liệu tóm tắt cho stats bar (không gọi API sản phẩm khi đang ở vai trò PURCHASING để tránh lỗi 403)
+  const { data: products } = useVisualProducts(undefined, !isPurchasing);
   const { data: materials } = useMaterials();
 
   const totalProducts = products?.length ?? 0;

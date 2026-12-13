@@ -76,6 +76,10 @@ public class ProductionBatchDto
     public string BatchStatus { get; set; } = "LOCKED";
     public string BatchStatusText => WmmsStatusLabelHelper.ToBatchStatusLabel(BatchStatus);
     public string BatchStatusLabel => WmmsStatusLabelHelper.ToBatchStatusLabel(BatchStatus);
+    /// <summary>Mô tả chi tiết lỗi KCS gốc đã sinh ra thẻ nhánh phụ sửa chữa (REWORK_SUB_CARD).</summary>
+    public string? OriginDefectDescription { get; set; }
+    /// <summary>Danh sách chi tiết từng lỗi KCS gốc (tên lỗi, số lượng, phương án xử lý, vị trí lỗi) của thẻ nhánh phụ sửa chữa.</summary>
+    public List<BatchStepDefectDetailDto> OriginDefectDetails { get; set; } = new();
     public DateTime CreatedAt { get; set; }
     public List<BatchRoutingStepDto> Steps { get; set; } = new();
 }
@@ -91,9 +95,6 @@ public class BatchRoutingStepDto
     public string StageName { get; set; } = string.Empty;
     public string WorkstationCode { get; set; } = string.Empty;
     public string WorkstationName { get; set; } = string.Empty;
-    public string QualityGateCode { get; set; } = string.Empty;
-    public string QualityGateName { get; set; } = string.Empty;
-    public string InspectionCriteria { get; set; } = string.Empty;
     public bool IsHoldPoint { get; set; }
     public int TargetQty { get; set; }
     public int PassedQty { get; set; }
@@ -102,6 +103,59 @@ public class BatchRoutingStepDto
     public string StepStatusText => WmmsStatusLabelHelper.ToStepStatusLabel(StepStatus);
     public string StepStatusLabel => WmmsStatusLabelHelper.ToStepStatusLabel(StepStatus);
     public DateTime? CompletedAt { get; set; }
+    /// <summary>Ngày giờ bộ phận QC hoàn tất kiểm tra công đoạn này.</summary>
+    public DateTime? InspectedAt { get; set; }
+    /// <summary>Danh sách mô tả chi tiết lỗi KCS đã ghi nhận tại công đoạn này để Tổ trưởng theo dõi và xử lý.</summary>
+    public List<BatchStepDefectDetailDto> DefectDetails { get; set; } = new();
+}
+
+/// <summary>
+/// DTO chi tiết lỗi KCS ghi nhận tại một công đoạn thực thi (trả về cho Tổ trưởng &amp; quản lý phân xưởng).
+/// </summary>
+public class BatchStepDefectDetailDto
+{
+    public long DefectLogId { get; set; }
+    public string DefectCode { get; set; } = string.Empty;
+    /// <summary>Tên lỗi kỹ thuật (ví dụ: Xước bề mặt, Nứt phôi gỗ).</summary>
+    public string DefectName { get; set; } = string.Empty;
+    /// <summary>Số lượng sản phẩm mắc lỗi này.</summary>
+    public int DefectQty { get; set; }
+    /// <summary>Phương án xử lý kỹ thuật chi tiết của QC (ví dụ: Mài và đánh bóng).</summary>
+    public string? HandlingMethod { get; set; }
+    /// <summary>Vị trí phát sinh lỗi trên sản phẩm (ví dụ: Bề mặt gỗ, Góc cạnh).</summary>
+    public string? DefectLocation { get; set; }
+    public string Disposition { get; set; } = string.Empty;
+    public string? SpawnedSubBatchCode { get; set; }
+    public DateTime InspectedAt { get; set; }
+}
+
+/// <summary>
+/// DTO Tổ trưởng lập đơn xác nhận hoàn thiện sản phẩm tại công đoạn hiện tại và gửi chuông thông báo cho QC kiểm tra.
+/// </summary>
+public class RequestStageQcInspectionDto
+{
+    /// <summary>Mã công đoạn thực thi vừa hoàn thiện (<c>BatchStepId</c>).</summary>
+    public long BatchStepId { get; set; }
+
+    /// <summary>Ghi chú bàn giao của Tổ trưởng gửi bộ phận QC.</summary>
+    public string? Notes { get; set; }
+}
+
+/// <summary>
+/// DTO Kết quả Tổ trưởng xác nhận hoàn thiện công đoạn và gửi yêu cầu kiểm tra tới bộ phận QC.
+/// </summary>
+public class RequestStageQcInspectionResultDto
+{
+    public long BatchId { get; set; }
+    public string BatchCode { get; set; } = string.Empty;
+    public long BatchStepId { get; set; }
+    public int StageSequence { get; set; }
+    public string StageName { get; set; } = string.Empty;
+    public int CompletedQty { get; set; }
+    public string StepStatus { get; set; } = "QC_PENDING";
+    public string BatchStatus { get; set; } = "QC_PENDING";
+    public DateTime RequestedAt { get; set; }
+    public string Message { get; set; } = string.Empty;
 }
 
 /// <summary>
@@ -142,6 +196,31 @@ public class AdvanceStepRequestDto
 }
 
 /// <summary>
+/// DTO chi tiết từng dòng lỗi QC ghi nhận trong một lần nghiệm thu KCS (tên lỗi, số lượng sản phẩm, phương án xử lý, vị trí lỗi).
+/// Mỗi dòng lỗi sẽ được lưu thành 1 bản ghi riêng biệt trong bảng <c>defect_logs</c>.
+/// </summary>
+public class QcDefectEntryDto
+{
+    /// <summary>Tên lỗi kỹ thuật (ví dụ: Xước bề mặt).</summary>
+    public string DefectName { get; set; } = string.Empty;
+
+    /// <summary>Số lượng sản phẩm bị lỗi này (phải lớn hơn 0; tổng số lượng các dòng lỗi phải bằng FailQty).</summary>
+    public int DefectQty { get; set; }
+
+    /// <summary>Phương án xử lý kỹ thuật cụ thể do QC đề xuất (ví dụ: Mài và đánh bóng).</summary>
+    public string HandlingMethod { get; set; } = string.Empty;
+
+    /// <summary>Vị trí lỗi trên sản phẩm (ví dụ: Bề mặt gỗ, Cạnh bàn).</summary>
+    public string DefectLocation { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Phân loại xử lý riêng cho dòng lỗi này: <c>REWORK_SUB_CARD</c> (Tách lô phụ sửa chữa) hoặc <c>SCRAP_REPLENISH</c> (Hủy phế phẩm &amp; sản xuất bù).
+    /// Cho phép trong cùng 1 lần kiểm tra vừa có dòng lỗi sửa chữa vừa có dòng lỗi hỏng hẳn.
+    /// </summary>
+    public string? Disposition { get; set; }
+}
+
+/// <summary>
 /// DTO Ghi nhận kết quả kiểm định KCS tại cổng QC Gate và kích hoạt tách nhánh 97%-3% (SC-19, QT-06, KBN01).
 /// </summary>
 public class RecordQcInspectionDto
@@ -161,14 +240,28 @@ public class RecordQcInspectionDto
     /// <summary>Mã loại lỗi vi phạm (ví dụ: ERR_CUT_01, ERR_WOOD_01).</summary>
     public string? DefectCode { get; set; }
 
-    /// <summary>Tên chi tiết mô tả lỗi (ví dụ: Vát mộng không khít, nứt phôi thô).</summary>
+    /// <summary>Tên chi tiết mô tả lỗi (tương thích ngược khi không gửi DefectEntries).</summary>
     public string? DefectName { get; set; }
+
+    /// <summary>Danh sách chi tiết từng dòng lỗi QC tự điền (Tên lỗi, Số lượng sản phẩm, Phương án xử lý, Vị trí lỗi).</summary>
+    public List<QcDefectEntryDto>? DefectEntries { get; set; }
 
     /// <summary>Phương án xử lý lỗi: REWORK_SUB_CARD (Tách thẻ nhánh viền cam 3%) hoặc SCRAP_REPLENISH (Lô làm bù hủy hoàn toàn).</summary>
     public string Disposition { get; set; } = "REWORK_SUB_CARD";
 
     /// <summary>Ghi chú của KCS.</summary>
     public string? Notes { get; set; }
+}
+
+/// <summary>
+/// DTO thông tin từng thẻ lô phụ sửa chữa được tách ra theo từng dòng lỗi cụ thể.
+/// </summary>
+public class SpawnedSubBatchInfoDto
+{
+    public long SubBatchId { get; set; }
+    public string SubBatchCode { get; set; } = string.Empty;
+    public int DefectQty { get; set; }
+    public string DefectName { get; set; } = string.Empty;
 }
 
 /// <summary>
@@ -185,6 +278,12 @@ public class QcInspectionResultDto
     public bool IsBranched { get; set; }
     public long? SpawnedSubBatchId { get; set; }
     public string? SpawnedSubBatchCode { get; set; }
+    /// <summary>Danh sách toàn bộ các thẻ lô phụ sửa chữa vừa được tách riêng theo từng đơn lỗi.</summary>
+    public List<SpawnedSubBatchInfoDto> SpawnedSubBatches { get; set; } = new();
+    /// <summary>Tổng số lượng sản phẩm tách nhánh sửa chữa (REWORK_SUB_CARD) trong lần kiểm tra này.</summary>
+    public int ReworkQty { get; set; }
+    /// <summary>Tổng số lượng sản phẩm phế phẩm hỏng hẳn (SCRAP_REPLENISH) cần cấp bù trong lần kiểm tra này.</summary>
+    public int ScrappedQty { get; set; }
     /// <summary>Cờ đánh dấu phát sinh phế phẩm cần kích hoạt quy trình cấp bù nguyên vật liệu (SCRAP_REPLENISH).</summary>
     public bool RequiresScrapReplenishment { get; set; }
     public string Message { get; set; } = string.Empty;

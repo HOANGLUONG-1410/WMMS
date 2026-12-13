@@ -1,7 +1,9 @@
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 import { poStatusLabel } from "../../../lib/statusLabels";
 import { useGoodsReceiptHistory, useWarehouseDailyHistory } from "../hooks/useWarehouse";
+import { useWmmsRealtime } from "../../notifications/hooks/useWmmsRealtime";
 import { formatDotNumber } from "../../../lib/numberFormat";
 import type { GoodsReceiptHistoryItem } from "../types";
 
@@ -43,7 +45,17 @@ const fmtDateTime = (v?: string | null) => {
 
 export default function WarehouseHistoryPage() {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState<"receipts" | "daily">("receipts");
+
+  // Đồng bộ real-time qua SignalR khi Thủ kho xác nhận nhập kho (GRN), xuất kho vật tư hoặc có cập nhật PO/kho
+  useWmmsRealtime(
+    ["GRN", "GOODS_ISSUED", "PO_", "INVENTORY", "READY_FOR_GOODS_ISSUE", "PRODUCTION"],
+    () => {
+      void queryClient.invalidateQueries({ queryKey: ["warehouse", "goods-receipts-history"] });
+      void queryClient.invalidateQueries({ queryKey: ["warehouse", "daily-history"] });
+    },
+  );
 
   // Bộ lọc Tab 1: Lịch sử nhận hàng theo đơn PO
   const [receiptSearchInput, setReceiptSearchInput] = useState("");

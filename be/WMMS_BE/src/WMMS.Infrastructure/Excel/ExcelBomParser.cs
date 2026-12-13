@@ -290,9 +290,8 @@ public class ExcelBomParser : IExcelBomParser
                     piecesPerUnit)
                 : 0m;
 
-            var combinedNotes = string.IsNullOrWhiteSpace(notesText)
-                ? $"[{currentSubAssembly}] Chi tiết: {partName} ({componentDimSpec})"
-                : $"[{currentSubAssembly}] Chi tiết: {partName} ({componentDimSpec}) - {notesText}";
+            // Chỉ lưu cấu trúc cụm bán thành phẩm, tên chi tiết và kích thước phôi (bỏ ghi chú tự do trong mỗi dòng BOM)
+            var combinedNotes = $"[{currentSubAssembly}] Chi tiết: {partName} ({componentDimSpec})";
 
             var stagingRow = new BomStagingRowDto
             {
@@ -484,7 +483,7 @@ public class ExcelBomParser : IExcelBomParser
                 MaterialName = nameText,
                 MaterialGroup = groupText,
                 UnitOfMeasure = unitText,
-                Notes = string.IsNullOrWhiteSpace(notesText) ? null : notesText,
+                Notes = null,
                 IsValid = true
             };
 

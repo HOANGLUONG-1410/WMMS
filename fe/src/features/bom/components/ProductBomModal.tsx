@@ -764,7 +764,13 @@ export default function ProductBomModal({
                   <path strokeLinecap="round" strokeLinejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
                   <path strokeLinecap="round" strokeLinejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
                 </svg>
-                <span>{isLoadingRouting ? "Đang tải quy trình..." : "Tùy chỉnh quy trình SX"}</span>
+                <span>
+                  {isLoadingRouting
+                    ? "Đang tải quy trình..."
+                    : lineItem?.itemStatus === "IN_PROD" || lineItem?.itemStatus === "DONE"
+                      ? "Xem quy trình SX (Đã khóa)"
+                      : "Tùy chỉnh quy trình SX"}
+                </span>
               </button>
             )}
 
@@ -944,7 +950,7 @@ export default function ProductBomModal({
                       <th className="py-2.5 px-3 w-12">Dòng</th>
                       <th className="py-2.5 px-3 min-w-[170px]">Cụm BTP / Quy cách phôi</th>
                       <th className="py-2.5 px-3 min-w-[200px]">Mã NVL</th>
-                      <th className="py-2.5 px-3 min-w-[180px]">Tên vật tư &amp; Ghi chú</th>
+                      <th className="py-2.5 px-3 min-w-[180px]">Tên vật tư</th>
                       <th className="py-2.5 px-2.5 w-20 text-center">ĐVT</th>
                       <th className="py-2.5 px-3 w-28 text-right">Định mức / SP</th>
                       <th className="py-2.5 px-3 min-w-[180px]">Trạng thái</th>
@@ -1036,15 +1042,6 @@ export default function ProductBomModal({
                               )
                             }
                             className="w-full px-2 py-1 border border-slate-300 rounded bg-white text-slate-800"
-                          />
-                          <input
-                            type="text"
-                            value={row.notes || ""}
-                            onChange={(e) =>
-                              handleUpdateInlineStagingRow(idx, "notes", e.target.value)
-                            }
-                            placeholder="Ghi chú..."
-                            className="w-full px-2 py-1 border border-slate-200 rounded bg-slate-50 text-slate-600"
                           />
                         </td>
                         <td className="py-2.5 px-2.5">
@@ -1214,12 +1211,11 @@ export default function ProductBomModal({
                             )}
                           </td>
 
-                          {/* 2. Chi tiết & Kích thước phôi */}
+                          {/* 2. Chi tiết & Kích thước phôi (không hiển thị Ghi chú) */}
                           <td className="py-3.5 px-4 max-w-[440px]">
                             {resolvedSubAssembly ||
                             parsedPartName ||
-                            resolvedDimSpec ||
-                            cleanNote ? (
+                            resolvedDimSpec ? (
                               <div className="space-y-1.5 leading-snug">
                                 {resolvedSubAssembly && (
                                   <div>
@@ -1238,12 +1234,6 @@ export default function ProductBomModal({
                                     <span className="inline-block font-mono text-[13px] font-semibold text-blue-700 bg-blue-50 px-2.5 py-1 rounded-md border border-blue-200">
                                       {resolvedDimSpec}
                                     </span>
-                                  </div>
-                                )}
-                                {cleanNote && (
-                                  <div className="text-sm text-slate-800 leading-relaxed whitespace-pre-line break-words">
-                                    <span className="font-bold text-slate-900">Ghi chú:</span>{" "}
-                                    <span className="font-medium">{cleanNote}</span>
                                   </div>
                                 )}
                               </div>

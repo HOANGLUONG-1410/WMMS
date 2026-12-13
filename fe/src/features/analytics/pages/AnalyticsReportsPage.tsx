@@ -116,7 +116,7 @@ export default function AnalyticsReportsPage() {
       <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-xs flex flex-col xl:flex-row xl:items-center justify-between gap-4">
         <div>
           <h1 className="text-xl md:text-2xl font-extrabold text-slate-900 tracking-tight">
-            Báo cáo phân tích sản xuất &amp; chất lượng KCS
+            Báo cáo phân tích sản xuất &amp; chất lượng Kiểm tra SP
           </h1>
           <p className="text-sm text-slate-500 mt-1">
             Phân tích lỗi theo công đoạn, loại gỗ, mã lỗi chuẩn, đối chiếu hao
@@ -140,14 +140,14 @@ export default function AnalyticsReportsPage() {
           <button
             type="button"
             onClick={() =>
-              handleExport("quality-inspection-excel", "Phiếu kiểm định KCS")
+              handleExport("quality-inspection-excel", "Phiếu kiểm tra SP")
             }
             disabled={exportingKey !== null}
             className="px-3 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs font-bold rounded-lg transition cursor-pointer disabled:opacity-50"
           >
             {exportingKey === "quality-inspection-excel"
               ? "Đang xuất..."
-              : "Xuất Phiếu KCS (.xlsx)"}
+              : "Xuất Phiếu Kiểm tra SP (.xlsx)"}
           </button>
           <button
             type="button"
@@ -253,7 +253,7 @@ export default function AnalyticsReportsPage() {
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
         <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs">
           <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
-            Tổng lỗi KCS ghi nhận
+            Tổng lỗi Kiểm tra SP ghi nhận
           </span>
           <div className="text-2xl font-extrabold text-slate-900 mt-2">
             {isLoading ? "—" : defectReport?.totalDefectUnits ?? 0}{" "}
@@ -322,7 +322,7 @@ export default function AnalyticsReportsPage() {
               : "border-transparent text-slate-500 hover:text-slate-800"
           }`}
         >
-          Phân tích lỗi KCS theo Công đoạn &amp; Mã lỗi
+          Phân tích lỗi Kiểm tra SP theo Công đoạn &amp; Mã lỗi
         </button>
         <button
           type="button"
@@ -355,7 +355,7 @@ export default function AnalyticsReportsPage() {
         <div className="space-y-6">
           {defectReport?.summaryAssessment && (
             <div className="bg-blue-50/70 border border-blue-200 rounded-xl px-4 py-3 text-sm text-blue-900">
-              <strong>Đánh giá tổng quan KCS:</strong>{" "}
+              <strong>Đánh giá tổng quan Kiểm tra SP:</strong>{" "}
               {defectReport.summaryAssessment}
             </div>
           )}
@@ -432,7 +432,7 @@ export default function AnalyticsReportsPage() {
           <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
             <div className="px-5 py-4 border-b border-slate-200">
               <h2 className="text-base font-extrabold text-slate-900">
-                Phân bố lỗi theo Danh mục mã lỗi KCS chuẩn
+                Phân bố lỗi theo Danh mục mã lỗi Kiểm tra SP chuẩn
               </h2>
             </div>
             <div className="overflow-x-auto">

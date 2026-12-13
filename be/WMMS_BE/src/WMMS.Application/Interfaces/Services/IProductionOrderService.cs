@@ -66,6 +66,16 @@ public interface IProductionOrderService
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Tổ trưởng (LEADER) lập đơn xác nhận hoàn thiện sản phẩm tại công đoạn hiện tại, chuyển trạng thái công đoạn sang <c>QC_PENDING</c>
+    /// và đẩy chuông thông báo thời gian thực cho bộ phận QC vào kiểm tra chất lượng.
+    /// </summary>
+    Task<RequestStageQcInspectionResultDto> RequestStageQcInspectionAsync(
+        long batchId,
+        RequestStageQcInspectionDto request,
+        long currentUserId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// SC-19, QT-06 &amp; KBN01: Ghi nhận kiểm định chất lượng tại cổng KCS (100% Rule)
     /// và thực thi thuật toán tách nhánh 97%-3% (sinh thẻ nhánh phụ REWORK_SUB_CARD nếu phát hiện lỗi).
     /// </summary>

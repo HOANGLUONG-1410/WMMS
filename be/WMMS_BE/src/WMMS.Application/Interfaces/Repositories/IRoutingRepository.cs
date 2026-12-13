@@ -22,4 +22,11 @@ public interface IRoutingRepository
     /// Lưu cấu hình quy trình sản xuất tùy biến (Dynamic Routing) cho một sản phẩm (BR-007, UC-37).
     /// </summary>
     Task<RoutingTemplate> SaveCustomRoutingAsync(long productId, IEnumerable<RoutingStage> stages);
+
+    /// <summary>
+    /// Kiểm tra xem sản phẩm đã đi vào sản xuất hay chưa (có dòng đơn hàng ở trạng thái <c>IN_PROD</c>/<c>DONE</c>
+    /// hoặc đã phát hành ít nhất một thẻ lô sản xuất <c>ProductionBatch</c>).
+    /// Dùng để khóa chỉnh sửa quy trình sản xuất sau khi sản phẩm đã bắt đầu sản xuất.
+    /// </summary>
+    Task<bool> IsProductInProductionAsync(long productId);
 }

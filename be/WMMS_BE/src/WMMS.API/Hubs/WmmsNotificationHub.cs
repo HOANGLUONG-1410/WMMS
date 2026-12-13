@@ -106,4 +106,23 @@ public class SignalRRealtimeNotificationDispatcher : IRealtimeNotificationDispat
             timestamp = DateTime.UtcNow
         }, cancellationToken);
     }
+
+    /// <inheritdoc />
+    public async Task BroadcastRealtimeDataChangedAsync(
+        string eventType,
+        string? spaceKey = null,
+        string? referenceCode = null,
+        string? actionUrl = null,
+        CancellationToken cancellationToken = default)
+    {
+        await _hubContext.Clients.All.SendAsync("RealtimeDataChanged", new
+        {
+            eventType,
+            targetRole = (string?)null,
+            spaceKey,
+            referenceCode,
+            actionUrl,
+            timestamp = DateTime.UtcNow
+        }, cancellationToken);
+    }
 }

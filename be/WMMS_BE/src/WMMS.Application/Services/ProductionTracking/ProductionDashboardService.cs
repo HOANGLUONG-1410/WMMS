@@ -277,33 +277,80 @@ public class ProductionDashboardService : IProductionDashboardService
                     : 0;
                 bool hasSubmittedReplenishRequest = pendingSubmittedQty > 0;
 
-                decimal actualDefectRatePercent = totalInitialQty > 0
+                decimal actualDefectRatePercent = item.OrderedQty > 0
+                    ? Math.Round((decimal)totalDefectQty * 100m / item.OrderedQty, 2)
+                    : 0m;
+
+                decimal actualIrrecoverableScrapRatePercent = item.OrderedQty > 0
+                    ? Math.Round((decimal)irrecoverableScrapQty * 100m / item.OrderedQty, 2)
+                    : 0m;
+
+                decimal releasedDefectRatePercent = totalInitialQty > 0
                     ? Math.Round((decimal)totalDefectQty * 100m / totalInitialQty, 2)
                     : 0m;
 
-                decimal actualIrrecoverableScrapRatePercent = totalInitialQty > 0
-                    ? Math.Round((decimal)irrecoverableScrapQty * 100m / totalInitialQty, 2)
-                    : 0m;
-
-                var scrapVariancePercent = Math.Round(actualDefectRatePercent - plannedScrapPercent, 2);
-                var isExceeding = actualDefectRatePercent > plannedScrapPercent;
+                var scrapVariancePercent = Math.Round(actualIrrecoverableScrapRatePercent - plannedScrapPercent, 2);
+                var isExceeding = actualIrrecoverableScrapRatePercent > plannedScrapPercent;
+                bool isFullMainReleased = totalInitialQty >= item.OrderedQty && mainBatches.Count > 0;
+                decimal scrapAllowanceUnits = Math.Round(item.OrderedQty * plannedScrapPercent / 100m, 2);
 
                 string evaluation;
                 if (mainBatches.Count == 0)
                 {
-                    evaluation = "Chưa phát hành lô sản xuất (chưa phát sinh dữ liệu hao hụt thực tế).";
+                    evaluation = "Chưa phát hành lô sản xuất (chưa phát sinh dữ liệu lỗi thực tế).";
                 }
-                else if (totalReplenishScrapQty > 0 && remainingToReplenishQty == 0)
+                else if (irrecoverableScrapQty == 0 && totalReworkQty == 0)
                 {
-                    evaluation = $"ĐÃ PHÁT HÀNH ĐỦ LÔ BÙ ({totalReplenishScrapQty} SP): Tổng sản lượng đã đủ {currentActiveAndDoneQty}/{item.OrderedQty} SP.";
+                    evaluation = $"Đạt chuẩn 100% ({currentActiveAndDoneQty}/{item.OrderedQty} SP), không phát sinh sản phẩm lỗi và không trừ hao hụt.";
                 }
-                else if (isExceeding)
+                else if (irrecoverableScrapQty == 0 && totalReworkQty > 0)
                 {
-                    evaluation = $"CẢNH BÁO VƯỢT ĐỊNH MỨC: Tỷ lệ lỗi/hao hụt thực tế ({actualDefectRatePercent}%) vượt định mức BOM ({plannedScrapPercent}%) là +{scrapVariancePercent}%.";
+                    decimal reworkRateOnOrder = item.OrderedQty > 0
+                        ? Math.Round((decimal)totalReworkQty * 100m / item.OrderedQty, 2)
+                        : 0m;
+                    evaluation = $"Lỗi sửa lại: {totalReworkQty}/{item.OrderedQty} SP (tỷ lệ {reworkRateOnOrder:0.##}% tổng đơn; định mức hao hụt BOM {plannedScrapPercent:0.##}%). Sửa trực tiếp trên phôi hiện có nên KHÔNG trừ quỹ hao hụt BOM và không xuất thêm nguyên liệu.";
                 }
                 else
                 {
-                    evaluation = $"TRONG NGƯỠNG AN TOÀN: Tỷ lệ lỗi/hao hụt thực tế ({actualDefectRatePercent}%) nằm trong định mức hao hụt BOM ({plannedScrapPercent}%).";
+                    // Có phế phẩm hỏng hẳn (Scrap > 0): nêu rõ số lượng lỗi / tổng SP, tỷ lệ % và có trừ quỹ hao hụt BOM không
+                    string qtyRatePart = isFullMainReleased
+                        ? $"Hỏng hẳn {irrecoverableScrapQty}/{item.OrderedQty} SP (tỷ lệ {actualIrrecoverableScrapRatePercent:0.##}% tổng đơn)"
+                        : $"Hỏng hẳn {irrecoverableScrapQty}/{item.OrderedQty} SP đặt hàng ({actualIrrecoverableScrapRatePercent:0.##}% tổng đơn, tương ứng {releasedDefectRatePercent:0.##}% trên {totalInitialQty} SP đã phát hành)";
+
+                    if (totalReworkQty > 0)
+                    {
+                        decimal reworkRateOnOrder = item.OrderedQty > 0
+                            ? Math.Round((decimal)totalReworkQty * 100m / item.OrderedQty, 2)
+                            : 0m;
+                        qtyRatePart += $", kèm {totalReworkQty} SP sửa lại ({reworkRateOnOrder:0.##}%)";
+                    }
+
+                    string scrapDeductionPart;
+                    if (!isFullMainReleased)
+                    {
+                        scrapDeductionPart = $"KHÔNG trừ quỹ hao hụt BOM ban đầu ({plannedScrapPercent:0.##}%) do đơn chạy trước chưa phát hành đủ {item.OrderedQty} SP gốc (cấp bù tính 100% nguyên liệu tịnh cho {irrecoverableScrapQty} SP hỏng).";
+                    }
+                    else if (plannedScrapPercent <= 0m)
+                    {
+                        scrapDeductionPart = $"KHÔNG trừ hao hụt (BOM không cấu hình % hao hụt); cấp bù tính 100% nguyên liệu tịnh cho {irrecoverableScrapQty} SP hỏng.";
+                    }
+                    else if (irrecoverableScrapQty <= scrapAllowanceUnits)
+                    {
+                        scrapDeductionPart = $"CÓ trừ vào quỹ hao hụt BOM ban đầu ({plannedScrapPercent:0.##}% ≈ {scrapAllowanceUnits:0.##} SP) — nằm trong định mức, đủ bù từ quỹ hao hụt nên không cần mua thêm vật tư.";
+                    }
+                    else
+                    {
+                        decimal excessUnits = Math.Round(irrecoverableScrapQty - scrapAllowanceUnits, 2);
+                        scrapDeductionPart = $"CÓ trừ quỹ hao hụt BOM ban đầu ({plannedScrapPercent:0.##}% ≈ {scrapAllowanceUnits:0.##} SP); vượt định mức +{scrapVariancePercent:0.##}% ({excessUnits:0.##} SP) phải lấy thêm từ kho / mua bù theo định mức tịnh (không cộng chồng % hao hụt).";
+                    }
+
+                    string replenishSuffix = totalReplenishScrapQty > 0
+                        ? (remainingToReplenishQty == 0
+                            ? $" Đã phát hành đủ lô bù ({totalReplenishScrapQty} SP)."
+                            : $" Đã phát hành lô bù {totalReplenishScrapQty} SP, còn chờ bù {remainingToReplenishQty} SP.")
+                        : string.Empty;
+
+                    evaluation = $"{qtyRatePart}. {scrapDeductionPart}{replenishSuffix}";
                 }
 
                 itemVariances.Add(new OrderItemScrapVarianceDto

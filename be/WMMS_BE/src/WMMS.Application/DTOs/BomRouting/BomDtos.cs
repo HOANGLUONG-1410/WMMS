@@ -173,7 +173,6 @@ public class RoutingStageDto
     public string StageName { get; set; } = string.Empty;
     public bool IsHoldPoint { get; set; }
     public string WorkstationCode { get; set; } = string.Empty;
-    public string QualityGateName { get; set; } = string.Empty;
 }
 
 public class VisualCatalogProductDto
@@ -206,7 +205,6 @@ public class RoutingStageConfigDto
     public string StageName { get; set; } = string.Empty;
     public bool IsHoldPoint { get; set; }
     public string? WorkstationCode { get; set; }
-    public string? QualityGateName { get; set; }
 }
 
 public class RoutingDto
@@ -217,5 +215,7 @@ public class RoutingDto
     public string ProductName { get; set; } = string.Empty;
     public string VersionCode { get; set; } = "v1.0";
     public bool IsActive { get; set; } = true;
+    /// <summary>Cờ báo hiệu quy trình đã bị khóa chỉnh sửa do sản phẩm đã đi vào sản xuất.</summary>
+    public bool IsLockedForProduction { get; set; }
     public List<RoutingStageDto> Stages { get; set; } = new();
 }

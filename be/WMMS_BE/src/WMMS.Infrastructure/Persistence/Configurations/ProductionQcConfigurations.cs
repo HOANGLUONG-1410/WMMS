@@ -112,7 +112,7 @@ public class DefectLogConfiguration : IEntityTypeConfiguration<DefectLog>
         builder.Property(dl => dl.DefectLogId).HasColumnName("defect_log_id").ValueGeneratedOnAdd();
         builder.Property(dl => dl.QcId).HasColumnName("qc_id").IsRequired();
         builder.Property(dl => dl.DefectCode).HasColumnName("defect_code").HasMaxLength(50).IsRequired();
-        builder.Property(dl => dl.DefectName).HasColumnName("defect_name").HasMaxLength(255).IsRequired();
+        builder.Property(dl => dl.DefectName).HasColumnName("defect_name").HasMaxLength(2000).IsRequired();
         builder.Property(dl => dl.DefectQty).HasColumnName("defect_qty").IsRequired();
         builder.Property(dl => dl.Disposition).HasColumnName("disposition").HasConversion<string>().HasMaxLength(50).IsRequired();
         builder.Property(dl => dl.SpawnedSubBatchId).HasColumnName("spawned_sub_batch_id");
