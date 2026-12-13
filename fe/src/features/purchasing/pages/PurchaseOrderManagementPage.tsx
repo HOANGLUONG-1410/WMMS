@@ -11,6 +11,7 @@ import type { SupplierPurchaseOrderDto } from "../types";
 import { fulfillmentStatusLabel } from "../types";
 import GeneratePoModal from "../components/GeneratePoModal";
 import UpdateEtaModal from "../components/UpdateEtaModal";
+import { useWmmsRealtime } from "../../notifications/hooks/useWmmsRealtime";
 
 export default function PurchaseOrderManagementPage() {
   const [searchKeyword, setSearchKeyword] = useState("");
@@ -32,11 +33,23 @@ export default function PurchaseOrderManagementPage() {
     currentUser?.activeRole === ROLES.ADMIN ||
     currentUser?.activeRole === ROLES.PURCHASING;
 
-  const { data: purchaseOrders = [], isLoading } = usePurchaseOrders({
+  const {
+    data: purchaseOrders = [],
+    isLoading,
+    refetch: refetchPurchaseOrders,
+  } = usePurchaseOrders({
     searchKeyword: searchKeyword.trim() || undefined,
   });
-  const { data: approvedRequisitions = [] } = useApprovedRequisitions();
+  const {
+    data: approvedRequisitions = [],
+    refetch: refetchApprovedRequisitions,
+  } = useApprovedRequisitions();
   const cancelPoMutation = useCancelPurchaseOrder();
+
+  useWmmsRealtime(["PR_", "PO_", "GRN_", "SCRAP_"], () => {
+    void refetchPurchaseOrders();
+    void refetchApprovedRequisitions();
+  });
 
   const handleConfirmCancelPo = async (e: React.FormEvent) => {
     e.preventDefault();

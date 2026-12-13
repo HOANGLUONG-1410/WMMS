@@ -1,6 +1,7 @@
 ﻿using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using WMMS.Application.Common.Models;
+using WMMS.Application.Common.Security;
 using WMMS.Application.DTOs.MasterData;
 using WMMS.Application.Interfaces.External;
 using WMMS.Application.Interfaces.Services;
@@ -145,6 +146,8 @@ public class ProductService : IProductService
             throw new AppException($"Định dạng tệp '{ext}' không được hỗ trợ (chỉ chấp nhận: {string.Join(", ", AllowedCadExtensions)}).", 400, MessageCodes.Msg13ValidationError);
         if (length <= 0) throw new AppException("Tệp bản vẽ kỹ thuật đang trống, vui lòng chọn tệp hợp lệ.", 400, MessageCodes.Msg13ValidationError);
         if (length > MaxCadBytes) throw new AppException("Dung lượng tệp bản vẽ vượt quá giới hạn 20MB cho phép.", 400, MessageCodes.Msg13ValidationError);
+
+        FileSignatureValidator.ValidateCadOrImageStreamOrThrow(content, fileName);
 
         // Lưu tệp bản vẽ thông qua ILocalFileStorageService (tên file GUID chống path traversal / trùng tên)
         var cadDrawingUrl = await _fileStorageService.SaveCadDrawingAsync(p.ProductId, ext, content, cancellationToken);

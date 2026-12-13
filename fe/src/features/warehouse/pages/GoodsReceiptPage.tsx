@@ -5,6 +5,7 @@ import { ROLES } from "../../../constants/roles";
 import { poStatusLabel } from "../../../lib/statusLabels";
 import GoodsReceiptResultModal from "../components/GoodsReceiptResultModal";
 import { useCommitGoodsReceipt, useOpenPurchaseOrders } from "../hooks/useWarehouse";
+import { useWmmsRealtime } from "../../notifications/hooks/useWmmsRealtime";
 import { formatDotNumber } from "../../../lib/numberFormat";
 import type { GoodsReceiptResult } from "../types";
 
@@ -41,8 +42,12 @@ export default function GoodsReceiptPage() {
   const [note, setNote] = useState("");
   const [result, setResult] = useState<GoodsReceiptResult | null>(null);
 
-  const { data: pos = [], isLoading, isError } = useOpenPurchaseOrders(search);
+  const { data: pos = [], isLoading, isError, refetch } = useOpenPurchaseOrders(search);
   const commitMutation = useCommitGoodsReceipt();
+
+  useWmmsRealtime(["PO_", "GRN_", "PR_"], () => {
+    void refetch();
+  });
 
   // Tự động chọn đúng đơn mua hàng PO khi bấm từ thông báo của kho (?poCode=... hoặc ?poId=...)
   const poCodeParam = (searchParams.get("poCode") || "").trim().toLowerCase();

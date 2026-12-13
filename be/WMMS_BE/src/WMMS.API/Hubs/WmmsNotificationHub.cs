@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.SignalR;
 using WMMS.Application.DTOs.System;
 using WMMS.Application.Interfaces.External;
@@ -9,11 +10,13 @@ namespace WMMS.API.Hubs;
 /// <summary>
 /// SignalR Hub phát thông báo nhiệm vụ thời gian thực cho các vai trò nghiệp vụ trong xưởng
 /// (<c>SALES</c>, <c>PLANNER</c>, <c>OWNER</c>, <c>PURCHASING</c>, <c>WAREHOUSE</c>, <c>LEADER</c>, <c>QC</c>; loại trừ <c>ADMIN</c>).
-/// Endpoint kết nối: <c>/hubs/notifications</c>.
+/// Bắt buộc xác thực JWT hợp lệ (BR-SEC-01) trên toàn bộ kết nối WebSocket tại <c>/hubs/notifications</c>.
 /// </summary>
+[Authorize]
 public class WmmsNotificationHub : Hub
 {
-    private static readonly string[] OperationalRoles =
+    /// <summary>Danh sách nhóm vai trò vận hành được phép nhận sự kiện thời gian thực.</summary>
+    public static readonly IReadOnlyList<string> OperationalRoles = new[]
     {
         RoleConstants.Owner,
         RoleConstants.Sales,
@@ -25,11 +28,31 @@ public class WmmsNotificationHub : Hub
     };
 
     /// <summary>
+    /// Chặn cứng mọi kết nối chưa xác thực JWT ngay tại thời điểm bắt tay kết nối (Defense-in-Depth - BR-SEC-01).
+    /// </summary>
+    public override async Task OnConnectedAsync()
+    {
+        if (Context.User?.Identity?.IsAuthenticated != true)
+        {
+            Context.Abort();
+            return;
+        }
+
+        await base.OnConnectedAsync();
+    }
+
+    /// <summary>
     /// Đăng ký nhận thông báo thời gian thực cho đúng vai trò đang kích hoạt trên giao diện Header.
-    /// Nếu chuyển sang <c>ADMIN</c>, kết nối sẽ rời khỏi mọi nhóm thông báo nghiệp vụ.
+    /// Chỉ cho phép tham gia nhóm thuộc quyền sở hữu thực sự trong JWT Claims của tài khoản đang đăng nhập.
     /// </summary>
     public async Task JoinRoleGroup(string roleCode)
     {
+        if (Context.User?.Identity?.IsAuthenticated != true)
+        {
+            Context.Abort();
+            return;
+        }
+
         foreach (var existingRole in OperationalRoles)
         {
             await Groups.RemoveFromGroupAsync(Context.ConnectionId, existingRole);
@@ -46,18 +69,14 @@ public class WmmsNotificationHub : Hub
             return;
         }
 
-        // Nếu kết nối đã xác thực JWT, chỉ cho phép tham gia nhóm thuộc quyền sở hữu của tài khoản đó
-        if (Context.User?.Identity?.IsAuthenticated == true)
-        {
-            var claimedRoles = Context.User.FindAll(ClaimTypes.Role)
-                .Concat(Context.User.FindAll("role"))
-                .Select(c => c.Value.Trim().ToUpperInvariant())
-                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var claimedRoles = Context.User.FindAll(ClaimTypes.Role)
+            .Concat(Context.User.FindAll("role"))
+            .Select(c => c.Value.Trim().ToUpperInvariant())
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-            if (claimedRoles.Count > 0 && !claimedRoles.Contains(normalizedRole))
-            {
-                return;
-            }
+        if (claimedRoles.Count == 0 || !claimedRoles.Contains(normalizedRole))
+        {
+            return;
         }
 
         await Groups.AddToGroupAsync(Context.ConnectionId, normalizedRole);
@@ -95,8 +114,10 @@ public class SignalRRealtimeNotificationDispatcher : IRealtimeNotificationDispat
             .Group(notification.TargetRole)
             .SendAsync("ReceiveNotification", notification, cancellationToken);
 
-        // Phát sự kiện đồng bộ dữ liệu thời gian thực (Real-time Auto-Refresh) tới toàn bộ client đang mở màn hình
-        await _hubContext.Clients.All.SendAsync("RealtimeDataChanged", new
+        // Chỉ phát sự kiện đồng bộ thời gian thực tới các kết nối đã xác thực và gia nhập nhóm vai trò vận hành hợp lệ
+        await _hubContext.Clients
+            .Groups(WmmsNotificationHub.OperationalRoles)
+            .SendAsync("RealtimeDataChanged", new
         {
             eventType = notification.EventType,
             targetRole = notification.TargetRole,

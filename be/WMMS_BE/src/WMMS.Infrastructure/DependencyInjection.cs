@@ -41,6 +41,9 @@ public static class DependencyInjection
             });
         });
 
+        // Bộ nhớ đệm In-Memory phục vụ chống brute-force OTP & giới hạn tần suất (BR-SEC-03)
+        services.AddMemoryCache();
+
         // Lưu trữ tệp cục bộ (thay thế biến static ConfiguredWebRootPath)
         services.AddSingleton(storageOptions);
         services.AddScoped<ILocalFileStorageService, LocalFileStorageService>();

@@ -3,6 +3,7 @@ using FluentValidation;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using WMMS.Application.Common.Models;
+using WMMS.Application.Common.Security;
 using WMMS.Application.DTOs.Orders;
 using WMMS.Application.Interfaces.Services;
 using WMMS.Domain.Constants;
@@ -81,6 +82,7 @@ public class OrdersController : ApiControllerBase
     /// </summary>
     [HttpPost("staging/upload")]
     [Authorize(Roles = $"{RoleConstants.Sales},{RoleConstants.Owner}")]
+    [RequestSizeLimit(10 * 1024 * 1024)]
     [ProducesResponseType(typeof(ApiResponse<StagingOrderGridResponseDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> UploadSalesOrderExcelAsync(
@@ -99,6 +101,7 @@ public class OrdersController : ApiControllerBase
 
         await using var stream = file.OpenReadStream();
         var fileName = file.FileName;
+        FileSignatureValidator.ValidateExcelStreamOrThrow(stream, fileName);
 
         var stagingGrid = await _orderIntakeService.ParseExcelPoToStagingGridAsync(
             stream,

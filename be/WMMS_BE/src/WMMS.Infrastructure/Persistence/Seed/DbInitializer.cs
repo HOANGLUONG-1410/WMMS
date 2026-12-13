@@ -65,6 +65,10 @@ public static class DbInitializer
         }
 
         var now = DateTime.UtcNow;
+        var configuredSeedPassword = Environment.GetEnvironmentVariable("SEED_DEFAULT_PASSWORD");
+        var effectiveSeedPassword = string.IsNullOrWhiteSpace(configuredSeedPassword)
+            ? "Admin@123"
+            : configuredSeedPassword.Trim();
 
         // 1. Seed Roles
         if (!await context.Roles.AnyAsync())
@@ -94,7 +98,7 @@ public static class DbInitializer
             {
                 Username = "admin",
                 Email = "admin@wmms.local",
-                PasswordHash = BCrypt.Net.BCrypt.HashPassword("Admin@123"),
+                PasswordHash = BCrypt.Net.BCrypt.HashPassword(effectiveSeedPassword),
                 FullName = "Quản trị viên Hệ thống",
                 Phone = "0901234567",
                 Status = UserStatusEnum.ACTIVE,
@@ -135,7 +139,7 @@ public static class DbInitializer
                 {
                     Username = s.Username,
                     Email = s.Email,
-                    PasswordHash = BCrypt.Net.BCrypt.HashPassword("Admin@123"),
+                    PasswordHash = BCrypt.Net.BCrypt.HashPassword(effectiveSeedPassword),
                     FullName = s.FullName,
                     Status = UserStatusEnum.ACTIVE,
                     CreatedAt = now,

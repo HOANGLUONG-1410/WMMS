@@ -45,8 +45,8 @@ export default function FinishedGoodsWarehousePage() {
 
   const { data, isLoading, isError, refetch } = useFinishedGoodsInventory(search);
 
-  // Đồng bộ real-time qua SignalR khi Tổ trưởng xác nhận hoàn tất & nhập kho thành phẩm
-  useWmmsRealtime(["FINISHED_GOODS", "PRODUCTION"], () => {
+  // Đồng bộ real-time qua SignalR khi Tổ trưởng xác nhận hoàn tất & nhập kho thành phẩm hoặc có cập nhật QC/đơn hàng
+  useWmmsRealtime(["FINISHED_GOODS", "QC_", "PRODUCTION", "GOODS_", "ORDER_"], () => {
     void refetch();
   });
 

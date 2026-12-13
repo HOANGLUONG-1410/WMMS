@@ -5,9 +5,9 @@ import { ApiError } from "../../../lib/api/apiError";
 import { HeaderTopLeft } from "../../../components/layout/WmmsAppShell";
 import { useWmms } from "../../auth/hooks/WmmsContext";
 import { useSession } from "../../auth/store/SessionContext";
+import { useWmmsRealtime } from "../../notifications/hooks/useWmmsRealtime";
 import { orderIntakeApi } from "../../../services/wmmsApi";
 import { mrpApi } from "../api/mrpApi";
-import { useWmmsRealtime } from "../../notifications/hooks/useWmmsRealtime";
 import { formatDotNumber } from "../../../lib/numberFormat";
 import type {
   AutoAllocationResultDto,
@@ -193,9 +193,9 @@ export default function InventoryReconciliationPage() {
     loadOrderSpaceData(activeSpaceKey);
   }, [activeSpaceKey]);
 
-  // Đồng bộ real-time qua SignalR khi có thay đổi BOM, Nhập/Xuất kho hoặc Khóa phân bổ vật tư
+  // Đồng bộ real-time qua SignalR khi có thay đổi BOM, Nhập/Xuất kho, Phế phẩm hoặc Khóa phân bổ vật tư
   useWmmsRealtime(
-    ["BOM", "INVENTORY", "PR_", "PO_", "GRN", "GOODS_ISSUED", "READY_FOR_GOODS_ISSUE", "ORDER_"],
+    ["BOM", "INVENTORY", "PR_", "PO_", "GRN", "GOODS_ISSUED", "READY_FOR_GOODS_ISSUE", "SCRAP_", "ORDER_"],
     (ev) => {
       if (ev.spaceKey && activeSpaceKey && ev.spaceKey !== activeSpaceKey) return;
       void loadOrderSpaceData(activeSpaceKey);

@@ -6,6 +6,7 @@ import { ROLES } from '../../../constants/roles';
 import { formatDateDdMmYyyy } from '../../../lib/dateFormat';
 import { lifecycleStatusLabel } from '../../../lib/statusLabels';
 import { useSalesOrders } from '../hooks/useSalesOrders';
+import { useWmmsRealtime } from '../../notifications/hooks/useWmmsRealtime';
 
 export default function SalesOrderListPage() {
   const navigate = useNavigate();
@@ -62,7 +63,21 @@ export default function SalesOrderListPage() {
     [statusFilter, debouncedKeyword, pageNumber, pageSize],
   );
 
-  const { data: orderSummary, isLoading, isFetching, isError, error } = useSalesOrders(queryParams);
+  const {
+    data: orderSummary,
+    isLoading,
+    isFetching,
+    isError,
+    error,
+    refetch: refetchOrders,
+  } = useSalesOrders(queryParams);
+
+  useWmmsRealtime(
+    ["ORDER_", "BOM_", "PR_", "GRN_", "GOODS_ISSUED_", "READY_FOR_GOODS_ISSUE", "QC_", "SCRAP_", "HOLD_POINT_"],
+    () => {
+      void refetchOrders();
+    },
+  );
   const ordersList = orderSummary?.items ?? [];
 
   // Đồng bộ danh sách hiện tại vào WmmsContext để các trang chi tiết dùng fallbackSpace nếu cần

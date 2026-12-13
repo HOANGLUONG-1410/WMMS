@@ -75,6 +75,7 @@ public class ProductsController : MasterDataControllerBase
     /// <summary>UC-25: Tải bản vẽ CAD/ảnh (.dwg, .dxf, .pdf, .png, .jpg; tối đa 20MB).</summary>
     [HttpPost("{id:long}/cad-drawing")]
     [Authorize(Roles = WriteRoles)]
+    [RequestSizeLimit(22 * 1024 * 1024)]
     [Consumes("multipart/form-data")]
     [ProducesResponseType(typeof(ApiResponse<ProductDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]

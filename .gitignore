@@ -79,6 +79,8 @@ pnpm-debug.log*
 ## Environment secrets
 .env
 .env*.local
+**/appsettings.Development.json
+**/appsettings.Local.json
 
 # ==========================================
 # Serena

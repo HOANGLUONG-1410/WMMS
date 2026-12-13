@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { useSession } from "../../auth/store/SessionContext";
 import { ROLES } from "../../../constants/roles";
 import { useOrdersForIssue } from "../hooks/useWarehouse";
+import { useWmmsRealtime } from "../../notifications/hooks/useWmmsRealtime";
 
 const fmtDate = (v?: string | null) => {
   if (!v) return "—";
@@ -23,7 +24,14 @@ export default function GoodsIssuePage() {
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
 
-  const { data: orders = [], isLoading, isError } = useOrdersForIssue(search);
+  const { data: orders = [], isLoading, isError, refetch } = useOrdersForIssue(search);
+
+  useWmmsRealtime(
+    ["READY_FOR_GOODS_ISSUE", "GRN_", "BOM_", "OVERDRIVE_", "GOODS_ISSUED_", "ORDER_", "SCRAP_"],
+    () => {
+      void refetch();
+    },
+  );
 
   // Tự động điều hướng thẳng vào trang chi tiết xuất kho của đơn hàng nếu mở từ thông báo cũ (/warehouse/issues?poNumber=...&spaceKey=...)
   const targetPoParam = (searchParams.get("poNumber") || "").trim().toLowerCase();
