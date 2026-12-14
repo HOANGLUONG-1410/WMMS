@@ -452,7 +452,23 @@ public class AuthService : IAuthService
                 MessageCodes.Msg09RateLimitExceeded);
         }
 
-        // Vô hiệu hóa các mã khôi phục cũ chưa dùng của người dùng này
+        // Sinh Reset Token và mã OTP 6 chữ số mới (hiệu lực 15 phút - BR-SEC-03)
+        var (rawResetToken, resetTokenHash, _) = _jwtTokenGenerator.GenerateRefreshToken(false);
+        var otpCode = _jwtTokenGenerator.GenerateSixDigitOtp();
+        var otpHash = _jwtTokenGenerator.ComputeSha256Hash(otpCode);
+        var expiresAt = DateTime.UtcNow.AddMinutes(PasswordResetExpiryMinutes);
+
+        // Gửi email OTP thực tế qua SMTP trước khi lưu token mới:
+        // Nếu cấu hình SMTP lỗi hoặc gửi thất bại sẽ ném AppException(503) ngay, không làm mất hiệu lực mã cũ và không tính nhầm lượt Rate-limit
+        await _emailService.SendPasswordResetEmailAsync(
+            user.Email,
+            user.FullName,
+            rawResetToken,
+            otpCode,
+            expiresAt,
+            cancellationToken);
+
+        // Vô hiệu hóa các mã khôi phục cũ chưa dùng của người dùng này sau khi email mới đã gửi đi thành công
         var previousUnusedTokens = await _context.PasswordResetTokens
             .Where(prt => prt.UserId == user.UserId && !prt.IsUsed && prt.ExpiresAt > DateTime.UtcNow)
             .ToListAsync(cancellationToken);
@@ -461,12 +477,6 @@ public class AuthService : IAuthService
         {
             oldToken.MarkAsUsed();
         }
-
-        // Sinh Reset Token và mã OTP 6 chữ số mới (hiệu lực 15 phút - BR-SEC-03)
-        var (rawResetToken, resetTokenHash, _) = _jwtTokenGenerator.GenerateRefreshToken(false);
-        var otpCode = _jwtTokenGenerator.GenerateSixDigitOtp();
-        var otpHash = _jwtTokenGenerator.ComputeSha256Hash(otpCode);
-        var expiresAt = DateTime.UtcNow.AddMinutes(PasswordResetExpiryMinutes);
 
         var resetEntity = new PasswordResetToken
         {
@@ -488,31 +498,16 @@ public class AuthService : IAuthService
             user.UserId.ToString(),
             beforeState: null,
             afterState: JsonSerializer.Serialize(new { ExpiresAt = expiresAt, RequestedByIp = ipAddress }),
-            reason: "Hệ thống đã khởi tạo mã OTP và liên kết khôi phục mật khẩu (hiệu lực 15 phút).",
+            reason: "Hệ thống đã gửi email mã xác thực OTP 6 chữ số và liên kết khôi phục mật khẩu (hiệu lực 15 phút).",
             ipAddress: ipAddress,
             cancellationToken: cancellationToken);
 
         await _context.SaveChangesAsync(cancellationToken);
 
-        await _emailService.SendPasswordResetEmailAsync(
-            user.Email,
-            user.FullName,
-            rawResetToken,
-            otpCode,
-            expiresAt,
-            cancellationToken);
-
-        var isDev = string.Equals(
-            _configuration["ASPNETCORE_ENVIRONMENT"] ?? Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT") ?? "Development",
-            "Development",
-            StringComparison.OrdinalIgnoreCase);
-
         return new ForgotPasswordResponseDto
         {
             Message = genericMessage,
-            ExpiresInMinutes = PasswordResetExpiryMinutes,
-            DevResetToken = isDev ? rawResetToken : null,
-            DevOtpCode = isDev ? otpCode : null
+            ExpiresInMinutes = PasswordResetExpiryMinutes
         };
     }
 

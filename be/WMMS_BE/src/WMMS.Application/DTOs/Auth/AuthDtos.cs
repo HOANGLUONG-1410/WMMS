@@ -119,15 +119,13 @@ public class ForgotPasswordRequestDto
 
 /// <summary>
 /// DTO Phản hồi khi yêu cầu đặt lại mật khẩu (UC-04).
-/// Luôn trả về thông báo chung MSG05 để chống dò quét tài khoản (Account Enumeration).
-/// Trong môi trường Development, trả kèm mã OTP/ResetToken thử nghiệm để FE/QA dễ kiểm thử.
+/// Luôn trả về thông báo chung MSG05 để chống dò quét tài khoản (Account Enumeration),
+/// tuyệt đối không trả mã OTP hay Reset Token trong phản hồi HTTP (chỉ gửi qua Email).
 /// </summary>
 public class ForgotPasswordResponseDto
 {
     public string Message { get; set; } = string.Empty;
     public int ExpiresInMinutes { get; set; } = 15;
-    public string? DevResetToken { get; set; }
-    public string? DevOtpCode { get; set; }
 }
 
 /// <summary>
