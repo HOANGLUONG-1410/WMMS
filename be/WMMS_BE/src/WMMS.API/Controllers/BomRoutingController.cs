@@ -15,7 +15,7 @@ namespace WMMS.API.Controllers;
 /// </summary>
 [ApiController]
 [Route("api/v1/bom")]
-[Authorize(Roles = $"{RoleConstants.Owner},{RoleConstants.Planner},{RoleConstants.Leader},{RoleConstants.Warehouse}")]
+[Authorize(Roles = $"{RoleConstants.Owner},{RoleConstants.Planner},{RoleConstants.Leader},{RoleConstants.Warehouse},{RoleConstants.Purchasing}")]
 public class BomRoutingController : ControllerBase
 {
     private const string BomWriteRoles = $"{RoleConstants.Owner},{RoleConstants.Planner}";
@@ -84,10 +84,14 @@ public class BomRoutingController : ControllerBase
     /// <summary>
     /// QT-02: Lấy danh mục sản phẩm trực quan (Visual Catalog) kèm quy trình sản xuất mẫu theo nhóm SP (Bàn, Ghế, Tủ...).
     /// </summary>
+    /// <param name="category">Mã nhóm sản phẩm (tùy chọn).</param>
+    /// <param name="onlyWithBom">Khi <c>true</c> (màn kế thừa BOM), chỉ trả về các sản phẩm đã có sẵn định mức BOM hoạt động.</param>
     [HttpGet("visual-catalog")]
-    public async Task<ActionResult<ApiResponse<List<VisualCatalogProductDto>>>> GetVisualCatalog([FromQuery] string? category = null)
+    public async Task<ActionResult<ApiResponse<List<VisualCatalogProductDto>>>> GetVisualCatalog(
+        [FromQuery] string? category = null,
+        [FromQuery] bool onlyWithBom = false)
     {
-        var catalog = await _bomRoutingService.GetVisualCatalogAsync(category);
+        var catalog = await _bomRoutingService.GetVisualCatalogAsync(category, onlyWithBom);
         return Ok(ApiResponse<List<VisualCatalogProductDto>>.Ok(catalog));
     }
 

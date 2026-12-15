@@ -37,9 +37,12 @@ export const bomApi = {
     return res.data;
   },
 
-  /** Lấy danh mục sản phẩm trực quan Visual Catalog (GET /api/v1/bom/visual-catalog) */
+  /** Lấy danh mục sản phẩm trực quan đã có sẵn BOM để kế thừa (GET /api/v1/bom/visual-catalog?onlyWithBom=true) */
   getVisualCatalog: async (category?: string) => {
-    const params = category && category !== "ALL" ? { category } : {};
+    const params: Record<string, string | boolean> = { onlyWithBom: true };
+    if (category && category !== "ALL") {
+      params.category = category;
+    }
     const res = await apiClient.get<{
       success: boolean;
       data: VisualCatalogProductDto[];

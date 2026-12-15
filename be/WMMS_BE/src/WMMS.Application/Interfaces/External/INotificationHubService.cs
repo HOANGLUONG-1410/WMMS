@@ -193,7 +193,8 @@ public interface INotificationHubService
         => Task.CompletedTask;
 
     /// <summary>
-    /// Phát thông báo real-time tới Tổ trưởng (<c>LEADER</c>) khi Chủ xưởng phê duyệt yêu cầu cấp bù phế phẩm.
+    /// Phát thông báo real-time tới Tổ trưởng (<c>LEADER</c>), Thủ kho (<c>WAREHOUSE</c> khi đủ tồn kho để xuất bù)
+    /// hoặc Thu mua (<c>PURCHASING</c> khi có PR mua bổ sung) ngay sau khi Chủ xưởng phê duyệt yêu cầu cấp bù phế phẩm.
     /// </summary>
     Task NotifyScrapReplenishmentApprovedAsync(
         long orderItemId,
@@ -202,6 +203,35 @@ public interface INotificationHubService
         int scrappedQty,
         bool isFullyCovered,
         string? prCode,
+        long? actorUserId = null,
+        CancellationToken cancellationToken = default)
+        => Task.CompletedTask;
+
+    /// <summary>
+    /// Bước 9A (QC -> Warehouse): Phát thông báo tới Thủ kho (<c>WAREHOUSE</c>) khi lô sản xuất đã vượt qua cổng KCS công đoạn cuối cùng
+    /// và sẵn sàng bàn giao nhập Kho thành phẩm (UC-63, UC-64).
+    /// </summary>
+    Task NotifyBatchReadyForFinishedGoodsAsync(
+        long batchId,
+        string batchCode,
+        long orderItemId,
+        int readyQty,
+        long? actorUserId = null,
+        CancellationToken cancellationToken = default)
+        => Task.CompletedTask;
+
+    /// <summary>
+    /// Bước 9B (Finished Goods -> Warehouse / Owner / Sales): Phát thông báo khi lô sản xuất hoàn tất nhập Kho thành phẩm (<c>DONE</c>),
+    /// đồng thời thông báo Chủ xưởng (<c>OWNER</c>) và Kinh doanh (<c>SALES</c>) khi toàn bộ đơn hàng hoàn thành 100% (UC-63, UC-64).
+    /// </summary>
+    Task NotifyFinishedGoodsReceivedAsync(
+        string batchCode,
+        long orderItemId,
+        string poNumber,
+        string productSku,
+        int completedQty,
+        bool isOrderItemDone,
+        bool isSalesOrderDone,
         long? actorUserId = null,
         CancellationToken cancellationToken = default)
         => Task.CompletedTask;

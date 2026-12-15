@@ -195,8 +195,8 @@ public class QcInspectionResultDto
 /// </summary>
 public class RequestOverdriveDto
 {
-    /// <summary>Công đoạn dừng kỹ thuật (Hold Point) dự kiến khóa cứng (mặc định công đoạn 5 - Lắp ráp kết cấu).</summary>
-    public int? HoldPointStageSeq { get; set; } = 5;
+    /// <summary>Trường tương thích lịch sử (không còn sử dụng chốt chặn Hold Point giữa quy trình).</summary>
+    public int? HoldPointStageSeq { get; set; }
 
     /// <summary>Lý do giải trình kỹ thuật và rủi ro thời hạn giao hàng ETD (bắt buộc).</summary>
     public string Justification { get; set; } = string.Empty;
@@ -210,8 +210,8 @@ public class ApproveOverdriveDto
     /// <summary>Chấp thuận (true) hoặc Từ chối (false).</summary>
     public bool Approved { get; set; }
 
-    /// <summary>Công đoạn chốt chặn Hold Point bắt buộc dừng lại (mặc định 5).</summary>
-    public int? HoldPointStageSeq { get; set; } = 5;
+    /// <summary>Trường tương thích lịch sử (không còn sử dụng chốt chặn Hold Point giữa quy trình).</summary>
+    public int? HoldPointStageSeq { get; set; }
 
     /// <summary>Ghi chú chỉ đạo hoặc lý do từ chối của Chủ xưởng.</summary>
     public string? Notes { get; set; }

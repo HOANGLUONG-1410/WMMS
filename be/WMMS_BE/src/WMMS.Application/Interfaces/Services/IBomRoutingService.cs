@@ -11,7 +11,7 @@ public interface IBomRoutingService
     Task<BomDto?> GetBomByIdAsync(long bomId);
     Task<BomDto?> GetBomByOrderItemIdAsync(long orderItemId);
     Task<InheritedBomDto> CheckExistingProductBomAsync(long productId);
-    Task<List<VisualCatalogProductDto>> GetVisualCatalogAsync(string? category = null);
+    Task<List<VisualCatalogProductDto>> GetVisualCatalogAsync(string? category = null, bool onlyWithBom = false);
     Task<List<RoutingStageDto>> GetDefaultRoutingAsync(long productId);
     Task<RoutingDto?> GetProductRoutingAsync(long productId);
     Task<RoutingDto> SaveDynamicRoutingAsync(long productId, RoutingConfigDto request, long currentUserId);

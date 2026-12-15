@@ -11,7 +11,6 @@ using WMMS.Infrastructure.Repositories;
 using WMMS.Infrastructure.Security;
 using WMMS.Infrastructure.Services.Inventory;
 using WMMS.Infrastructure.Services.MasterData;
-using WMMS.Infrastructure.Services.ProductionQc;
 using WMMS.Infrastructure.Services.System;
 using WMMS.Infrastructure.Services.Warehouse;
 using WMMS.Infrastructure.Storage;
@@ -77,14 +76,13 @@ public static class DependencyInjection
         services.AddScoped<IProductionBatchRepository, ProductionBatchRepository>();
         services.AddScoped<IQcInspectionRepository, QcInspectionRepository>();
 
-        // Master Data, Inventory, Warehouse & Hold Point Services
+        // Master Data, Inventory & Warehouse Services
         services.AddScoped<IMaterialService, MaterialService>();
         services.AddScoped<IProductService, ProductService>();
         services.AddScoped<ISupplierService, SupplierService>();
         services.AddScoped<ICustomerService, CustomerService>();
         services.AddScoped<IInventoryService, InventoryService>();
         services.AddScoped<IGoodsReceiptService, GoodsReceiptService>();
-        services.AddScoped<IHoldPointService, HoldPointService>();
 
         return services;
     }

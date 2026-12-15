@@ -1,5 +1,6 @@
 using System.Text.Json;
 using WMMS.Application.DTOs.ProductionTracking;
+using WMMS.Application.Interfaces.External;
 using WMMS.Application.Interfaces.Repositories;
 using WMMS.Application.Interfaces.Services;
 using WMMS.Domain.Constants;
@@ -12,15 +13,23 @@ namespace WMMS.Application.Services.ProductionTracking;
 /// <summary>
 /// Dịch vụ Hoàn tất Lô sản xuất &amp; Nhập kho Thành phẩm (Finished Goods Receipt - UC-63, UC-64).
 /// Đảm nhận việc kiểm tra toàn bộ các bước công đoạn định tuyến của lô sản xuất đã vượt qua kiểm định chất lượng (PASSED),
-/// xác nhận bàn giao nhập kho thành phẩm (`DONE`), và tự động kích hoạt đồng bộ tiến độ của `OrderItem` cũng như `CustomerOrder`.
+/// xác nhận bàn giao nhập kho thành phẩm (`DONE`), tự động kích hoạt đồng bộ tiến độ của `OrderItem` / `CustomerOrder`,
+/// và phát thông báo nhiệm vụ thời gian thực tới Thủ kho / Chủ xưởng / Kinh doanh.
 /// </summary>
 public class FinishedGoodsService : IFinishedGoodsService
 {
     private readonly IUnitOfWork _unitOfWork;
+    private readonly INotificationHubService? _notificationHubService;
 
-    public FinishedGoodsService(IUnitOfWork unitOfWork)
+    /// <summary>
+    /// Khởi tạo dịch vụ hoàn tất lô sản xuất và nhập kho thành phẩm.
+    /// </summary>
+    public FinishedGoodsService(
+        IUnitOfWork unitOfWork,
+        INotificationHubService? notificationHubService = null)
     {
         _unitOfWork = unitOfWork;
+        _notificationHubService = notificationHubService;
     }
 
     /// <inheritdoc />
@@ -42,7 +51,6 @@ public class FinishedGoodsService : IFinishedGoodsService
 
             var isReadyForReceipt = batch.BatchStatus != BatchStatusEnum.DONE &&
                                     batch.BatchStatus != BatchStatusEnum.LOCKED &&
-                                    batch.BatchStatus != BatchStatusEnum.HOLD_POINT_BLOCKED &&
                                     batch.BatchQty > 0 &&
                                     isAllStepsPassed;
 
@@ -115,14 +123,6 @@ public class FinishedGoodsService : IFinishedGoodsService
         {
             throw new AppException(
                 $"Lô sản xuất '{batch.BatchCode}' đang ở trạng thái khóa (chưa xuất kho nguyên vật liệu) nên không thể nhập kho thành phẩm.",
-                400,
-                MessageCodes.Msg13ValidationError);
-        }
-
-        if (batch.BatchStatus == BatchStatusEnum.HOLD_POINT_BLOCKED)
-        {
-            throw new AppException(
-                $"Lô sản xuất '{batch.BatchCode}' đang bị chặn tại trạm dừng kỹ thuật (Hold Point). Vui lòng xử lý lỗi chất lượng hoặc chờ Chủ xưởng phê duyệt mở khóa trước khi hoàn tất lô.",
                 400,
                 MessageCodes.Msg13ValidationError);
         }
@@ -346,6 +346,30 @@ public class FinishedGoodsService : IFinishedGoodsService
 
             await _unitOfWork.SaveChangesAsync(cancellationToken);
             await _unitOfWork.CommitTransactionAsync();
+
+            var resolvedPoNumber = order?.PoNumber ?? batch.OrderItem?.CustomerOrder?.PoNumber ?? string.Empty;
+            var resolvedProductSku = targetOrderItem?.Product?.ProductSku ?? batch.OrderItem?.Product?.ProductSku ?? string.Empty;
+
+            if (_notificationHubService != null)
+            {
+                try
+                {
+                    await _notificationHubService.NotifyFinishedGoodsReceivedAsync(
+                        batch.BatchCode,
+                        batch.OrderItemId,
+                        resolvedPoNumber,
+                        resolvedProductSku,
+                        finalCompletedQty,
+                        isOrderItemDone,
+                        isSalesOrderDone,
+                        currentUserId > 0 ? currentUserId : null,
+                        cancellationToken);
+                }
+                catch
+                {
+                    // Bỏ qua lỗi phụ khi phát thông báo sau khi đã commit giao dịch CSDL
+                }
+            }
 
             var remainingQty = Math.Max(0, orderedQty - totalCompletedForOrderItem);
             var completionPercent = orderedQty > 0

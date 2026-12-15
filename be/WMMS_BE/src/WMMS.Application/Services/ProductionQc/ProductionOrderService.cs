@@ -663,15 +663,7 @@ public class ProductionOrderService : IProductionOrderService
                 "BATCH_LOCKED_MATERIAL_REQUIRED");
         }
 
-        // Chốt chặn 2: Thẻ bị khóa cứng tại chốt chặn Hold Point Trạm 5 (KBN02)
-        if (batch.BatchStatus == BatchStatusEnum.HOLD_POINT_BLOCKED)
-        {
-            throw new DomainException(
-                $"Lô sản xuất đang bị khóa tại trạm dừng kỹ thuật (Hold Point) công đoạn {batch.HoldPointStageSeq} do chưa xuất kho đủ phụ kiện/sơn. Cần bổ sung vật tư để mở khóa.",
-                "HOLD_POINT_BLOCKED");
-        }
-
-        // Chốt chặn 3: Thẻ đã hoàn tất toàn bộ chu trình sản xuất
+        // Chốt chặn 2: Thẻ đã hoàn tất toàn bộ chu trình sản xuất
         if (batch.BatchStatus == BatchStatusEnum.DONE)
         {
             throw new DomainException("Lô sản xuất đã hoàn tất toàn bộ các công đoạn.", "BATCH_ALREADY_DONE");
@@ -847,14 +839,6 @@ public class ProductionOrderService : IProductionOrderService
                 "BATCH_LOCKED_MATERIAL_REQUIRED");
         }
 
-        // Chốt chặn 3: Thẻ đang bị khóa cứng tại Hold Point Trạm 5 -> Phải mở khóa phụ kiện trước
-        if (batch.BatchStatus == BatchStatusEnum.HOLD_POINT_BLOCKED)
-        {
-            throw new DomainException(
-                $"Lô sản xuất đang bị khóa tại trạm dừng kỹ thuật (Hold Point) công đoạn {batch.HoldPointStageSeq} do chưa xuất kho đủ phụ kiện. Cần mở khóa trước khi kiểm định.",
-                "HOLD_POINT_BLOCKED");
-        }
-
         var steps = batch.BatchRoutingSteps.OrderBy(s => s.StageSequence).ToList();
         var step = steps.FirstOrDefault(s => s.BatchStepId == request.BatchStepId);
         if (step == null)
@@ -950,6 +934,18 @@ public class ProductionOrderService : IProductionOrderService
                             false,
                             currentUserId,
                             cancellationToken);
+
+                        int maxStageSeq = steps.Max(s => s.StageSequence);
+                        if (step.StageSequence >= maxStageSeq && request.PassQty > 0)
+                        {
+                            await _notificationHubService.NotifyBatchReadyForFinishedGoodsAsync(
+                                batch.BatchId,
+                                batch.BatchCode,
+                                batch.OrderItemId,
+                                request.PassQty,
+                                currentUserId,
+                                cancellationToken);
+                        }
                     }
                     catch
                     {
@@ -1147,6 +1143,18 @@ public class ProductionOrderService : IProductionOrderService
                             disposition == DefectDispositionEnum.SCRAP_REPLENISH,
                             currentUserId,
                             cancellationToken);
+
+                        int maxStageSeq = steps.Max(s => s.StageSequence);
+                        if (step.StageSequence >= maxStageSeq && request.PassQty > 0)
+                        {
+                            await _notificationHubService.NotifyBatchReadyForFinishedGoodsAsync(
+                                batch.BatchId,
+                                batch.BatchCode,
+                                batch.OrderItemId,
+                                request.PassQty,
+                                currentUserId,
+                                cancellationToken);
+                        }
                     }
                     catch
                     {
@@ -1354,7 +1362,7 @@ public class ProductionOrderService : IProductionOrderService
                     {
                         await _notificationHubService.NotifyHoldPointOverrideDecidedAsync(
                             batch.BatchCode,
-                            batch.HoldPointStageSeq ?? 5,
+                            0,
                             false,
                             "Chủ xưởng",
                             request.Notes ?? "Từ chối yêu cầu chạy trước (Overdrive).",
@@ -1501,33 +1509,11 @@ public class ProductionOrderService : IProductionOrderService
                 batch.BatchStatus = BatchStatusEnum.IN_PROGRESS;
                 batch.UpdatedAt = DateTime.UtcNow;
 
-                if (previousStatus == BatchStatusEnum.HOLD_POINT_BLOCKED)
+                var step1 = batch.BatchRoutingSteps.FirstOrDefault(s => s.StageSequence == 1);
+                if (step1 != null && (step1.StepStatus == StepStatusEnum.WAITING || step1.StepStatus == StepStatusEnum.BLOCKED))
                 {
-                    var blockedSteps = batch.BatchRoutingSteps
-                        .Where(s => s.StepStatus == StepStatusEnum.BLOCKED)
-                        .OrderBy(s => s.StageSequence)
-                        .ToList();
-                    var firstBlocked = blockedSteps.FirstOrDefault();
-                    if (firstBlocked != null)
-                    {
-                        batch.CurrentStageSeq = firstBlocked.StageSequence;
-                    }
-                    foreach (var bs in blockedSteps)
-                    {
-                        bs.StepStatus = bs.StageSequence == batch.CurrentStageSeq
-                            ? StepStatusEnum.IN_PROGRESS
-                            : StepStatusEnum.WAITING;
-                        await _batchRepository.UpdateStepAsync(bs);
-                    }
-                }
-                else
-                {
-                    var step1 = batch.BatchRoutingSteps.FirstOrDefault(s => s.StageSequence == 1);
-                    if (step1 != null && step1.StepStatus == StepStatusEnum.WAITING)
-                    {
-                        step1.StepStatus = StepStatusEnum.IN_PROGRESS;
-                        await _batchRepository.UpdateStepAsync(step1);
-                    }
+                    step1.StepStatus = StepStatusEnum.IN_PROGRESS;
+                    await _batchRepository.UpdateStepAsync(step1);
                 }
 
                 await _batchRepository.UpdateAsync(batch);
@@ -1721,29 +1707,6 @@ public class ProductionOrderService : IProductionOrderService
                     await _batchRepository.UpdateStepAsync(currentStep);
                 }
             }
-            else if (batch.BatchStatus == BatchStatusEnum.HOLD_POINT_BLOCKED)
-            {
-                // UC-16 / BR-006: Mở khóa chốt chặn Hold Point và giải phóng toàn bộ công đoạn đang bị BLOCKED
-                batch.BatchStatus = BatchStatusEnum.IN_PROGRESS;
-                var blockedSteps = batch.BatchRoutingSteps
-                    .Where(s => s.StepStatus == StepStatusEnum.BLOCKED)
-                    .OrderBy(s => s.StageSequence)
-                    .ToList();
-
-                var firstBlockedStep = blockedSteps.FirstOrDefault();
-                if (firstBlockedStep != null)
-                {
-                    batch.CurrentStageSeq = firstBlockedStep.StageSequence;
-                }
-
-                foreach (var blockedStep in blockedSteps)
-                {
-                    blockedStep.StepStatus = blockedStep.StageSequence == batch.CurrentStageSeq
-                        ? StepStatusEnum.IN_PROGRESS
-                        : StepStatusEnum.WAITING;
-                    await _batchRepository.UpdateStepAsync(blockedStep);
-                }
-            }
 
             batch.UpdatedAt = DateTime.UtcNow;
             await _batchRepository.UpdateAsync(batch);
@@ -1757,9 +1720,7 @@ public class ProductionOrderService : IProductionOrderService
                 EntityId = batch.BatchCode,
                 BeforeState = previousStatus.ToString(),
                 AfterState = batch.BatchStatus.ToString(),
-                Reason = previousStatus == BatchStatusEnum.LOCKED
-                    ? $"Mở khóa lô sản xuất {batch.BatchCode} (LOCKED -> IN_PROGRESS) sau khi Thủ kho xác nhận xuất kho cấp phát vật tư."
-                    : $"Mở khóa trạm dừng kỹ thuật (Hold Point) cho lô {batch.BatchCode} sau khi Thủ kho xác nhận xuất kho phụ kiện bổ sung.",
+                Reason = $"Mở khóa lô sản xuất {batch.BatchCode} ({previousStatus} -> {batch.BatchStatus}) sau khi Thủ kho xác nhận xuất kho cấp phát vật tư.",
                 CreatedAt = DateTime.UtcNow
             });
 
@@ -2195,9 +2156,9 @@ public class ProductionOrderService : IProductionOrderService
             throw new DomainException("Lô phụ này đã hoàn tất hoặc đã được gộp/chuyển tiếp trước đó.", "SUB_BATCH_ALREADY_DONE");
         }
 
-        if (subBatch.BatchStatus is BatchStatusEnum.LOCKED or BatchStatusEnum.HOLD_POINT_BLOCKED)
+        if (subBatch.BatchStatus == BatchStatusEnum.LOCKED)
         {
-            throw new DomainException("Lô phụ đang bị khóa chờ xuất kho vật tư hoặc chốt kiểm soát, chưa thể nghiệm thu lại.", "SUB_BATCH_LOCKED");
+            throw new DomainException("Lô phụ đang bị khóa chờ xuất kho vật tư, chưa thể nghiệm thu lại.", "SUB_BATCH_LOCKED");
         }
 
         var steps = subBatch.BatchRoutingSteps.OrderBy(s => s.StageSequence).ToList();
@@ -2313,6 +2274,18 @@ public class ProductionOrderService : IProductionOrderService
                         request.FailQty > 0,
                         currentUserId,
                         cancellationToken);
+
+                    int maxSubStageSeq = steps.Max(s => s.StageSequence);
+                    if (step.StageSequence >= maxSubStageSeq && request.PassQty > 0)
+                    {
+                        await _notificationHubService.NotifyBatchReadyForFinishedGoodsAsync(
+                            subBatch.BatchId,
+                            subBatch.BatchCode,
+                            subBatch.OrderItemId,
+                            request.PassQty,
+                            currentUserId,
+                            cancellationToken);
+                    }
                 }
                 catch
                 {
@@ -2577,7 +2550,7 @@ public class ProductionOrderService : IProductionOrderService
     /// <param name="cancellationToken">Token hủy tác vụ bất đồng bộ.</param>
     /// <returns>DTO kết quả chuyển tiếp độc lập kèm công đoạn kế tiếp.</returns>
     /// <remarks>
-    /// Đã chuẩn hóa SC-20b: Khi chuyển thẻ phụ sang <c>nextStep</c>, kiểm tra chốt chặn <c>!subBatch.GoodsIssuedUnlocked &amp;&amp; (nextStep.IsHoldPoint || nextStep.StageSequence &gt;= HoldPointStageSeq)</c>; nếu chưa mở khóa vật tư thì khóa sang <c>HOLD_POINT_BLOCKED</c>, ghi AuditLog và ném <see cref="DomainException"/> (<c>HOLD_POINT_BLOCKED</c>).
+    /// Đã loại bỏ cơ chế khóa Hold Point giữa quy trình: thẻ phụ sau khi đã mở khóa vật tư (<c>IN_PROGRESS</c>) và đạt KCS bước hiện tại sẽ chuyển thẳng sang công đoạn kế tiếp.
     /// </remarks>
     public async Task<ContinueSubBatchResultDto> ContinueSubBatchIndependentlyAsync(
         long subBatchId,
@@ -2604,13 +2577,6 @@ public class ProductionOrderService : IProductionOrderService
         if (subBatch.BatchStatus == BatchStatusEnum.LOCKED)
         {
             throw new DomainException("Lô phụ đang tạm khóa chờ xuất kho vật tư, không thể chuyển tiếp.", "SUB_BATCH_LOCKED");
-        }
-
-        if (subBatch.BatchStatus == BatchStatusEnum.HOLD_POINT_BLOCKED)
-        {
-            throw new DomainException(
-                $"Lô phụ {subBatch.BatchCode} đang bị khóa tại trạm dừng kỹ thuật (Hold Point) công đoạn {subBatch.HoldPointStageSeq ?? subBatch.CurrentStageSeq} do chưa xuất kho đủ phụ kiện/vật tư bổ sung.",
-                "HOLD_POINT_BLOCKED");
         }
 
         var steps = subBatch.BatchRoutingSteps.OrderBy(s => s.StageSequence).ToList();

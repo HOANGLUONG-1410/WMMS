@@ -129,15 +129,16 @@ public class BomRoutingService : IBomRoutingService
     }
 
     /// <summary>
-    /// QT-02: Lấy danh mục sản phẩm mẫu trực quan để kế thừa BOM — chỉ trả về các sản phẩm ĐÃ CÓ SẴN BOM (<c>HasActiveBom == true</c>)
-    /// nhằm tránh người dùng chọn nhầm sản phẩm chưa lập BOM.
+    /// QT-02: Lấy danh mục sản phẩm mẫu trực quan. Khi <paramref name="onlyWithBom"/> = <c>true</c> (màn kế thừa BOM),
+    /// chỉ trả về các sản phẩm ĐÃ CÓ SẴN BOM (<c>HasActiveBom == true</c>) để tránh chọn nhầm sản phẩm chưa lập BOM.
     /// </summary>
-    public async Task<List<VisualCatalogProductDto>> GetVisualCatalogAsync(string? category = null)
+    public async Task<List<VisualCatalogProductDto>> GetVisualCatalogAsync(string? category = null, bool onlyWithBom = false)
     {
         var products = await _productRepository.GetAllAsync(category);
-        var dtos = _mapper.Map<List<VisualCatalogProductDto>>(products)
-            .Where(d => d.HasActiveBom)
-            .ToList();
+        var mapped = _mapper.Map<List<VisualCatalogProductDto>>(products);
+        var dtos = onlyWithBom
+            ? mapped.Where(d => d.HasActiveBom).ToList()
+            : mapped;
 
         foreach (var dto in dtos)
         {
@@ -234,7 +235,7 @@ public class BomRoutingService : IBomRoutingService
             {
                 StageSequence = s.StageSequence,
                 StageName = NormalizeStageName(s.StageSequence, s.StageName),
-                IsHoldPoint = s.IsHoldPoint
+                IsHoldPoint = false
             }).ToList();
 
             var template = await _routingRepository.SaveCustomRoutingAsync(productId, domainStages);
@@ -414,7 +415,7 @@ public class BomRoutingService : IBomRoutingService
                     {
                         StageSequence = s.StageSequence,
                         StageName = s.StageName,
-                        IsHoldPoint = s.IsHoldPoint
+                        IsHoldPoint = false
                     });
                     await _routingRepository.SaveCustomRoutingAsync(request.ProductId, stages);
                 }
@@ -548,7 +549,7 @@ public class BomRoutingService : IBomRoutingService
                     {
                         StageSequence = s.StageSequence,
                         StageName = s.StageName,
-                        IsHoldPoint = s.IsHoldPoint
+                        IsHoldPoint = false
                     });
                     await _routingRepository.SaveCustomRoutingAsync(bomHeader.ProductId, stages);
                 }

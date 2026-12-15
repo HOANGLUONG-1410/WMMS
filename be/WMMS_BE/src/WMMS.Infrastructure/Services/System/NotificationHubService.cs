@@ -236,22 +236,45 @@ public class NotificationHubService : INotificationHubService
         IReadOnlyList<string> readyOrderPoNumbers,
         CancellationToken cancellationToken = default)
     {
-        if (readyOrderPoNumbers != null && readyOrderPoNumbers.Count > 0)
+        if (!string.IsNullOrWhiteSpace(poCode))
         {
-            var joinedPos = string.Join(", ", readyOrderPoNumbers);
-            var (firstOrderId, firstSpaceKey) = await TryResolveOrderContextByPoOrSpaceAsync(readyOrderPoNumbers[0], null, cancellationToken);
-            var actionUrl = BuildWarehouseIssueUrl(firstOrderId, firstSpaceKey);
-
             await SaveAndPushAsync(new CreateSystemNotificationRequest
             {
-                TargetRole = RoleConstants.Warehouse,
-                EventType = "GRN_READY_FOR_ISSUE",
-                Title = $"Đơn {joinedPos} đã nhập đủ đồ — chờ xuất kho",
-                Message = $"Phiếu nhập kho {grnCode} (thuộc PO: {poCode}) đã bổ sung đủ 100% vật tư cho đơn {joinedPos}. Thủ kho vui lòng vào Xuất kho cấp phát để bàn giao xuống xưởng.",
-                ReferenceCode = readyOrderPoNumbers[0],
-                SpaceKey = firstSpaceKey,
-                ActionUrl = actionUrl
+                TargetRole = RoleConstants.Purchasing,
+                EventType = "GRN_COMMITTED",
+                Title = $"Đã nhập kho phiếu {grnCode} ({poCode})",
+                Message = allocatedOrderCount > 0
+                    ? $"Thủ kho đã xác nhận nhập kho phiếu {grnCode} cho đơn mua hàng {poCode} và tự động phân bổ vật tư cho {allocatedOrderCount} đơn hàng sản xuất."
+                    : $"Thủ kho đã xác nhận nhập kho phiếu {grnCode} cho đơn mua hàng {poCode}.",
+                ReferenceCode = poCode,
+                ActionUrl = "/purchasing/orders"
             }, cancellationToken);
+        }
+
+        if (readyOrderPoNumbers != null && readyOrderPoNumbers.Count > 0)
+        {
+            var distinctPos = readyOrderPoNumbers
+                .Where(p => !string.IsNullOrWhiteSpace(p))
+                .Select(p => p.Trim())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            foreach (var readyPo in distinctPos)
+            {
+                var (resolvedOrderId, resolvedSpaceKey) = await TryResolveOrderContextByPoOrSpaceAsync(readyPo, null, cancellationToken);
+                var actionUrl = BuildWarehouseIssueUrl(resolvedOrderId, resolvedSpaceKey);
+
+                await SaveAndPushAsync(new CreateSystemNotificationRequest
+                {
+                    TargetRole = RoleConstants.Warehouse,
+                    EventType = "GRN_READY_FOR_ISSUE",
+                    Title = $"Đơn {readyPo} đã nhập đủ đồ — chờ xuất kho",
+                    Message = $"Phiếu nhập kho {grnCode} (thuộc PO: {poCode}) đã bổ sung đủ 100% vật tư cho đơn {readyPo}. Thủ kho vui lòng vào Xuất kho cấp phát để bàn giao xuống xưởng.",
+                    ReferenceCode = readyPo,
+                    SpaceKey = resolvedSpaceKey,
+                    ActionUrl = actionUrl
+                }, cancellationToken);
+            }
         }
     }
 
@@ -409,7 +432,7 @@ public class NotificationHubService : INotificationHubService
             TargetRole = RoleConstants.Owner,
             EventType = "HOLD_POINT_OVERDRIVE_REQUESTED",
             Title = $"Yêu cầu duyệt chạy trước (Overdrive) lô {batchCode}",
-            Message = $"Tổ trưởng {requesterName} gửi yêu cầu chạy trước tới chốt kiểm soát công đoạn {holdPointStageSeq} cho lô {batchCode}. Lý do: {justification}",
+            Message = $"Tổ trưởng {requesterName} gửi yêu cầu chạy trước (Overdrive) theo vật tư hiện có cho lô {batchCode}. Lý do: {justification}",
             ReferenceCode = batchCode,
             SpaceKey = spaceKey,
             ActionUrl = actionUrl
@@ -436,7 +459,7 @@ public class NotificationHubService : INotificationHubService
             TargetRole = RoleConstants.Leader,
             EventType = isApproved ? "HOLD_POINT_OVERDRIVE_APPROVED" : "HOLD_POINT_OVERDRIVE_REJECTED",
             Title = $"Chủ xưởng đã {decisionVi} chạy trước lô {batchCode}",
-            Message = $"Yêu cầu chạy trước (Overdrive) cho lô {batchCode} (chốt công đoạn {holdPointStageSeq}) đã được Chủ xưởng {approverName} {decisionVi}. Ghi chú: {justification}",
+            Message = $"Yêu cầu chạy trước (Overdrive) cho lô {batchCode} đã được Chủ xưởng {approverName} {decisionVi}. Ghi chú: {justification}",
             ReferenceCode = batchCode,
             SpaceKey = spaceKey,
             ActionUrl = actionUrl
@@ -483,7 +506,8 @@ public class NotificationHubService : INotificationHubService
         long? actorUserId = null,
         CancellationToken cancellationToken = default)
     {
-        var (spaceKey, _) = await TryResolveOrderContextByItemIdAsync(orderItemId, cancellationToken);
+        var (spaceKey, resolvedPo) = await TryResolveOrderContextByItemIdAsync(orderItemId, cancellationToken);
+        var effectivePo = !string.IsNullOrWhiteSpace(poNumber) ? poNumber : (resolvedPo ?? productSku);
         var actionUrl = !string.IsNullOrWhiteSpace(spaceKey)
             ? $"/production/progress?spaceKey={Uri.EscapeDataString(spaceKey)}&orderItemId={orderItemId}"
             : "/orders";
@@ -494,13 +518,130 @@ public class NotificationHubService : INotificationHubService
             EventType = "SCRAP_REPLENISH_APPROVED",
             Title = $"Chủ xưởng đã duyệt cấp bù {scrappedQty} SP ({productSku})",
             Message = isFullyCovered
-                ? $"Chủ xưởng đã phê duyệt cấp bù {scrappedQty} SP ({productSku} - {poNumber}). Vật tư đã sẵn sàng để tiếp tục sản xuất."
-                : $"Chủ xưởng đã phê duyệt cấp bù {scrappedQty} SP ({productSku} - {poNumber}) kèm đơn mua bổ sung{(string.IsNullOrWhiteSpace(prCode) ? string.Empty : $" {prCode}")}.",
+                ? $"Chủ xưởng đã phê duyệt cấp bù {scrappedQty} SP ({productSku} - {effectivePo}). Đang chờ Thủ kho xác nhận xuất kho vật tư bù để mở khóa sản xuất."
+                : $"Chủ xưởng đã phê duyệt cấp bù {scrappedQty} SP ({productSku} - {effectivePo}) kèm đơn mua bổ sung{(string.IsNullOrWhiteSpace(prCode) ? string.Empty : $" {prCode}")}.",
             ReferenceCode = prCode ?? productSku,
             SpaceKey = spaceKey,
             ActionUrl = actionUrl,
             CreatedBy = actorUserId
         }, cancellationToken);
+
+        if (isFullyCovered)
+        {
+            var (orderId, whSpaceKey) = await TryResolveOrderContextByPoOrSpaceAsync(effectivePo, spaceKey, cancellationToken);
+            var whActionUrl = BuildWarehouseIssueUrl(orderId, whSpaceKey ?? spaceKey);
+
+            await SaveAndPushAsync(new CreateSystemNotificationRequest
+            {
+                TargetRole = RoleConstants.Warehouse,
+                EventType = "READY_FOR_GOODS_ISSUE",
+                Title = $"Cần xuất kho vật tư bù {scrappedQty} SP ({effectivePo})",
+                Message = $"Chủ xưởng đã phê duyệt cấp bù {scrappedQty} SP mã {productSku} (đơn {effectivePo}) từ tồn kho sẵn có. Thủ kho vui lòng xác nhận xuất kho cấp phát để mở khóa lô sản xuất bù.",
+                ReferenceCode = effectivePo,
+                SpaceKey = whSpaceKey ?? spaceKey,
+                ActionUrl = whActionUrl,
+                CreatedBy = actorUserId
+            }, cancellationToken);
+        }
+        else if (!string.IsNullOrWhiteSpace(prCode))
+        {
+            await SaveAndPushAsync(new CreateSystemNotificationRequest
+            {
+                TargetRole = RoleConstants.Purchasing,
+                EventType = "PR_APPROVED",
+                Title = $"Phiếu mua bù {prCode} đã duyệt — cần mua sắm",
+                Message = $"Chủ xưởng đã phê duyệt cấp bù {scrappedQty} SP mã {productSku} (đơn {effectivePo}) kèm phiếu yêu cầu mua hàng {prCode}. Bộ phận Thu mua vui lòng liên hệ nhà cung cấp và phát hành PO.",
+                ReferenceCode = prCode,
+                SpaceKey = spaceKey,
+                ActionUrl = "/purchasing/orders",
+                CreatedBy = actorUserId
+            }, cancellationToken);
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task NotifyBatchReadyForFinishedGoodsAsync(
+        long batchId,
+        string batchCode,
+        long orderItemId,
+        int readyQty,
+        long? actorUserId = null,
+        CancellationToken cancellationToken = default)
+    {
+        var (spaceKey, poNumber) = await TryResolveOrderContextByItemIdAsync(orderItemId, cancellationToken);
+        var actionUrl = !string.IsNullOrWhiteSpace(spaceKey)
+            ? $"/production/progress?spaceKey={Uri.EscapeDataString(spaceKey)}&orderItemId={orderItemId}"
+            : "/warehouse/finished-goods";
+
+        await SaveAndPushAsync(new CreateSystemNotificationRequest
+        {
+            TargetRole = RoleConstants.Warehouse,
+            EventType = "FINISHED_GOODS_READY",
+            Title = $"Lô {batchCode} ({readyQty} SP) chờ nhập Kho thành phẩm",
+            Message = $"Lô {batchCode}{(string.IsNullOrWhiteSpace(poNumber) ? string.Empty : $" (Đơn {poNumber})")} đã vượt qua cổng KCS công đoạn cuối cùng ({readyQty} SP đạt chuẩn), sẵn sàng bàn giao nhập Kho thành phẩm.",
+            ReferenceCode = batchCode,
+            SpaceKey = spaceKey,
+            ActionUrl = actionUrl,
+            CreatedBy = actorUserId
+        }, cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public async Task NotifyFinishedGoodsReceivedAsync(
+        string batchCode,
+        long orderItemId,
+        string poNumber,
+        string productSku,
+        int completedQty,
+        bool isOrderItemDone,
+        bool isSalesOrderDone,
+        long? actorUserId = null,
+        CancellationToken cancellationToken = default)
+    {
+        var (spaceKey, resolvedPo) = await TryResolveOrderContextByItemIdAsync(orderItemId, cancellationToken);
+        var effectivePo = !string.IsNullOrWhiteSpace(poNumber) ? poNumber : (resolvedPo ?? batchCode);
+        var orderSpaceUrl = !string.IsNullOrWhiteSpace(spaceKey)
+            ? $"/orders/spaces/{Uri.EscapeDataString(spaceKey)}"
+            : "/orders";
+
+        await SaveAndPushAsync(new CreateSystemNotificationRequest
+        {
+            TargetRole = RoleConstants.Warehouse,
+            EventType = "FINISHED_GOODS_RECEIVED",
+            Title = $"Đã nhập Kho thành phẩm lô {batchCode} ({completedQty} SP)",
+            Message = $"Lô {batchCode} ({completedQty} SP mã {productSku} — đơn {effectivePo}) đã được xác nhận hoàn tất và ghi nhận vào Kho thành phẩm.",
+            ReferenceCode = batchCode,
+            SpaceKey = spaceKey,
+            ActionUrl = "/warehouse/finished-goods",
+            CreatedBy = actorUserId
+        }, cancellationToken);
+
+        if (isSalesOrderDone)
+        {
+            await SaveAndPushAsync(new CreateSystemNotificationRequest
+            {
+                TargetRole = RoleConstants.Owner,
+                EventType = "SALES_ORDER_COMPLETED",
+                Title = $"Đơn hàng {effectivePo} đã hoàn thành 100%",
+                Message = $"Toàn bộ sản phẩm thuộc đơn hàng {effectivePo} đã hoàn tất sản xuất & nhập Kho thành phẩm (lô cuối: {batchCode} — {completedQty} SP).",
+                ReferenceCode = effectivePo,
+                SpaceKey = spaceKey,
+                ActionUrl = orderSpaceUrl,
+                CreatedBy = actorUserId
+            }, cancellationToken);
+
+            await SaveAndPushAsync(new CreateSystemNotificationRequest
+            {
+                TargetRole = RoleConstants.Sales,
+                EventType = "SALES_ORDER_COMPLETED",
+                Title = $"Đơn hàng {effectivePo} đã hoàn tất nhập kho thành phẩm",
+                Message = $"Đơn hàng {effectivePo} đã sản xuất đủ 100% sản lượng đặt hàng và nhập Kho thành phẩm, sẵn sàng bàn giao cho khách hàng.",
+                ReferenceCode = effectivePo,
+                SpaceKey = spaceKey,
+                ActionUrl = orderSpaceUrl,
+                CreatedBy = actorUserId
+            }, cancellationToken);
+        }
     }
 
     private async Task SaveAndPushAsync(CreateSystemNotificationRequest request, CancellationToken ct)
