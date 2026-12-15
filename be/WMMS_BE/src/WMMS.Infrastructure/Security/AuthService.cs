@@ -37,9 +37,9 @@ public class AuthService : IAuthService
 
     private const int MaxFailedLoginAttempts = 5;
     private const int LockoutDurationMinutes = 30;
-    private const int PasswordResetExpiryMinutes = 15;
+    private const int PasswordResetExpiryMinutes = 5;
     private const int MaxResetRequestsPerWindow = 3;
-    private const int ResetRateLimitWindowMinutes = 10;
+    private const int ResetRateLimitWindowMinutes = 5;
     private const int MaxFailedOtpVerifyAttempts = 5;
 
     /// <summary>
@@ -407,17 +407,17 @@ public class AuthService : IAuthService
         string? ipAddress,
         CancellationToken cancellationToken = default)
     {
-        var genericMessage = "Nếu địa chỉ email tồn tại trong hệ thống, mã xác thực OTP 6 chữ số và hướng dẫn đặt lại mật khẩu đã được gửi tới hộp thư của bạn.";
+        var successMessage = "Mã xác thực OTP 6 chữ số và hướng dẫn đặt lại mật khẩu đã được gửi tới hộp thư email của bạn (hiệu lực 5 phút).";
         var normalizedEmail = request.Email.Trim().ToLowerInvariant();
 
         var user = await _context.Users
             .FirstOrDefaultAsync(u => u.Email.ToLower() == normalizedEmail, cancellationToken);
 
         // Nếu không tìm thấy email hoặc tài khoản bị BANNED/INACTIVE:
-        // Áp dụng cùng ngưỡng giới hạn 3 lần / 10 phút trên bộ nhớ đệm để triệt tiêu hoàn toàn hành vi dò quét Email tồn tại (Account Enumeration - BR-SEC-03)
+        // Giữ bộ đếm giới hạn 3 lần / 5 phút theo IP để chống dò quét tự động, đồng thời báo lỗi 404 rõ ràng cho hệ thống nội bộ xưởng
         if (user is null || user.Status == UserStatusEnum.BANNED || user.Status == UserStatusEnum.INACTIVE)
         {
-            var unknownRateKey = $"pwd_reset_unknown:{ipAddress ?? "local"}:{normalizedEmail}";
+            var unknownRateKey = $"pwd_reset_unknown:{ipAddress ?? "local"}";
             var unknownCount = _memoryCache.GetOrCreate(unknownRateKey, entry =>
             {
                 entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(ResetRateLimitWindowMinutes);
@@ -427,20 +427,17 @@ public class AuthService : IAuthService
             if (unknownCount >= MaxResetRequestsPerWindow)
             {
                 throw AppException.TooManyRequests(
-                    "Bạn đã gửi quá nhiều yêu cầu khôi phục mật khẩu (tối đa 3 lần trong 10 phút). Vui lòng thử lại sau.",
+                    $"Bạn đã gửi quá nhiều yêu cầu khôi phục mật khẩu (tối đa {MaxResetRequestsPerWindow} lần trong {ResetRateLimitWindowMinutes} phút). Vui lòng thử lại sau.",
                     MessageCodes.Msg09RateLimitExceeded);
             }
 
             _memoryCache.Set(unknownRateKey, unknownCount + 1, TimeSpan.FromMinutes(ResetRateLimitWindowMinutes));
 
-            return new ForgotPasswordResponseDto
-            {
-                Message = genericMessage,
-                ExpiresInMinutes = PasswordResetExpiryMinutes
-            };
+            throw AppException.NotFound(
+                "Địa chỉ email này chưa được đăng ký cho tài khoản đang hoạt động nào trong hệ thống. Vui lòng kiểm tra lại hoặc liên hệ Quản trị viên.");
         }
 
-        // Kiểm tra giới hạn tần suất (Rate Limiting): Tối đa 3 yêu cầu trong vòng 10 phút gần nhất (UC-04 Exception E2)
+        // Kiểm tra giới hạn tần suất (Rate Limiting): Tối đa 3 yêu cầu trong vòng 5 phút gần nhất (UC-04 Exception E2)
         var rateLimitCutoff = DateTime.UtcNow.AddMinutes(-ResetRateLimitWindowMinutes);
         var recentRequestsCount = await _context.PasswordResetTokens
             .CountAsync(prt => prt.UserId == user.UserId && prt.CreatedAt >= rateLimitCutoff, cancellationToken);
@@ -448,7 +445,7 @@ public class AuthService : IAuthService
         if (recentRequestsCount >= MaxResetRequestsPerWindow)
         {
             throw AppException.TooManyRequests(
-                "Bạn đã gửi quá nhiều yêu cầu khôi phục mật khẩu (tối đa 3 lần trong 10 phút). Vui lòng thử lại sau.",
+                $"Bạn đã gửi quá nhiều yêu cầu khôi phục mật khẩu (tối đa {MaxResetRequestsPerWindow} lần trong {ResetRateLimitWindowMinutes} phút). Vui lòng thử lại sau.",
                 MessageCodes.Msg09RateLimitExceeded);
         }
 
@@ -498,7 +495,7 @@ public class AuthService : IAuthService
             user.UserId.ToString(),
             beforeState: null,
             afterState: JsonSerializer.Serialize(new { ExpiresAt = expiresAt, RequestedByIp = ipAddress }),
-            reason: "Hệ thống đã gửi email mã xác thực OTP 6 chữ số và liên kết khôi phục mật khẩu (hiệu lực 15 phút).",
+            reason: $"Hệ thống đã gửi email mã xác thực OTP 6 chữ số và liên kết khôi phục mật khẩu (hiệu lực {PasswordResetExpiryMinutes} phút).",
             ipAddress: ipAddress,
             cancellationToken: cancellationToken);
 
@@ -506,7 +503,7 @@ public class AuthService : IAuthService
 
         return new ForgotPasswordResponseDto
         {
-            Message = genericMessage,
+            Message = successMessage,
             ExpiresInMinutes = PasswordResetExpiryMinutes
         };
     }

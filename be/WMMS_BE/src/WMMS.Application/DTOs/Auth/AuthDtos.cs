@@ -125,7 +125,7 @@ public class ForgotPasswordRequestDto
 public class ForgotPasswordResponseDto
 {
     public string Message { get; set; } = string.Empty;
-    public int ExpiresInMinutes { get; set; } = 15;
+    public int ExpiresInMinutes { get; set; } = 5;
 }
 
 /// <summary>

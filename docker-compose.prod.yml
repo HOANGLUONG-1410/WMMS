@@ -36,6 +36,7 @@ services:
     environment:
       ASPNETCORE_ENVIRONMENT: "Production"
       ASPNETCORE_URLS: "http://+:5000"
+      DOTNET_SYSTEM_NET_DISABLEIPV6: "1"
       SEED_DEFAULT_PASSWORD: "${SEED_DEFAULT_PASSWORD:-}"
       ConnectionStrings__DefaultConnection: "Server=wmms-sqlserver,1433;Database=WMMS_DB;User Id=sa;Password=${SQL_SA_PASSWORD};TrustServerCertificate=True;Encrypt=False"
       JwtSettings__SecretKey: "${JWT_SECRET_KEY}"

@@ -43,14 +43,16 @@ public class SmtpEmailService : IEmailService
 
         if (string.IsNullOrWhiteSpace(host) ||
             string.IsNullOrWhiteSpace(username) ||
-            string.IsNullOrWhiteSpace(rawPassword))
+            string.IsNullOrWhiteSpace(rawPassword) ||
+            IsPlaceholderValue(username) ||
+            IsPlaceholderValue(rawPassword))
         {
             _logger.LogError(
-                "[WMMS MAIL - UC-04] Thiếu cấu hình SmtpSettings (Host/Username/Password) khi gửi OTP tới {MaskedEmail}.",
+                "[WMMS MAIL - UC-04] Thiếu hoặc đang dùng cấu hình mẫu SmtpSettings (Host/Username/Password) khi gửi OTP tới {MaskedEmail}.",
                 MaskEmail(toEmail));
 
             throw new AppException(
-                "Dịch vụ gửi email xác thực (SMTP) chưa được cấu hình đầy đủ trên máy chủ. Vui lòng liên hệ Quản trị viên hệ thống.",
+                "Dịch vụ gửi email xác thực (SMTP) chưa được cấu hình tài khoản thật trên máy chủ (đang để trống hoặc dùng giá trị mẫu). Vui lòng cập nhật SMTP_USERNAME và SMTP_PASSWORD.",
                 503,
                 MessageCodes.Msg13ValidationError);
         }
@@ -62,7 +64,7 @@ public class SmtpEmailService : IEmailService
         }
 
         var resetLink = $"{frontendBaseUrl.TrimEnd('/')}/reset-password?email={Uri.EscapeDataString(toEmail)}&token={Uri.EscapeDataString(resetToken)}";
-        var expiresVn = expiresAtUtc.AddHours(7);
+        var expiryMinutes = Math.Max(1, (int)Math.Round((expiresAtUtc - DateTime.UtcNow).TotalMinutes));
 
         try
         {
@@ -101,7 +103,7 @@ public class SmtpEmailService : IEmailService
                         <p style="margin: 20px 0;">
                             <a href="{resetLink}" style="display: inline-block; background-color: #2563eb; color: #ffffff; text-decoration: none; font-weight: 600; padding: 10px 20px; border-radius: 8px;">Đặt lại mật khẩu ngay</a>
                         </p>
-                        <p style="font-size: 13px; color: #475569;">Mã xác thực và liên kết này có hiệu lực trong vòng <strong>15 phút</strong> (hết hạn lúc {expiresVn:HH:mm dd/MM/yyyy} giờ Việt Nam) và chỉ sử dụng được một lần duy nhất.</p>
+                        <p style="font-size: 13px; color: #475569;">Mã xác thực và liên kết này có hiệu lực trong vòng <strong>{expiryMinutes} phút</strong> (hết hạn lúc {expiresAtUtc.AddHours(7):HH:mm dd/MM/yyyy} giờ Việt Nam) và chỉ sử dụng được một lần duy nhất.</p>
                         <hr style="border: none; border-top: 1px solid #e2e8f0; margin: 20px 0;" />
                         <p style="font-size: 12px; color: #64748b; margin-bottom: 0;">Nếu bạn không thực hiện yêu cầu này, vui lòng bỏ qua email này. Tài khoản của bạn vẫn được bảo vệ an toàn.</p>
                     </div>
@@ -120,11 +122,38 @@ public class SmtpEmailService : IEmailService
         {
             throw;
         }
+        catch (SmtpException smtpEx)
+        {
+            _logger.LogError(smtpEx, "[WMMS MAIL - UC-04] Lỗi giao thức SMTP ({StatusCode}) khi gửi OTP tới {MaskedEmail}.", smtpEx.StatusCode, MaskEmail(toEmail));
+            var errText = smtpEx.Message ?? string.Empty;
+            var isQuotaExceeded = errText.Contains("5.4.5", StringComparison.OrdinalIgnoreCase) ||
+                                  errText.Contains("Daily user sending limit exceeded", StringComparison.OrdinalIgnoreCase);
+            var isAuthFailure = errText.Contains("5.7.8", StringComparison.OrdinalIgnoreCase) ||
+                                errText.Contains("5.7.0", StringComparison.OrdinalIgnoreCase) ||
+                                errText.Contains("Authentication", StringComparison.OrdinalIgnoreCase) ||
+                                errText.Contains("Username and Password not accepted", StringComparison.OrdinalIgnoreCase);
+
+            string userMsg;
+            if (isQuotaExceeded)
+            {
+                userMsg = "Hộp thư gửi đi của hệ thống (Gmail SMTP) đã chạm giới hạn gửi email trong ngày của Google (mã 5.4.5). Vui lòng cập nhật sang tài khoản Gmail SMTP khác hoặc thử lại sau.";
+            }
+            else if (isAuthFailure)
+            {
+                userMsg = "Xác thực tài khoản hộp thư hệ thống (SMTP) thất bại. Vui lòng kiểm tra lại SMTP_USERNAME và Mật khẩu ứng dụng Gmail (App Password 16 ký tự).";
+            }
+            else
+            {
+                userMsg = "Máy chủ không thể kết nối hoặc gửi thư qua cổng SMTP (587). Vui lòng kiểm tra lại cấu hình mạng/cổng 587 trên máy chủ.";
+            }
+
+            throw new AppException(userMsg, 503, MessageCodes.Msg13ValidationError);
+        }
         catch (Exception ex)
         {
             _logger.LogError(ex, "[WMMS MAIL - UC-04] Gửi email OTP qua SMTP thất bại tới {MaskedEmail}.", MaskEmail(toEmail));
             throw new AppException(
-                "Không thể gửi email mã xác thực OTP lúc này. Vui lòng kiểm tra kết nối hộp thư hệ thống hoặc thử lại sau.",
+                "Không thể kết nối tới máy chủ gửi email (cổng SMTP 587). Vui lòng kiểm tra kết nối mạng trên máy chủ hoặc thử lại sau.",
                 503,
                 MessageCodes.Msg13ValidationError);
         }
@@ -221,6 +250,16 @@ public class SmtpEmailService : IEmailService
             _logger.LogWarning(ex, "Không thể gửi SMTP tới {Email} cho đơn {PoCode}. Hệ thống giữ bản xem trước HTML.", toEmail, poCode);
             return false;
         }
+    }
+
+    private static bool IsPlaceholderValue(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return true;
+        var lower = value.Trim().ToLowerInvariant();
+        return lower.Contains("your-email@") ||
+               lower.Contains("your-16-char") ||
+               lower.Contains("app-password") ||
+               lower.EndsWith("@example.com");
     }
 
     private static string MaskEmail(string? email)

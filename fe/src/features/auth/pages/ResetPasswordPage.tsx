@@ -26,13 +26,13 @@ export default function ResetPasswordPage() {
     sentFromUrl
       ? {
           type: "success",
-          text: "Nếu địa chỉ email tồn tại trong hệ thống, mã xác thực OTP 6 chữ số đã được gửi tới hộp thư của bạn (hiệu lực 15 phút). Vui lòng kiểm tra hộp thư đến hoặc thư rác (Spam).",
+          text: "Mã xác thực OTP 6 chữ số đã được gửi tới hộp thư của bạn (hiệu lực 5 phút). Vui lòng kiểm tra hộp thư đến hoặc thư rác (Spam).",
         }
       : null,
   );
   const [isResetComplete, setIsResetComplete] = useState(false);
   const [resendCooldown, setResendCooldown] = useState<number>(
-    sentFromUrl ? 60 : 0,
+    sentFromUrl ? 30 : 0,
   );
 
   useEffect(() => {
@@ -47,7 +47,7 @@ export default function ResetPasswordPage() {
     meta: { skipGlobalErrorToast: true },
     mutationFn: (targetEmail: string) => authApi.forgotPassword(targetEmail),
     onSuccess: (res) => {
-      setResendCooldown(60);
+      setResendCooldown(30);
       setFeedback({
         type: "success",
         text:

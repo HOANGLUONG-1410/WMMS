@@ -82,7 +82,7 @@ export default function ResetPasswordModal({
         >
           <p className="text-sm text-slate-600 leading-relaxed">
             Nhập địa chỉ email gắn với tài khoản của bạn. Hệ thống sẽ gửi mã xác
-            thực OTP 6 chữ số (hiệu lực 15 phút) tới hộp thư của bạn.
+            thực OTP 6 chữ số (hiệu lực 5 phút) tới hộp thư của bạn.
           </p>
 
           <div>
