@@ -584,7 +584,7 @@ export default function WmmsSidebar({
             heading: "XƯỞNG & KIỂM TOÁN",
             items: [
               { icon: Icons.routing, label: "Duyệt lệnh sản xuất bù", path: "/production/replacement-approvals" },
-              { icon: Icons.reports, label: "Báo cáo sản xuất & KCS", path: "/analytics/reports" },
+              { icon: Icons.reports, label: "Báo cáo sản xuất & Kiểm tra SP", path: "/analytics/reports" },
               { icon: Icons.audit, label: "Nhật ký hoạt động", path: "/admin/audit-logs" },
             ],
           },
@@ -690,7 +690,7 @@ export default function WmmsSidebar({
             heading: "PHÂN TÍCH & BÁO CÁO",
             items: [
               { icon: Icons.qc, label: "Lịch sử đơn sản phẩm lỗi", path: "/production/defect-history" },
-              { icon: Icons.reports, label: "Báo cáo sản xuất & KCS", path: "/analytics/reports" },
+              { icon: Icons.reports, label: "Báo cáo sản xuất & Kiểm tra SP", path: "/analytics/reports" },
             ],
           },
         ];

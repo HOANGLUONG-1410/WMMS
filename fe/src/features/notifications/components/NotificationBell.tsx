@@ -67,10 +67,14 @@ function getEventBadgeMeta(eventType: string): {
   if (
     normalized === "READY_FOR_GOODS_ISSUE" ||
     normalized === "GRN_READY_FOR_ISSUE" ||
-    normalized === "BOM_READY_FOR_ISSUE"
+    normalized === "BOM_READY_FOR_ISSUE" ||
+    normalized === "SCRAP_REPLENISH_GOODS_ISSUE"
   ) {
     return {
-      label: "Xuất kho vật tư",
+      label:
+        normalized === "SCRAP_REPLENISH_GOODS_ISSUE"
+          ? "Xuất nguyên liệu bù"
+          : "Xuất kho vật tư",
       badgeClass: "bg-indigo-50 text-indigo-700 border-indigo-200",
       dotClass: "bg-indigo-500",
     };
@@ -84,16 +88,23 @@ function getEventBadgeMeta(eventType: string): {
   }
   if (normalized === "QC_INSPECTION_REQUIRED") {
     return {
-      label: "Chờ KCS check",
+      label: "Đơn hoàn thiện • Chờ QC",
       badgeClass: "bg-purple-50 text-purple-700 border-purple-200",
       dotClass: "bg-purple-600",
     };
   }
   if (normalized === "QC_PASSED" || normalized === "QC_BRANCHED_REWORK") {
     return {
-      label: "Kết quả KCS",
+      label: "Kết quả kiểm tra SP",
       badgeClass: "bg-emerald-50 text-emerald-700 border-emerald-200",
       dotClass: "bg-emerald-600",
+    };
+  }
+  if (normalized === "FINISHED_GOODS_RECEIVED") {
+    return {
+      label: "Nhập kho thành phẩm",
+      badgeClass: "bg-purple-50 text-purple-700 border-purple-200",
+      dotClass: "bg-purple-600",
     };
   }
   if (normalized === "SCRAP_REPLENISH_REQUIRED") {
@@ -253,12 +264,42 @@ export default function NotificationBell({ activeRole }: NotificationBellProps) 
         if (!payload) return;
         emitWmmsRealtimeEvent(payload);
         const evType = (payload.eventType || "").toUpperCase();
+        if (
+          evType.startsWith("BOM") ||
+          evType.startsWith("PR_") ||
+          evType.startsWith("ORDER_") ||
+          evType.startsWith("INVENTORY") ||
+          evType.startsWith("GOODS_ISSUED") ||
+          evType.startsWith("READY_FOR_GOODS_ISSUE") ||
+          evType.startsWith("GRN") ||
+          evType.startsWith("PRODUCTION") ||
+          evType.startsWith("QC_") ||
+          evType.startsWith("SCRAP_") ||
+          evType.startsWith("HOLD_POINT")
+        ) {
+          void queryClient.invalidateQueries({ queryKey: ["order-space"] });
+          void queryClient.invalidateQueries({ queryKey: ["order-space-batches"] });
+          void queryClient.invalidateQueries({ queryKey: ["sales-orders"] });
+        }
         if (evType.startsWith("BOM") || evType.startsWith("PR_") || evType.startsWith("ORDER_")) {
           void queryClient.invalidateQueries({ queryKey: ["bom"] });
           void queryClient.invalidateQueries({ queryKey: ["boms"] });
         }
         if (evType.startsWith("PR_") || evType.startsWith("SCRAP_")) {
           void queryClient.invalidateQueries({ queryKey: ["purchase-requests"] });
+        }
+        if (
+          evType.startsWith("GRN") ||
+          evType.startsWith("GOODS_ISSUED") ||
+          evType.startsWith("READY_FOR_GOODS_ISSUE") ||
+          evType.startsWith("BOM_READY_FOR_ISSUE") ||
+          evType.startsWith("FINISHED_GOODS") ||
+          evType.startsWith("PO_") ||
+          evType.startsWith("INVENTORY")
+        ) {
+          void queryClient.invalidateQueries({ queryKey: ["warehouse"] });
+          void queryClient.invalidateQueries({ queryKey: ["inventory"] });
+          void queryClient.invalidateQueries({ queryKey: ["purchase-orders"] });
         }
       },
     );

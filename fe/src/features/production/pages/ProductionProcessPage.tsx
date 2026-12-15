@@ -29,14 +29,38 @@ import type {
 import { formatDotNumber } from "../../../lib/numberFormat";
 import type {
   AdvanceStepRequestDto,
-  ApproveOverdriveDto,
   BatchRoutingStepDto,
+  BatchStepDefectDetailDto,
   CompleteFinishedBatchRequestDto,
   OrderProductionProgressDto,
   ProductionBatchDto,
+  QcDefectEntryDto,
   RecordQcInspectionDto,
-  RequestOverdriveDto,
 } from "../types";
+
+const QC_TEXT_MAX_NON_WHITESPACE = 400;
+const QC_TEXT_MAX_RAW_CHARS = 650;
+
+/** Đếm số ký tự không tính khoảng trắng cho các ô mô tả lỗi QC */
+const countNonWhitespace = (value: string) => value.replace(/\s+/g, "").length;
+
+/** Giới hạn nhập tối đa 400 ký tự không tính khoảng trắng (và tối đa 650 ký tự tổng để chống tràn cột CSDL) */
+const clampQcDefectText = (raw: string): string => {
+  const capped = raw.slice(0, QC_TEXT_MAX_RAW_CHARS);
+  if (countNonWhitespace(capped) <= QC_TEXT_MAX_NON_WHITESPACE) {
+    return capped;
+  }
+  let nonWs = 0;
+  let result = "";
+  for (const ch of capped) {
+    if (!/\s/.test(ch)) {
+      if (nonWs >= QC_TEXT_MAX_NON_WHITESPACE) break;
+      nonWs += 1;
+    }
+    result += ch;
+  }
+  return result;
+};
 
 const fmtNum = (n?: number | null) => formatDotNumber(n, 4);
 
@@ -84,25 +108,29 @@ const getStepTimestamps = (
     return { startedAt: null, completedAt: null };
   }
 
-  const isStarted =
-    step.stepStatus !== "WAITING" ||
-    step.passedQty > 0 ||
-    step.defectQty > 0 ||
-    Boolean(completedAt) ||
-    (batch.batchStatus !== "LOCKED" &&
-      step.stageSequence <= batch.currentStageSeq);
-
-  if (!isStarted) {
-    return { startedAt: null, completedAt };
-  }
-
   if (index === 0) {
-    return { startedAt: batch.createdAt || null, completedAt };
+    const isStartedFirst =
+      step.stepStatus !== "WAITING" ||
+      step.passedQty > 0 ||
+      step.defectQty > 0 ||
+      Boolean(completedAt) ||
+      (batch.batchStatus !== "LOCKED" &&
+        step.stageSequence <= batch.currentStageSeq);
+    return {
+      startedAt: isStartedFirst ? batch.createdAt || null : null,
+      completedAt,
+    };
   }
 
+  // Công đoạn kế tiếp (S + 1) tính Ngày bắt đầu ngay khi QC kiểm tra xong công đoạn liền trước (PASSED)
   const prevStep = steps[index - 1];
+  const prevPassed = prevStep?.stepStatus === "PASSED";
+  const nextStartedAt = prevPassed
+    ? prevStep.inspectedAt || prevStep.completedAt || null
+    : null;
+
   return {
-    startedAt: prevStep?.completedAt || null,
+    startedAt: nextStartedAt,
     completedAt,
   };
 };
@@ -124,7 +152,7 @@ const getBatchStatusMeta = (status?: string) => {
       };
     case "QC_PENDING":
       return {
-        label: "Chờ kiểm định KCS",
+        label: "Chờ kiểm tra SP",
         badgeClass: "bg-indigo-100 text-indigo-800 border border-indigo-200",
       };
     case "HOLD_POINT_BLOCKED":
@@ -176,7 +204,7 @@ const getStepStatusMeta = (
   }
   if (step.stepStatus === "QC_PENDING") {
     return {
-      label: "CHỜ KCS",
+      label: "CHỜ KIỂM TRA SP",
       badgeClass: "bg-indigo-100 text-indigo-800 border border-indigo-200",
     };
   }
@@ -212,13 +240,14 @@ export default function ProductionProcessPage() {
   const spaceParam = searchParams.get("spaceKey");
   const activeSpaceKey = spaceParam || currentSpaceKey || "";
 
-  // Quyền thực tế của người dùng hiện tại
+  // Quyền thực tế của người dùng hiện tại (tách rạch ròi vai trò chuyên trách)
   const activeRole = currentUser?.activeRole || "OWNER";
   const canViewCustomer = ["ADMIN", "OWNER", "SALES"].includes(activeRole);
   const isOwnerOrAdmin = activeRole === "OWNER" || activeRole === "ADMIN";
-  const isQcAuthorized = isOwnerOrAdmin || activeRole === "QC";
+  const isQcAuthorized = activeRole === "QC";
+  const isLeaderOnly = activeRole === "LEADER";
   const isLeaderAuthorized = isOwnerOrAdmin || activeRole === "LEADER";
-  const isWarehouseAuthorized = isOwnerOrAdmin || activeRole === "WAREHOUSE";
+  const isWarehouseAuthorized = activeRole === "WAREHOUSE";
   const canQueryBom = [
     "ADMIN",
     "OWNER",
@@ -301,7 +330,7 @@ export default function ProductionProcessPage() {
   const [overdriveJustificationInput, setOverdriveJustificationInput] =
     useState<string>("");
 
-  // Modal 2: Nghiệm thu KCS Lô chính (QC Inspect)
+  // Modal 2: Kiểm tra SP Lô chính (QC Inspect)
   const [qcModalStep, setQcModalStep] = useState<BatchRoutingStepDto | null>(
     null,
   );
@@ -315,6 +344,101 @@ export default function ProductionProcessPage() {
     disposition: "REWORK_SUB_CARD",
     notes: "",
   });
+  const [qcDefectEntries, setQcDefectEntries] = useState<QcDefectEntryDto[]>([]);
+  const [qcModalError, setQcModalError] = useState<string | null>(null);
+
+  const syncDefectEntriesOnFailQtyChange = (nextFailQty: number) => {
+    setQcDefectEntries((prev) => {
+      if (nextFailQty <= 0) return [];
+      if (prev.length === 0) {
+        return [
+          {
+            defectName: "",
+            defectQty: nextFailQty,
+            handlingMethod: "",
+            defectLocation: "",
+            disposition: "REWORK_SUB_CARD",
+          },
+        ];
+      }
+      if (prev.length === 1) {
+        return [{ ...prev[0], defectQty: nextFailQty }];
+      }
+      return prev;
+    });
+  };
+
+  const renderStructuredDefectCards = (
+    defects: BatchStepDefectDetailDto[],
+    options?: { showDisposition?: boolean; showTimestamp?: boolean; maxHeightClass?: string },
+  ) => {
+    const showDisposition = options?.showDisposition ?? true;
+    const showTimestamp = options?.showTimestamp ?? true;
+    const maxHeightClass = options?.maxHeightClass ?? "max-h-56";
+    return (
+      <div className={`space-y-2 ${maxHeightClass} overflow-y-auto overscroll-contain pr-1.5`}>
+        {defects.map((dl, idx) => (
+          <div
+            key={dl.defectLogId || idx}
+            className="bg-white/90 px-3.5 py-2.5 rounded-lg border border-rose-200 text-slate-800 space-y-1 min-w-0 overflow-hidden"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+              <div className="text-xs font-extrabold text-slate-900 break-words [overflow-wrap:anywhere] min-w-0">
+                Lỗi {String(idx + 1).padStart(2, "0")} – {dl.defectName}
+              </div>
+              <div className="flex flex-wrap items-center gap-2 text-[11px] shrink-0">
+                {showDisposition && (
+                  <span
+                    className={`px-2 py-0.5 rounded font-bold ${
+                      dl.disposition === "SCRAP_REPLENISH"
+                        ? "bg-rose-100 text-rose-700"
+                        : "bg-amber-100 text-amber-800"
+                    }`}
+                  >
+                    {dl.disposition === "SCRAP_REPLENISH"
+                      ? "Hỏng hẳn / Cấp bù"
+                      : "Tách sửa lại Rework"}
+                  </span>
+                )}
+                {dl.spawnedSubBatchCode && (
+                  <span className="font-mono font-bold text-amber-800">
+                    [{dl.spawnedSubBatchCode}]
+                  </span>
+                )}
+                {showTimestamp && dl.inspectedAt && (
+                  <span className="font-mono text-slate-500">
+                    Kiểm tra: {fmtDateTime(dl.inspectedAt)}
+                  </span>
+                )}
+              </div>
+            </div>
+            <div className="text-xs text-slate-600 space-y-0.5 leading-relaxed break-words [overflow-wrap:anywhere]">
+              <div>
+                Số lượng sản phẩm:{" "}
+                <strong className="text-slate-900">{fmtNum(dl.defectQty)}</strong>
+              </div>
+              {dl.handlingMethod && (
+                <div>
+                  Phương án xử lý:{" "}
+                  <span className="text-slate-800 font-medium break-words [overflow-wrap:anywhere]">
+                    {dl.handlingMethod}
+                  </span>
+                </div>
+              )}
+              {dl.defectLocation && (
+                <div>
+                  Vị trí lỗi:{" "}
+                  <span className="text-slate-800 font-medium break-words [overflow-wrap:anywhere]">
+                    {dl.defectLocation}
+                  </span>
+                </div>
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
+    );
+  };
 
   // Modal 4: Chuyển công đoạn (Advance Step)
   const [advanceModalStep, setAdvanceModalStep] =
@@ -335,24 +459,9 @@ export default function ProductionProcessPage() {
   const [continueSubNotesInput, setContinueSubNotesInput] =
     useState<string>("");
 
-  // Modal 7: Gửi yêu cầu Overdrive (Tổ trưởng)
-  const [requestOverdriveBatch, setRequestOverdriveBatch] =
-    useState<ProductionBatchDto | null>(null);
-  const [requestOverdriveForm, setRequestOverdriveForm] =
-    useState<RequestOverdriveDto>({
-      holdPointStageSeq: 5,
-      justification: "",
-    });
-
-  // Modal 8: Phê duyệt / Từ chối Overdrive (Chủ xưởng / Admin)
-  const [approveOverdriveBatch, setApproveOverdriveBatch] =
-    useState<ProductionBatchDto | null>(null);
-  const [approveOverdriveForm, setApproveOverdriveForm] =
-    useState<ApproveOverdriveDto>({
-      approved: true,
-      holdPointStageSeq: 5,
-      notes: "",
-    });
+  // Modal 7: Tổ trưởng xác nhận xong công đoạn & gửi chuông báo QC kiểm tra
+  const [completionModalStep, setCompletionModalStep] =
+    useState<BatchRoutingStepDto | null>(null);
 
   // Modal 9: Nhập kho thành phẩm hoàn tất lô
   const [completeBatchModal, setCompleteBatchModal] =
@@ -389,7 +498,7 @@ export default function ProductionProcessPage() {
     preview: ScrapReplenishmentPreviewDataDto | null;
   } | null>(null);
 
-  // Dữ liệu đối chiếu phế phẩm hiện tại của đơn hàng (giúp KCS mở lại đơn đối chiếu nếu trước đó đã bấm "Để sau")
+  // Dữ liệu đối chiếu phế phẩm hiện tại của đơn hàng (giúp Kiểm tra SP mở lại đơn đối chiếu nếu trước đó đã bấm "Để sau")
   const [scrapVarianceByItem, setScrapVarianceByItem] = useState<
     Record<number, OrderItemScrapVarianceDto>
   >({});
@@ -416,13 +525,13 @@ export default function ProductionProcessPage() {
     readOnly = false,
   ) => {
     const batchCode = activeBatch?.batchCode || `ITEM-${orderItemId}`;
-    const stageName = activeStep?.stageName || "Kiểm định KCS";
+    const stageName = activeStep?.stageName || "Kiểm tra SP";
     setQcScrapModal({
       orderItemId,
       batchCode,
       stageName,
       scrappedQty,
-      reason: `KCS ghi nhận ${scrappedQty} SP phế phẩm không thể sửa chữa (lô ${batchCode}). Đề nghị đối chiếu định mức hao hụt & trình Chủ xưởng phê duyệt.`,
+      reason: `Kiểm tra SP ghi nhận ${scrappedQty} SP phế phẩm không thể sửa chữa (lô ${batchCode}). Đề nghị đối chiếu định mức hao hụt & trình Chủ xưởng phê duyệt.`,
       isLoading: true,
       isSubmitting: false,
       readOnly,
@@ -784,6 +893,7 @@ export default function ProductionProcessPage() {
 
       if (mrpAnalysis?.materialRequirements && mrpAnalysis.materialRequirements.length > 0 && currentLineItem) {
         for (const [materialId, details] of groupedByMat.entries()) {
+          const perUnitNet = details.reduce((sum, d) => sum + (d.netQtyPerUnit || 0), 0);
           const perUnitGross = details.reduce((sum, d) => {
             const unitGross =
               d.grossTotalDemand > 0
@@ -797,11 +907,34 @@ export default function ProductionProcessPage() {
           const reqLine = mrpAnalysis.materialRequirements.find(
             (r) => r.materialId === materialId,
           );
-          const coveredQty = (reqLine?.itemBreakdowns || [])
-            .filter((b) => b.orderItemId === currentLineItem.orderItemId)
-            .reduce((sum, b) => sum + (b.reservedQty || 0) + (b.issuedQty || 0), 0);
+          const itemBreakdowns = (reqLine?.itemBreakdowns || []).filter(
+            (b) => b.orderItemId === currentLineItem.orderItemId,
+          );
+          const issuedForMat = itemBreakdowns.reduce(
+            (sum, b) => sum + (b.issuedQty || 0),
+            0,
+          );
+          const reservedForMat = itemBreakdowns.reduce(
+            (sum, b) => sum + (b.reservedQty || 0),
+            0,
+          );
+          const coveredQty = reservedForMat + issuedForMat;
 
-          const producibleForMat = Math.floor((coveredQty + 0.0001) / perUnitGross);
+          const totalNetRequired = perUnitNet * orderedQty;
+          const totalGrossRequired = perUnitGross * orderedQty;
+
+          // Nếu vật tư đã được Thủ kho xuất đủ theo định mức Net (ISSUED_TO_SHOP) hoặc tổng giữ chỗ + đã xuất đạt >= tổng nhu cầu (dung sai làm tròn 4 chữ số thập phân) -> đủ 100% sản lượng đơn
+          let producibleForMat: number;
+          if (
+            coveredQty >= totalGrossRequired - 0.001 ||
+            (totalNetRequired > 0 &&
+              issuedForMat >= totalNetRequired - 0.001)
+          ) {
+            producibleForMat = orderedQty;
+          } else {
+            producibleForMat = Math.floor((coveredQty + 0.0005) / perUnitGross);
+          }
+
           if (producibleForMat < rawMaxProducibleQty) {
             rawMaxProducibleQty = producibleForMat;
             bottleneckMaterialName =
@@ -814,8 +947,12 @@ export default function ProductionProcessPage() {
       } else if (activeItemAllocations.length > 0) {
         for (const a of activeItemAllocations) {
           if ((a.requiredQty || 0) <= 0) continue;
-          const ratio = ((a.reservedQty || 0) + (a.issuedQty || 0)) / a.requiredQty;
-          const producibleForMat = Math.floor(ratio * orderedQty + 0.0001);
+          const covered = (a.reservedQty || 0) + (a.issuedQty || 0);
+          const producibleForMat =
+            a.allocationStatus === "ISSUED_TO_SHOP" ||
+            covered >= a.requiredQty - 0.001
+              ? orderedQty
+              : Math.floor((covered / a.requiredQty) * orderedQty + 0.0005);
           if (producibleForMat < rawMaxProducibleQty) {
             rawMaxProducibleQty = producibleForMat;
           }
@@ -911,7 +1048,7 @@ export default function ProductionProcessPage() {
   const isBatchLocked = activeBatch?.batchStatus === "LOCKED";
   const isBatchHoldBlocked = activeBatch?.batchStatus === "HOLD_POINT_BLOCKED";
 
-  // Công đoạn hiện tại đã đạt 100% KCS hay chưa (khớp Backend: StepStatus == PASSED hoặc PassedQty >= BatchQty)
+  // Công đoạn hiện tại đã đạt 100% Kiểm tra SP hay chưa (khớp Backend: StepStatus == PASSED hoặc PassedQty >= BatchQty)
   const isCurrentStepPassed = useMemo(() => {
     if (!activeBatch || !activeStep) return false;
     return (
@@ -1096,11 +1233,13 @@ export default function ProductionProcessPage() {
     }
   };
 
-  // Mở modal Nghiệm thu KCS (áp dụng thống nhất cho Lô chính, Lô sản xuất bù và Lô phụ sửa chữa để luôn chọn được giữa 2 phương án xử lý khi có lỗi)
+  // Mở modal Kiểm tra SP (áp dụng thống nhất cho Lô chính, Lô sản xuất bù và Lô phụ sửa chữa để luôn chọn được giữa 2 phương án xử lý khi có lỗi)
   const handleOpenQcModal = (step: BatchRoutingStepDto) => {
     if (!activeBatch) return;
 
     setQcModalStep(step);
+    setQcDefectEntries([]);
+    setQcModalError(null);
     setQcForm({
       batchStepId: step.batchStepId,
       inspectedQty: activeBatch.batchQty,
@@ -1110,50 +1249,171 @@ export default function ProductionProcessPage() {
       defectName: "",
       disposition: "REWORK_SUB_CARD",
       notes: isSubBatch
-        ? `KCS nghiệm thu lại lô phụ ${activeBatch.batchCode} tại ${step.stageName}`
-        : `KCS nghiệm thu cổng ${step.qualityGateCode || step.stageName}`,
+        ? `Kiểm tra SP nghiệm thu lại lô phụ ${activeBatch.batchCode} tại ${step.stageName}`
+        : `Kiểm tra SP nghiệm thu tại ${step.stageName}`,
     });
   };
 
-  // Submit Nghiệm thu KCS Lô chính
+  // Submit Đơn xác nhận hoàn thiện công đoạn của Tổ trưởng -> Đẩy chuông thông báo cho QC kiểm tra
+  const handleSubmitStageCompletion = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeBatch || !completionModalStep) return;
+
+    setIsSubmittingAction(true);
+    setToastBanner(null);
+    try {
+      const res = await productionApi.requestStageQcInspection(
+        activeBatch.batchId,
+        {
+          batchStepId: completionModalStep.batchStepId,
+          notes: null,
+        },
+      );
+      setToastBanner({
+        type: "success",
+        text:
+          res.message ||
+          `Đã xác nhận xong công đoạn ${completionModalStep.stageName} và gửi chuông thông báo cho QC kiểm tra!`,
+      });
+      setCompletionModalStep(null);
+      await loadBatches(activeSpaceKey);
+    } catch (err) {
+      let msg = "Không thể gửi đơn xác nhận hoàn thiện công đoạn.";
+      if (isAxiosError(err)) {
+        msg = err.response?.data?.message || err.message || msg;
+      }
+      setToastBanner({ type: "error", text: msg });
+    } finally {
+      setIsSubmittingAction(false);
+    }
+  };
+
+  // Submit Kiểm tra SP Lô chính
   const handleSubmitQcInspection = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeBatch || !qcModalStep) return;
 
+    setQcModalError(null);
     if (qcForm.passQty + qcForm.failQty !== qcForm.inspectedQty) {
-      setToastBanner({
-        type: "error",
-        text: "Tổng Số lượng đạt và Số lượng lỗi phải bằng đúng 100% sản lượng lô đang kiểm định.",
-      });
+      setQcModalError(
+        "Tổng Số lượng đạt và Số lượng lỗi phải bằng đúng 100% sản lượng lô đang kiểm định.",
+      );
       return;
     }
+
+    let cleanedEntries: QcDefectEntryDto[] | null = null;
+    let summaryDefectText: string | null = null;
+
+    if (qcForm.failQty > 0) {
+      if (qcDefectEntries.length === 0) {
+        setQcModalError(
+          "Vui lòng nhập ít nhất 1 dòng lỗi chi tiết (Tên lỗi, Số lượng, Phương án xử lý, Vị trí lỗi).",
+        );
+        return;
+      }
+
+      for (let i = 0; i < qcDefectEntries.length; i++) {
+        const item = qcDefectEntries[i];
+        const label = `Lỗi ${String(i + 1).padStart(2, "0")}`;
+        if (!item.defectName.trim()) {
+          setQcModalError(`Vui lòng nhập Tên lỗi cho ${label}.`);
+          return;
+        }
+        if (countNonWhitespace(item.defectName) > QC_TEXT_MAX_NON_WHITESPACE) {
+          setQcModalError(
+            `Tên lỗi của ${label} không được vượt quá ${QC_TEXT_MAX_NON_WHITESPACE} ký tự (không tính khoảng trắng).`,
+          );
+          return;
+        }
+        if (!item.defectQty || item.defectQty <= 0) {
+          setQcModalError(`Số lượng sản phẩm của ${label} phải lớn hơn 0.`);
+          return;
+        }
+        if (!item.handlingMethod.trim()) {
+          setQcModalError(`Vui lòng nhập Phương án xử lý cho ${label}.`);
+          return;
+        }
+        if (countNonWhitespace(item.handlingMethod) > QC_TEXT_MAX_NON_WHITESPACE) {
+          setQcModalError(
+            `Phương án xử lý của ${label} không được vượt quá ${QC_TEXT_MAX_NON_WHITESPACE} ký tự (không tính khoảng trắng).`,
+          );
+          return;
+        }
+        if (!item.defectLocation.trim()) {
+          setQcModalError(`Vui lòng nhập Vị trí lỗi cho ${label}.`);
+          return;
+        }
+        if (countNonWhitespace(item.defectLocation) > QC_TEXT_MAX_NON_WHITESPACE) {
+          setQcModalError(
+            `Vị trí lỗi của ${label} không được vượt quá ${QC_TEXT_MAX_NON_WHITESPACE} ký tự (không tính khoảng trắng).`,
+          );
+          return;
+        }
+      }
+
+      const sumDefectQty = qcDefectEntries.reduce(
+        (sum, x) => sum + Number(x.defectQty || 0),
+        0,
+      );
+      if (sumDefectQty !== qcForm.failQty) {
+        setQcModalError(
+          `Tổng số lượng các dòng lỗi (${fmtNum(sumDefectQty)} SP) phải bằng đúng Số lượng LỖI (${fmtNum(qcForm.failQty)} SP).`,
+        );
+        return;
+      }
+
+      cleanedEntries = qcDefectEntries.map((item) => ({
+        defectName: item.defectName.trim(),
+        defectQty: Number(item.defectQty),
+        handlingMethod: item.handlingMethod.trim(),
+        defectLocation: item.defectLocation.trim(),
+        disposition:
+          item.disposition === "SCRAP_REPLENISH"
+            ? "SCRAP_REPLENISH"
+            : "REWORK_SUB_CARD",
+      }));
+
+      summaryDefectText = cleanedEntries
+        .map(
+          (item, idx) =>
+            `Lỗi ${String(idx + 1).padStart(2, "0")} – ${item.defectName} (${item.disposition === "SCRAP_REPLENISH" ? "Hỏng hẳn" : "Sửa lại"}, SL: ${item.defectQty}, Phương án: ${item.handlingMethod}, Vị trí: ${item.defectLocation})`,
+        )
+        .join("; ");
+    }
+
+    const totalScrapFromEntries = (cleanedEntries || [])
+      .filter((x) => x.disposition === "SCRAP_REPLENISH")
+      .reduce((sum, x) => sum + x.defectQty, 0);
 
     setIsSubmittingAction(true);
     setToastBanner(null);
     try {
       const res = await productionApi.qcInspect(activeBatch.batchId, {
         ...qcForm,
+        disposition:
+          qcForm.failQty > 0 && totalScrapFromEntries === qcForm.failQty
+            ? "SCRAP_REPLENISH"
+            : "REWORK_SUB_CARD",
         defectCode: null,
-        defectName:
-          qcForm.failQty > 0
-            ? qcForm.defectName?.trim() || "Lỗi gia công chi tiết cần xử lý"
-            : null,
+        defectName: summaryDefectText,
+        defectEntries: cleanedEntries,
       });
       setToastBanner({
         type: "success",
         text:
           res.message ||
-          `Đã ghi nhận kết quả KCS thành công! Đạt: ${res.passQty}, Lỗi: ${res.failQty}.`,
+          `Đã ghi nhận kết quả Kiểm tra SP thành công! Đạt: ${res.passQty}, Lỗi: ${res.failQty}.`,
       });
+      const actualScrapQty = res.scrappedQty ?? totalScrapFromEntries;
       const isScrapFlow =
-        res.requiresScrapReplenishment ||
-        (qcForm.disposition === "SCRAP_REPLENISH" && qcForm.failQty > 0);
+        (res.requiresScrapReplenishment || actualScrapQty > 0) &&
+        actualScrapQty > 0;
       const scrapOrderItemId = activeBatch.orderItemId;
       const scrapBatchCode = activeBatch.batchCode;
       const scrapStageName = qcModalStep.stageName;
-      const scrapQty = qcForm.failQty;
+      const scrapQty = actualScrapQty;
       const scrapDefectNote =
-        qcForm.defectName?.trim() || "Phế phẩm không thể sửa chữa (KCS)";
+        summaryDefectText || "Phế phẩm không thể sửa chữa (Kiểm tra SP)";
 
       setQcModalStep(null);
       await loadBatches(activeSpaceKey);
@@ -1161,14 +1421,14 @@ export default function ProductionProcessPage() {
         loadOrderScrapVariance(spaceInfo.orderId);
       }
 
-      // Nếu KCS ghi nhận phế phẩm (SCRAP_REPLENISH) -> Tự động mở Bảng thống kê đối chiếu hao hụt & gửi Chủ xưởng duyệt
+      // Nếu Kiểm tra SP ghi nhận phế phẩm (SCRAP_REPLENISH) -> Tự động mở Bảng thống kê đối chiếu hao hụt & gửi Chủ xưởng duyệt
       if (isScrapFlow && scrapQty > 0) {
         setQcScrapModal({
           orderItemId: scrapOrderItemId,
           batchCode: scrapBatchCode,
           stageName: scrapStageName,
           scrappedQty: scrapQty,
-          reason: `KCS phát hiện ${scrapQty} SP phế phẩm tại ${scrapStageName} (lô ${scrapBatchCode}): ${scrapDefectNote}. Đề nghị đối chiếu định mức hao hụt & trình Chủ xưởng phê duyệt.`,
+          reason: `Kiểm tra SP phát hiện ${scrapQty} SP phế phẩm tại ${scrapStageName} (lô ${scrapBatchCode}): ${scrapDefectNote}. Đề nghị đối chiếu định mức hao hụt & trình Chủ xưởng phê duyệt.`,
           isLoading: true,
           isSubmitting: false,
           preview: null,
@@ -1193,7 +1453,7 @@ export default function ProductionProcessPage() {
           });
       }
     } catch (err) {
-      let msg = "Không thể ghi nhận kết quả KCS.";
+      let msg = "Không thể ghi nhận kết quả Kiểm tra SP.";
       if (isAxiosError(err)) {
         msg = err.response?.data?.message || err.message || msg;
       }
@@ -1259,7 +1519,7 @@ export default function ProductionProcessPage() {
       const res = await productionApi.mergeSubBatch(mergeModalBatch.batchId, {
         reason:
           mergeReasonInput.trim() ||
-          "Hoàn thành sửa chữa KCS, tái hòa nhập vào lô chính.",
+          "Hoàn thành sửa chữa Kiểm tra SP, tái hòa nhập vào lô chính.",
       });
       setToastBanner({
         type: "success",
@@ -1301,43 +1561,6 @@ export default function ProductionProcessPage() {
       await loadBatches(activeSpaceKey);
     } catch (err) {
       let msg = "Không thể chuyển tiếp độc lập thẻ nhánh phụ.";
-      if (isAxiosError(err)) {
-        msg = err.response?.data?.message || err.message || msg;
-      }
-      setToastBanner({ type: "error", text: msg });
-    } finally {
-      setIsSubmittingAction(false);
-    }
-  };
-
-  // Submit Gửi yêu cầu Overdrive (Tổ trưởng)
-  const handleSubmitRequestOverdrive = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!requestOverdriveBatch) return;
-
-    if (!requestOverdriveForm.justification.trim()) {
-      setToastBanner({
-        type: "error",
-        text: "Vui lòng nhập lý do giải trình kỹ thuật và rủi ro tiến độ ETD.",
-      });
-      return;
-    }
-
-    setIsSubmittingAction(true);
-    setToastBanner(null);
-    try {
-      const res = await productionApi.requestOverdrive(
-        requestOverdriveBatch.batchId,
-        requestOverdriveForm,
-      );
-      setToastBanner({
-        type: "info",
-        text: res.message,
-      });
-      setRequestOverdriveBatch(null);
-      await loadBatches(activeSpaceKey);
-    } catch (err) {
-      let msg = "Không thể gửi yêu cầu Overdrive.";
       if (isAxiosError(err)) {
         msg = err.response?.data?.message || err.message || msg;
       }
@@ -1432,76 +1655,6 @@ export default function ProductionProcessPage() {
         producible: Math.max(0, Math.min(targetBatch.batchQty, maxProducible)),
         bottleneckName,
       };
-  };
-
-  // Submit Phê duyệt / Từ chối Overdrive (Chủ xưởng / Admin)
-  const handleSubmitApproveOverdrive = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!approveOverdriveBatch) return;
-
-    if (
-      !approveOverdriveForm.approved &&
-      (!approveOverdriveForm.notes ||
-        approveOverdriveForm.notes.trim().length < 10)
-    ) {
-      setToastBanner({
-        type: "error",
-        text: "Khi từ chối yêu cầu Overdrive, lý do từ chối phải có tối thiểu 10 ký tự.",
-      });
-      return;
-    }
-
-    setIsSubmittingAction(true);
-    setToastBanner(null);
-    try {
-      const res = await productionApi.approveOverdrive(
-        approveOverdriveBatch.batchId,
-        {
-          approved: approveOverdriveForm.approved,
-          notes: approveOverdriveForm.notes,
-        },
-      );
-      setToastBanner({
-        type: approveOverdriveForm.approved ? "success" : "info",
-        text: res.message,
-      });
-      const spawnedId = res.spawnedBatchId;
-      setApproveOverdriveBatch(null);
-      await loadBatches(activeSpaceKey);
-      if (spawnedId) {
-        setSelectedBatchId(spawnedId);
-      }
-    } catch (err) {
-      let msg = "Không thể xử lý phê duyệt Overdrive.";
-      if (isAxiosError(err)) {
-        msg = err.response?.data?.message || err.message || msg;
-      }
-      setToastBanner({ type: "error", text: msg });
-    } finally {
-      setIsSubmittingAction(false);
-    }
-  };
-
-  // Submit Mở khóa chốt chặn Hold Point khi đã cấp phát phụ kiện (Thủ kho / Chủ xưởng / Admin)
-  const handleUnlockHoldPoint = async (batch: ProductionBatchDto) => {
-    setIsSubmittingAction(true);
-    setToastBanner(null);
-    try {
-      const res = await productionApi.unlockHoldPoint(batch.batchId);
-      setToastBanner({
-        type: "success",
-        text: res.message,
-      });
-      await loadBatches(activeSpaceKey);
-    } catch (err) {
-      let msg = "Không thể xác nhận xuất kho & mở khóa sản xuất.";
-      if (isAxiosError(err)) {
-        msg = err.response?.data?.message || err.message || msg;
-      }
-      setToastBanner({ type: "error", text: msg });
-    } finally {
-      setIsSubmittingAction(false);
-    }
   };
 
   // Mở modal Nhập kho thành phẩm
@@ -1680,7 +1833,7 @@ export default function ProductionProcessPage() {
               </strong>{" "}
               (Mục #{currentLineItem?.orderItemId}) • Theo dõi trực quan chuỗi
               công đoạn tuần tự theo cấu trúc định tuyến động (Routing) &amp;
-              Kiểm soát KCS.
+              Kiểm tra SP.
             </p>
           </div>
 
@@ -2343,10 +2496,7 @@ export default function ProductionProcessPage() {
                             <th className="px-5 py-3">Thứ tự &amp; Công đoạn</th>
                             <th className="px-4 py-3">Trạm gia công</th>
                             <th className="px-4 py-3">
-                              Cổng QC Gate &amp; Tiêu chuẩn
-                            </th>
-                            <th className="px-4 py-3">
-                              Thời gian (Bắt đầu / Kết thúc)
+                              Thời gian &amp; Ngày kiểm tra QC
                             </th>
                             <th className="px-4 py-3 text-right">
                               Số lượng Đạt / Tổng
@@ -2387,19 +2537,6 @@ export default function ProductionProcessPage() {
                               </div>
                             </td>
 
-                            <td className="px-4 py-4 max-w-xs">
-                              <div className="text-xs font-bold text-slate-800">
-                                {st.qualityGateName || st.qualityGateCode}
-                              </div>
-                              <div
-                                className="text-xs text-slate-500 truncate"
-                                title={st.inspectionCriteria}
-                              >
-                                {st.inspectionCriteria ||
-                                  "Kiểm định thông số kỹ thuật 100%"}
-                              </div>
-                            </td>
-
                             <td className="px-4 py-4 text-xs whitespace-nowrap">
                               <div className="space-y-1">
                                 <div className="text-slate-700">
@@ -2412,12 +2549,12 @@ export default function ProductionProcessPage() {
                                 </div>
                                 <div className="text-slate-700">
                                   <span className="text-slate-400">
-                                    Kết thúc:
+                                    Hoàn thành CĐ:
                                   </span>{" "}
                                   <strong
                                     className={`font-mono ${
                                       timestamps.completedAt
-                                        ? "text-emerald-700"
+                                        ? "text-indigo-700"
                                         : "text-slate-500"
                                     }`}
                                   >
@@ -2425,6 +2562,24 @@ export default function ProductionProcessPage() {
                                       ? fmtDateTime(timestamps.completedAt)
                                       : timestamps.startedAt
                                         ? "Đang thực hiện"
+                                        : "—"}
+                                  </strong>
+                                </div>
+                                <div className="text-slate-700">
+                                  <span className="text-slate-400">
+                                    Ngày kiểm tra QC:
+                                  </span>{" "}
+                                  <strong
+                                    className={`font-mono ${
+                                      st.inspectedAt
+                                        ? "text-emerald-700"
+                                        : "text-slate-500"
+                                    }`}
+                                  >
+                                    {st.inspectedAt
+                                      ? fmtDateTime(st.inspectedAt)
+                                      : st.stepStatus === "QC_PENDING" || timestamps.completedAt
+                                        ? "Chờ kiểm tra"
                                         : "—"}
                                   </strong>
                                 </div>
@@ -2472,6 +2627,43 @@ export default function ProductionProcessPage() {
                         </tbody>
                       </table>
                     </div>
+                    {isLeaderOnly &&
+                      isSubBatch &&
+                      selectedIdx === 0 &&
+                      ((activeBatch.originDefectDetails &&
+                        activeBatch.originDefectDetails.length > 0) ||
+                        activeBatch.originDefectDescription) && (
+                        <div className="px-5 py-3 bg-rose-50/70 border-t border-rose-200 space-y-2 text-xs">
+                          <div className="font-bold text-rose-800">
+                            {activeBatch.batchType === "REPLENISH_LOT"
+                              ? "Chi tiết lỗi phế phẩm gốc cần sản xuất bù:"
+                              : "Chi tiết lỗi QC bàn giao cho Tổ trưởng xử lý:"}
+                          </div>
+                          {activeBatch.originDefectDetails &&
+                          activeBatch.originDefectDetails.length > 0 ? (
+                            renderStructuredDefectCards(
+                              activeBatch.originDefectDetails,
+                              {
+                                showDisposition:
+                                  activeBatch.batchType === "REPLENISH_LOT",
+                                showTimestamp: true,
+                              },
+                            )
+                          ) : (
+                            <div className="px-3 py-2 rounded-lg bg-white border border-rose-200 text-rose-900 break-words">
+                              {activeBatch.originDefectDescription}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    {isLeaderOnly && st.defectDetails && st.defectDetails.length > 0 && (
+                      <div className="px-5 py-3 bg-rose-50/70 border-t border-rose-200 space-y-2 text-xs">
+                        <div className="font-bold text-rose-800">
+                          Danh sách lỗi kiểm tra SP đã ghi nhận tại công đoạn này:
+                        </div>
+                        {renderStructuredDefectCards(st.defectDetails)}
+                      </div>
+                    )}
                   </div>
                 );
               })()}
@@ -2624,7 +2816,7 @@ export default function ProductionProcessPage() {
               );
             })()}
 
-            {/* THÔNG BÁO & NÚT MỞ LẠI ĐƠN ĐỐI CHIẾU PHẾ PHẨM KCS (KHI ĐÃ BẤM "ĐỂ SAU" HOẶC CHƯA GỬI CHỦ XƯỞNG) */}
+            {/* THÔNG BÁO & NÚT MỞ LẠI ĐƠN ĐỐI CHIẾU PHẾ PHẨM Kiểm tra SP (KHI ĐÃ BẤM "ĐỂ SAU" HOẶC CHƯA GỬI CHỦ XƯỞNG) */}
             {currentLineItem && (() => {
               const sv = scrapVarianceByItem[currentLineItem.orderItemId];
               const remainingScrap = sv?.remainingToReplenishQty ?? 0;
@@ -2671,7 +2863,7 @@ export default function ProductionProcessPage() {
                       ⚠ Còn {fmtNum(unsubmittedScrap)} SP phế phẩm hỏng hẳn chưa gửi đơn đối chiếu lên Chủ xưởng
                     </div>
                     <div className="text-amber-800">
-                      Chủ xưởng sẽ chưa thể duyệt sản xuất bù cho đến khi KCS/Tổ trưởng mở đơn đối chiếu và bấm gửi phê duyệt.
+                      Chủ xưởng sẽ chưa thể duyệt sản xuất bù cho đến khi Kiểm tra SP/Tổ trưởng mở đơn đối chiếu và bấm gửi phê duyệt.
                     </div>
                   </div>
                   <button
@@ -2743,117 +2935,6 @@ export default function ProductionProcessPage() {
                   </div>
                 )}
 
-                {/* TRẠNG THÁI B: LÔ ĐANG BỊ KHÓA (LOCKED hoặc HOLD_POINT_BLOCKED) */}
-                {!isBatchDone && (isBatchLocked || isBatchHoldBlocked) && (() => {
-                  const isViewingReplenishLocked =
-                    activeBatch.batchType === "REPLENISH_LOT";
-                  const lockedCovered = isViewingReplenishLocked
-                    ? computeProducibleForBatch(activeBatch).producible
-                    : prerequisiteState.maxCumulativeProducibleQty;
-                  const lockedTarget = isViewingReplenishLocked
-                    ? activeBatch.batchQty
-                    : releaseSummary.orderedQty;
-                  // Chỉ hiện nút Overdrive khi kho CHƯA đủ 100% nguyên liệu cho toàn bộ sản lượng
-                  const hasMaterialShortageForLockedBatch =
-                    lockedTarget > 0 && lockedCovered < lockedTarget;
-
-                  return (
-                  <div
-                    className={`p-6 rounded-xl border-2 shadow-xs space-y-4 ${
-                      isBatchHoldBlocked
-                        ? "bg-gradient-to-r from-rose-50 via-orange-50/40 to-white border-rose-400"
-                        : "bg-gradient-to-r from-amber-50 via-yellow-50/40 to-white border-amber-400"
-                    }`}
-                  >
-                    <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-                      <div className="space-y-1.5">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span
-                            className={`px-2.5 py-0.5 text-white text-xs font-extrabold uppercase rounded-full ${
-                              isBatchHoldBlocked
-                                ? "bg-rose-600"
-                                : "bg-amber-600"
-                            }`}
-                          >
-                            🔒 ĐANG TẠM KHÓA CHỜ XUẤT KHO VẬT TƯ (LOCKED)
-                          </span>
-                          <span className="text-xs font-bold text-slate-600">
-                            Công đoạn đang chờ: S-
-                            {activeStep.stageSequence
-                              .toString()
-                              .padStart(2, "0")}{" "}
-                            {activeStep.stageName}
-                          </span>
-                        </div>
-
-                        <h3 className="text-lg font-extrabold text-slate-900">
-                          Lô sản xuất chưa được mở khóa để kiểm định KCS hoặc gia công
-                        </h3>
-                        <p className="text-xs text-slate-700">
-                          {hasMaterialShortageForLockedBatch
-                            ? "Vật tư chưa đủ 100% sản lượng hoặc chưa xác nhận xuất kho ra xưởng. Thủ kho cần xuất kho cấp phát vật tư hoặc Chủ xưởng phê duyệt chạy trước (Overdrive) theo lượng vật tư hiện có."
-                            : "Kho đã đủ 100% vật tư nhưng chưa được xác nhận Xuất kho ra xưởng. Thủ kho vui lòng bấm Xác nhận Xuất kho & Mở khóa Sản xuất để bắt đầu gia công."}
-                        </p>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-                        {hasMaterialShortageForLockedBatch &&
-                          isLeaderAuthorized &&
-                          !isOwnerOrAdmin && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setRequestOverdriveBatch(activeBatch);
-                              setRequestOverdriveForm({
-                                holdPointStageSeq:
-                                  activeBatch.holdPointStageSeq ?? 5,
-                                justification:
-                                  "Đề nghị mở khóa chạy sơ chế gỗ thô trước để đảm bảo tiến độ giao hàng ETD.",
-                              });
-                            }}
-                            className="px-4 py-2.5 bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold rounded-lg shadow-sm transition cursor-pointer"
-                          >
-                            Gửi yêu cầu Mở khóa (Overdrive)
-                          </button>
-                        )}
-
-                        {hasMaterialShortageForLockedBatch && isOwnerOrAdmin && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setApproveOverdriveBatch(activeBatch);
-                              setApproveOverdriveForm({
-                                approved: true,
-                                holdPointStageSeq:
-                                  activeBatch.holdPointStageSeq ?? 5,
-                                notes:
-                                  "Chủ xưởng phê duyệt mở khóa sản xuất cho lô hàng.",
-                              });
-                            }}
-                            className="px-4 py-2.5 bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold rounded-lg shadow-sm transition cursor-pointer"
-                          >
-                            Phê duyệt Mở khóa Sản xuất (Overdrive)
-                          </button>
-                        )}
-
-                        {(isWarehouseAuthorized || isOwnerOrAdmin) &&
-                          (isBatchHoldBlocked ||
-                            !activeBatch.goodsIssuedUnlocked) && (
-                            <button
-                              type="button"
-                              disabled={isSubmittingAction}
-                              onClick={() => handleUnlockHoldPoint(activeBatch)}
-                              className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg shadow-sm transition cursor-pointer disabled:opacity-50"
-                            >
-                              Xác nhận Xuất kho &amp; Mở khóa Sản xuất
-                            </button>
-                          )}
-                      </div>
-                    </div>
-                  </div>
-                  );
-                })()}
-
                 {/* TRẠNG THÁI C: LÔ ĐANG CHẠY BÌNH THƯỜNG (IN_PROGRESS / QC_PENDING) */}
                 {!isBatchDone && !isBatchLocked && !isBatchHoldBlocked && (
                   <div
@@ -2894,20 +2975,13 @@ export default function ProductionProcessPage() {
                           <span className="text-blue-700">
                             {isCurrentStepPassed
                               ? isFinalStep
-                                ? "ĐÃ ĐẠT 100% KCS XUẤT XƯỞNG (CHỜ NHẬP KHO THÀNH PHẨM)"
-                                : "ĐÃ HOÀN TẤT KCS 100% (SẴN SÀNG CHUYỂN BƯỚC)"
-                              : "ĐANG CHỜ NGHIỆM THU CHẤT LƯỢNG KCS"}
+                                ? "ĐÃ ĐẠT 100% KIỂM TRA SP XUẤT XƯỞNG (CHỜ NHẬP KHO THÀNH PHẨM)"
+                                : "ĐÃ HOÀN TẤT KIỂM TRA SP 100% (SẴN SÀNG CHUYỂN BƯỚC)"
+                              : activeStep.stepStatus === "QC_PENDING"
+                                ? "ĐÃ LẬP ĐƠN HOÀN THIỆN — CHỜ QC KIỂM TRA"
+                                : "ĐANG GIA CÔNG TẠI TRẠM (CHỜ TỔ TRƯỞNG XÁC NHẬN HOÀN THIỆN)"}
                           </span>
                         </h3>
-
-                        <p className="text-xs text-slate-600">
-                          Tiêu chuẩn KCS (
-                          {activeStep.qualityGateCode || "QC GATE"}):{" "}
-                          <strong>
-                            {activeStep.inspectionCriteria ||
-                              "Kiểm định 100% kích thước & thông số kỹ thuật phôi"}
-                          </strong>
-                        </p>
 
                         <div className="flex flex-wrap items-center gap-4 text-xs text-slate-600 pt-0.5">
                           <span>
@@ -2915,15 +2989,37 @@ export default function ProductionProcessPage() {
                             <strong className="text-slate-800">
                               {activeStepTimestamps.startedAt
                                 ? fmtDateTime(activeStepTimestamps.startedAt)
-                                : "Chưa ghi nhận"}
+                                : "Chưa bắt đầu"}
                             </strong>
                           </span>
                           <span>
-                            🏁 Kết thúc:{" "}
-                            <strong className="text-slate-800">
+                            ✓ Hoàn thành CĐ:{" "}
+                            <strong
+                              className={
+                                activeStepTimestamps.completedAt
+                                  ? "text-indigo-700"
+                                  : "text-slate-800"
+                              }
+                            >
                               {activeStepTimestamps.completedAt
                                 ? fmtDateTime(activeStepTimestamps.completedAt)
-                                : "Đang thực hiện"}
+                                : "Chưa xong"}
+                            </strong>
+                          </span>
+                          <span>
+                            📅 Ngày kiểm tra QC:{" "}
+                            <strong
+                              className={
+                                activeStep.inspectedAt
+                                  ? "text-emerald-700"
+                                  : "text-slate-800"
+                              }
+                            >
+                              {activeStep.inspectedAt
+                                ? fmtDateTime(activeStep.inspectedAt)
+                                : activeStep.stepStatus === "QC_PENDING"
+                                  ? "Đang chờ QC kiểm tra"
+                                  : "Chưa kiểm tra"}
                             </strong>
                           </span>
                         </div>
@@ -2931,35 +3027,70 @@ export default function ProductionProcessPage() {
 
                       {/* Cụm nút Thao tác ủy quyền */}
                       <div className="flex flex-wrap items-center gap-3 shrink-0">
-                        {/* Trường hợp 1: Chưa đạt 100% KCS */}
-                        {!isCurrentStepPassed && isQcAuthorized && (
-                          <button
-                            type="button"
-                            onClick={() => handleOpenQcModal(activeStep)}
-                            className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm rounded-lg shadow-sm transition inline-flex items-center gap-2 cursor-pointer"
-                          >
-                            <svg
-                              className="w-4 h-4"
-                              fill="none"
-                              stroke="currentColor"
-                              strokeWidth={2}
-                              viewBox="0 0 24 24"
+                        {/* Trường hợp 1A: Tổ trưởng xác nhận xong công đoạn -> Đẩy lên Chuông thông báo cho QC kiểm tra */}
+                        {!isCurrentStepPassed &&
+                          activeStep.stepStatus !== "QC_PENDING" &&
+                          isLeaderOnly && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCompletionModalStep(activeStep);
+                              }}
+                              className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm rounded-lg shadow-sm transition inline-flex items-center gap-2 cursor-pointer"
                             >
-                              <path
-                                strokeLinecap="round"
-                                strokeLinejoin="round"
-                                d="M5 13l4 4L19 7"
-                              />
-                            </svg>
-                            <span>
-                              {isSubBatch
-                                ? "Nghiệm thu lại Lô phụ (KCS)"
-                                : "Nghiệm thu sản phẩm (Cổng QC)"}
-                            </span>
-                          </button>
-                        )}
+                              <span>Xác nhận xong công đoạn</span>
+                            </button>
+                          )}
 
-                        {/* Trường hợp 2A: Lô phụ đã đạt KCS và có thể Gộp lô chính */}
+                        {/* Trường hợp 1B: Tổ trưởng đã gửi đơn hoàn thiện -> Chờ QC kiểm tra */}
+                        {!isCurrentStepPassed &&
+                          activeStep.stepStatus === "QC_PENDING" &&
+                          isLeaderOnly && (
+                            <span className="px-3.5 py-2 rounded-lg bg-indigo-50 border border-indigo-200 text-indigo-800 text-xs font-bold">
+                              ✓ Đã gửi đơn hoàn thiện — Đang chờ QC kiểm tra
+                            </span>
+                          )}
+
+                        {/* Trường hợp 1C: QC vào xem khi Tổ trưởng chưa xác nhận hoàn thiện công đoạn */}
+                        {!isCurrentStepPassed &&
+                          activeStep.stepStatus !== "QC_PENDING" &&
+                          isQcAuthorized && (
+                            <span className="px-3.5 py-2 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold">
+                              Đang chờ Tổ trưởng xác nhận hoàn thiện công đoạn này
+                            </span>
+                          )}
+
+                        {/* Trường hợp 1D: Công đoạn đã được Tổ trưởng xác nhận hoàn thiện (QC_PENDING) -> QC nghiệm thu */}
+                        {!isCurrentStepPassed &&
+                          activeStep.stepStatus === "QC_PENDING" &&
+                          isQcAuthorized && (
+                            <button
+                              type="button"
+                              onClick={() => handleOpenQcModal(activeStep)}
+                              className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm rounded-lg shadow-sm transition inline-flex items-center gap-2 cursor-pointer"
+                            >
+                              <svg
+                                className="w-4 h-4"
+                                fill="none"
+                                stroke="currentColor"
+                                strokeWidth={2}
+                                viewBox="0 0 24 24"
+                              >
+                                <path
+                                  strokeLinecap="round"
+                                  strokeLinejoin="round"
+                                  d="M5 13l4 4L19 7"
+                                />
+                              </svg>
+                              <span>
+                                {isSubBatch
+                                  ? "Nghiệm thu lại Lô phụ (Kiểm tra SP)"
+                                  : "Nghiệm thu sản phẩm (Cổng QC)"}
+                              </span>
+                            </button>
+                          )}
+
+                        {/* Trường hợp 2A: Lô phụ đã đạt Kiểm tra SP và có thể Gộp lô chính */}
                         {isSubBatch &&
                           canMergeWithParent &&
                           isLeaderAuthorized &&
@@ -2980,7 +3111,7 @@ export default function ProductionProcessPage() {
                             </button>
                           )}
 
-                        {/* Trường hợp 2B: Đã đạt KCS và chưa phải công đoạn cuối -> Chuyển bước */}
+                        {/* Trường hợp 2B: Đã đạt Kiểm tra SP và chưa phải công đoạn cuối -> Chuyển bước */}
                         {isCurrentStepPassed &&
                           !isFinalStep &&
                           isLeaderAuthorized && (
@@ -2997,7 +3128,7 @@ export default function ProductionProcessPage() {
                             </button>
                           )}
 
-                        {/* Trường hợp 3: Công đoạn cuối cùng đã đạt 100% KCS -> Nhập kho thành phẩm */}
+                        {/* Trường hợp 3: Công đoạn cuối cùng đã đạt 100% Kiểm tra SP -> Nhập kho thành phẩm */}
                         {isCurrentStepPassed &&
                           isFinalStep &&
                           (isLeaderAuthorized || isWarehouseAuthorized) && (
@@ -3011,20 +3142,6 @@ export default function ProductionProcessPage() {
                               <span>
                                 Hoàn tất Lô &amp; Nhập kho thành phẩm ★
                               </span>
-                            </button>
-                          )}
-
-                        {/* Mở khóa Hold Point sớm nếu là lô Overdrive chưa xuất phụ kiện */}
-                        {activeBatch.isOverdriver &&
-                          !activeBatch.goodsIssuedUnlocked &&
-                          (isWarehouseAuthorized || isOwnerOrAdmin) && (
-                            <button
-                              type="button"
-                              disabled={isSubmittingAction}
-                              onClick={() => handleUnlockHoldPoint(activeBatch)}
-                              className="px-4 py-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 font-bold text-xs rounded-lg transition cursor-pointer disabled:opacity-50"
-                            >
-                              Xác nhận Xuất kho phụ kiện
                             </button>
                           )}
 
@@ -3043,6 +3160,18 @@ export default function ProductionProcessPage() {
                         </button>
                       </div>
                     </div>
+
+                    {/* Hiển thị mô tả chi tiết lỗi Kiểm tra SP tại công đoạn này — chỉ hiển thị cho Tổ trưởng (LEADER) */}
+                    {isLeaderOnly &&
+                      activeStep.defectDetails &&
+                      activeStep.defectDetails.length > 0 && (
+                        <div className="mt-3 p-3 rounded-lg bg-rose-50 border border-rose-200 space-y-2 text-xs">
+                          <div className="font-bold text-rose-800">
+                            Chi tiết lỗi QC đã ghi nhận tại công đoạn này:
+                          </div>
+                          {renderStructuredDefectCards(activeStep.defectDetails)}
+                        </div>
+                      )}
 
                     {/* Progress bar của bước hiện tại */}
                     <div className="mt-4 pt-3 border-t border-slate-200/80">
@@ -3490,11 +3619,11 @@ export default function ProductionProcessPage() {
           </div>
         )}
 
-        {/* MODAL 2: NGHIỆM THU KCS LÔ CHÍNH (TUÂN THỦ 100% RULE BR-008) */}
+        {/* MODAL 2: NGHIỆM THU Kiểm tra SP LÔ CHÍNH (TUÂN THỦ 100% RULE BR-008) */}
         {qcModalStep && activeBatch && (
           <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
-            <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4">
-              <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+            <div className="bg-white rounded-2xl max-w-2xl w-full max-h-[90vh] flex flex-col p-6 shadow-2xl overflow-hidden">
+              <div className="flex items-center justify-between border-b border-slate-200 pb-3 shrink-0">
                 <h3 className="text-base font-bold text-slate-900">
                   Nghiệm thu sản phẩm • S-{qcModalStep.stageSequence} (
                   {qcModalStep.stageName})
@@ -3510,142 +3639,335 @@ export default function ProductionProcessPage() {
 
               <form
                 onSubmit={handleSubmitQcInspection}
-                className="space-y-4 text-sm"
+                className="flex flex-col flex-1 min-h-0 mt-4 text-sm"
               >
-                <div className="p-3 bg-blue-50 rounded-lg text-xs text-blue-800 space-y-1">
-                  <div>
-                    Cổng kiểm tra:{" "}
-                    <strong>
-                      {qcModalStep.qualityGateName ||
-                        qcModalStep.qualityGateCode}
-                    </strong>
-                  </div>
-                  <div>
-                    Tiêu chuẩn:{" "}
-                    <strong>{qcModalStep.inspectionCriteria}</strong>
-                  </div>
-                  <div className="text-blue-700 font-semibold pt-0.5">
-                    Bắt buộc kiểm định đủ 100% sản lượng lô (
+                <div className="space-y-4 overflow-y-auto pr-1 flex-1 min-h-0">
+                  <div className="p-3 bg-blue-50 rounded-lg text-xs text-blue-800 font-semibold">
+                    Bắt buộc kiểm tra đủ 100% sản lượng lô (
                     {fmtNum(activeBatch.batchQty)} SP).
                   </div>
-                </div>
 
-                <div className="grid grid-cols-3 gap-3">
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">
-                      Tổng kiểm định (100%)
-                    </label>
-                    <input
-                      type="number"
-                      value={qcForm.inspectedQty}
-                      readOnly
-                      className="w-full px-3 py-2 border border-slate-300 bg-slate-100 text-slate-700 rounded-lg font-bold cursor-not-allowed"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-bold text-emerald-700 mb-1">
-                      Số lượng ĐẠT
-                    </label>
-                    <input
-                      type="number"
-                      min={0}
-                      max={qcForm.inspectedQty}
-                      value={qcForm.passQty}
-                      onChange={(e) => {
-                        const v = Math.max(
-                          0,
-                          Math.min(qcForm.inspectedQty, Number(e.target.value)),
-                        );
-                        setQcForm((prev) => ({
-                          ...prev,
-                          passQty: v,
-                          failQty: qcForm.inspectedQty - v,
-                        }));
-                      }}
-                      className="w-full px-3 py-2 border border-emerald-300 bg-emerald-50 text-emerald-900 rounded-lg font-bold"
-                      required
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-bold text-rose-700 mb-1">
-                      Số lượng LỖI
-                    </label>
-                    <input
-                      type="number"
-                      min={0}
-                      max={qcForm.inspectedQty}
-                      value={qcForm.failQty}
-                      onChange={(e) => {
-                        const v = Math.max(
-                          0,
-                          Math.min(qcForm.inspectedQty, Number(e.target.value)),
-                        );
-                        setQcForm((prev) => ({
-                          ...prev,
-                          failQty: v,
-                          passQty: qcForm.inspectedQty - v,
-                        }));
-                      }}
-                      className="w-full px-3 py-2 border border-rose-300 bg-rose-50 text-rose-900 rounded-lg font-bold"
-                      required
-                    />
-                  </div>
-                </div>
-
-                {qcForm.failQty > 0 && (
-                  <div className="p-3.5 bg-rose-50 border border-rose-200 rounded-lg space-y-3">
-                    <div className="text-xs font-bold text-rose-800">
-                      Thông tin lỗi &amp; tách lô xử lý (
-                      {fmtNum(qcForm.failQty)} / {fmtNum(qcForm.inspectedQty)}{" "}
-                      sản phẩm lỗi):
+                  {qcModalError && (
+                    <div className="p-3 rounded-lg bg-rose-50 border border-rose-300 text-rose-700 text-xs font-semibold">
+                      {qcModalError}
                     </div>
+                  )}
+
+                  <div className="grid grid-cols-3 gap-3">
                     <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        Phương án xử lý
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        Tổng kiểm tra (100%)
                       </label>
-                      <select
-                        value={qcForm.disposition}
-                        onChange={(e) =>
-                          setQcForm((prev) => ({
-                            ...prev,
-                            disposition: e.target.value,
-                          }))
-                        }
-                        className="w-full px-3 py-1.5 border border-slate-300 bg-white rounded-lg text-xs font-semibold"
-                      >
-                        <option value="REWORK_SUB_CARD">
-                          Tách lô phụ sửa chữa ({fmtNum(qcForm.failQty)} sản
-                          phẩm)
-                        </option>
-                        <option value="SCRAP_REPLENISH">
-                          Hủy phế phẩm &amp; phát hành lô sản xuất bù (
-                          {fmtNum(qcForm.failQty)} sản phẩm)
-                        </option>
-                      </select>
+                      <input
+                        type="number"
+                        value={qcForm.inspectedQty}
+                        readOnly
+                        className="w-full px-3 py-2 border border-slate-300 bg-slate-100 text-slate-700 rounded-lg font-bold cursor-not-allowed"
+                      />
                     </div>
+
                     <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        Tên / Mô tả chi tiết lỗi
+                      <label className="block text-xs font-bold text-emerald-700 mb-1">
+                        Số lượng ĐẠT
                       </label>
                       <input
                         type="text"
-                        placeholder="Ví dụ: Vát mộng không khít, nứt phôi thô, bọt khí sơn PU..."
-                        value={qcForm.defectName || ""}
-                        onChange={(e) =>
+                        inputMode="numeric"
+                        value={String(qcForm.passQty)}
+                        onChange={(e) => {
+                          const digits = e.target.value.replace(/\D/g, "");
+                          const parsed = digits === "" ? 0 : Number(digits);
+                          const v = Math.max(0, Math.min(qcForm.inspectedQty, parsed));
+                          const nextFail = qcForm.inspectedQty - v;
                           setQcForm((prev) => ({
                             ...prev,
-                            defectName: e.target.value,
-                          }))
-                        }
-                        className="w-full px-3 py-1.5 border border-slate-300 bg-white rounded-lg text-xs"
+                            passQty: v,
+                            failQty: nextFail,
+                          }));
+                          setQcModalError(null);
+                          syncDefectEntriesOnFailQtyChange(nextFail);
+                        }}
+                        className="w-full px-3 py-2 border border-emerald-300 bg-emerald-50 text-emerald-900 rounded-lg font-bold"
+                        required
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-rose-700 mb-1">
+                        Tổng số lượng lỗi
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        value={String(qcForm.failQty)}
+                        onChange={(e) => {
+                          const digits = e.target.value.replace(/\D/g, "");
+                          const parsed = digits === "" ? 0 : Number(digits);
+                          const v = Math.max(0, Math.min(qcForm.inspectedQty, parsed));
+                          setQcForm((prev) => ({
+                            ...prev,
+                            failQty: v,
+                            passQty: qcForm.inspectedQty - v,
+                          }));
+                          setQcModalError(null);
+                          syncDefectEntriesOnFailQtyChange(v);
+                        }}
+                        className="w-full px-3 py-2 border border-rose-300 bg-rose-50 text-rose-900 rounded-lg font-bold"
+                        required
                       />
                     </div>
                   </div>
-                )}
 
-                <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-200">
+                  {qcForm.failQty > 0 && (() => {
+                    const totalEntryQty = qcDefectEntries.reduce(
+                      (sum, item) => sum + Number(item.defectQty || 0),
+                      0,
+                    );
+                    const totalReworkEntryQty = qcDefectEntries
+                      .filter((it) => it.disposition !== "SCRAP_REPLENISH")
+                      .reduce((sum, item) => sum + Number(item.defectQty || 0), 0);
+                    const totalScrapEntryQty = qcDefectEntries
+                      .filter((it) => it.disposition === "SCRAP_REPLENISH")
+                      .reduce((sum, item) => sum + Number(item.defectQty || 0), 0);
+                    const isQtyMatched = totalEntryQty === qcForm.failQty;
+                    const remainingToAllocate = Math.max(
+                      0,
+                      qcForm.failQty - totalEntryQty,
+                    );
+
+                    return (
+                      <div className="p-3.5 bg-rose-50 border border-rose-200 rounded-xl space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="text-xs font-bold text-rose-800">
+                            Thông tin lỗi &amp; phương án xử lý (
+                            {fmtNum(qcForm.failQty)} / {fmtNum(qcForm.inspectedQty)}{" "}
+                            sản phẩm lỗi):
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
+                              Sửa lại (Rework): {fmtNum(totalReworkEntryQty)} SP
+                            </span>
+                            <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-rose-100 text-rose-700 border border-rose-200">
+                              Hỏng hẳn (Scrap): {fmtNum(totalScrapEntryQty)} SP
+                            </span>
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                                isQtyMatched
+                                  ? "bg-emerald-100 text-emerald-800 border border-emerald-200"
+                                  : "bg-rose-100 text-rose-700 border border-rose-300"
+                              }`}
+                            >
+                              Đã nhập: {fmtNum(totalEntryQty)} /{" "}
+                              {fmtNum(qcForm.failQty)} SP
+                            </span>
+                          </div>
+                        </div>
+
+                        {!isQtyMatched && (
+                          <div className="px-3 py-2 rounded-lg bg-rose-100/90 border border-rose-300 text-rose-800 text-xs font-bold">
+                            {totalEntryQty > qcForm.failQty
+                              ? `⚠️ Tổng số lượng các dòng lỗi (${fmtNum(totalEntryQty)} SP) đang vượt quá Tổng số lượng lỗi (${fmtNum(qcForm.failQty)} SP) là ${fmtNum(totalEntryQty - qcForm.failQty)} SP. Vui lòng điều chỉnh cho khớp đúng ${fmtNum(qcForm.failQty)} SP.`
+                              : `⚠️ Tổng số lượng các dòng lỗi (${fmtNum(totalEntryQty)} SP) còn thiếu ${fmtNum(qcForm.failQty - totalEntryQty)} SP so với Tổng số lượng lỗi (${fmtNum(qcForm.failQty)} SP). Vui lòng nhập đủ ${fmtNum(qcForm.failQty)} SP.`}
+                          </div>
+                        )}
+
+                        <div className="flex items-center justify-between pt-1">
+                          <span className="text-xs font-bold text-slate-800">
+                            Danh sách chi tiết từng lỗi ({qcDefectEntries.length})
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setQcDefectEntries((prev) => [
+                                ...prev,
+                                {
+                                  defectName: "",
+                                  defectQty: remainingToAllocate > 0 ? remainingToAllocate : 1,
+                                  handlingMethod: "",
+                                  defectLocation: "",
+                                  disposition: "REWORK_SUB_CARD",
+                                },
+                              ])
+                            }
+                            className="px-2.5 py-1 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-lg transition cursor-pointer"
+                          >
+                            + Thêm lỗi
+                          </button>
+                        </div>
+
+                        <div className="space-y-3 max-h-72 overflow-y-auto overscroll-contain pr-1.5">
+                          {qcDefectEntries.map((entry, idx) => (
+                            <div
+                              key={idx}
+                              className="p-3 bg-white border border-rose-200 rounded-xl space-y-2.5 shadow-2xs"
+                            >
+                              <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+                                <span className="text-xs font-extrabold text-slate-900">
+                                  Lỗi {String(idx + 1).padStart(2, "0")}
+                                  {entry.defectName.trim()
+                                    ? ` – ${entry.defectName.trim()}`
+                                    : ""}
+                                </span>
+                                {qcDefectEntries.length > 1 && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setQcDefectEntries((prev) =>
+                                        prev.filter((_, i) => i !== idx),
+                                      )
+                                    }
+                                    className="text-xs font-bold text-rose-600 hover:text-rose-800 hover:underline cursor-pointer"
+                                  >
+                                    Xóa lỗi
+                                  </button>
+                                )}
+                              </div>
+
+                              <div>
+                                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                                  Phương án xử lý lỗi <span className="text-rose-600">*</span>
+                                </label>
+                                <select
+                                  value={entry.disposition || "REWORK_SUB_CARD"}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    setQcDefectEntries((prev) =>
+                                      prev.map((it, i) =>
+                                        i === idx ? { ...it, disposition: val } : it,
+                                      ),
+                                    );
+                                  }}
+                                  className="w-full px-3 py-1.5 border border-slate-300 bg-white rounded-lg text-xs font-semibold text-slate-800"
+                                >
+                                  <option value="REWORK_SUB_CARD">
+                                    Tách lô phụ sửa chữa (Rework 3%)
+                                  </option>
+                                  <option value="SCRAP_REPLENISH">
+                                    Hủy phế phẩm &amp; phát hành lô sản xuất bù (Hỏng hẳn)
+                                  </option>
+                                </select>
+                              </div>
+
+                              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                                <div className="sm:col-span-2">
+                                  <div className="flex items-center justify-between mb-1">
+                                    <label className="block text-[11px] font-semibold text-slate-700">
+                                      Tên lỗi <span className="text-rose-600">*</span>
+                                    </label>
+                                    <span className="text-[10px] font-mono text-slate-400">
+                                      {countNonWhitespace(entry.defectName)}/{QC_TEXT_MAX_NON_WHITESPACE}
+                                    </span>
+                                  </div>
+                                  <input
+                                    type="text"
+                                    required
+                                    placeholder="Ví dụ: Xước bề mặt, Nứt phôi gỗ..."
+                                    value={entry.defectName}
+                                    onChange={(e) => {
+                                      const val = clampQcDefectText(e.target.value);
+                                      setQcDefectEntries((prev) =>
+                                        prev.map((it, i) =>
+                                          i === idx ? { ...it, defectName: val } : it,
+                                        ),
+                                      );
+                                    }}
+                                    className="w-full px-3 py-1.5 border border-slate-300 bg-white rounded-lg text-xs"
+                                  />
+                                </div>
+
+                                <div>
+                                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                                    Số lượng sản phẩm{" "}
+                                    <span className="text-rose-600">*</span>
+                                  </label>
+                                  <input
+                                    type="text"
+                                    inputMode="numeric"
+                                    required
+                                    value={String(entry.defectQty)}
+                                    onChange={(e) => {
+                                      const digits = e.target.value.replace(/\D/g, "");
+                                      const parsed = digits === "" ? 0 : Number(digits);
+                                      const val = Math.max(0, Math.min(qcForm.failQty, parsed));
+                                      setQcDefectEntries((prev) =>
+                                        prev.map((it, i) =>
+                                          i === idx ? { ...it, defectQty: val } : it,
+                                        ),
+                                      );
+                                    }}
+                                    className="w-full px-3 py-1.5 border border-slate-300 bg-white rounded-lg text-xs font-bold text-rose-700"
+                                  />
+                                </div>
+                              </div>
+
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                <div>
+                                  <div className="flex items-center justify-between mb-1">
+                                    <label className="block text-[11px] font-semibold text-slate-700">
+                                      Phương án xử lý{" "}
+                                      <span className="text-rose-600">*</span>
+                                    </label>
+                                    <span className="text-[10px] font-mono text-slate-400">
+                                      {countNonWhitespace(entry.handlingMethod)}/{QC_TEXT_MAX_NON_WHITESPACE}
+                                    </span>
+                                  </div>
+                                  <textarea
+                                    rows={2}
+                                    required
+                                    placeholder="Ví dụ: Mài và đánh bóng, Dán keo ghép lại..."
+                                    value={entry.handlingMethod}
+                                    onChange={(e) => {
+                                      const val = clampQcDefectText(e.target.value);
+                                      setQcDefectEntries((prev) =>
+                                        prev.map((it, i) =>
+                                          i === idx
+                                            ? { ...it, handlingMethod: val }
+                                            : it,
+                                        ),
+                                      );
+                                    }}
+                                    className="w-full px-3 py-1.5 border border-slate-300 bg-white rounded-lg text-xs resize-none break-words"
+                                  />
+                                </div>
+
+                                <div>
+                                  <div className="flex items-center justify-between mb-1">
+                                    <label className="block text-[11px] font-semibold text-slate-700">
+                                      Vị trí lỗi{" "}
+                                      <span className="text-rose-600">*</span>
+                                    </label>
+                                    <span className="text-[10px] font-mono text-slate-400">
+                                      {countNonWhitespace(entry.defectLocation)}/{QC_TEXT_MAX_NON_WHITESPACE}
+                                    </span>
+                                  </div>
+                                  <textarea
+                                    rows={2}
+                                    required
+                                    placeholder="Ví dụ: Bề mặt gỗ, Góc cạnh bàn..."
+                                    value={entry.defectLocation}
+                                    onChange={(e) => {
+                                      const val = clampQcDefectText(e.target.value);
+                                      setQcDefectEntries((prev) =>
+                                        prev.map((it, i) =>
+                                          i === idx
+                                            ? { ...it, defectLocation: val }
+                                            : it,
+                                        ),
+                                      );
+                                    }}
+                                    className="w-full px-3 py-1.5 border border-slate-300 bg-white rounded-lg text-xs resize-none break-words"
+                                  />
+                                </div>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })()}
+                </div>
+
+                <div className="flex items-center justify-end gap-3 pt-3 mt-4 border-t border-slate-200 shrink-0">
                   <button
                     type="button"
                     onClick={() => setQcModalStep(null)}
@@ -3655,8 +3977,15 @@ export default function ProductionProcessPage() {
                   </button>
                   <button
                     type="submit"
-                    disabled={isSubmittingAction}
-                    className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg cursor-pointer text-xs disabled:opacity-50"
+                    disabled={
+                      isSubmittingAction ||
+                      (qcForm.failQty > 0 &&
+                        qcDefectEntries.reduce(
+                          (sum, it) => sum + Number(it.defectQty || 0),
+                          0,
+                        ) !== qcForm.failQty)
+                    }
+                    className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg cursor-pointer text-xs disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     {isSubmittingAction ? "Đang lưu..." : "Xác nhận Nghiệm thu"}
                   </button>
@@ -3708,25 +4037,6 @@ export default function ProductionProcessPage() {
                     Số lượng đã nghiệm thu đạt chuẩn:{" "}
                     <strong>{fmtNum(advanceModalStep.passedQty)} SP</strong>
                   </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Ghi chú chuyển bước / Bàn giao
-                  </label>
-                  <textarea
-                    rows={3}
-                    maxLength={500}
-                    value={advanceForm.notes || ""}
-                    onChange={(e) =>
-                      setAdvanceForm((prev) => ({
-                        ...prev,
-                        notes: e.target.value,
-                      }))
-                    }
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs"
-                    placeholder="Ghi chú bàn giao phân xưởng..."
-                  />
                 </div>
 
                 <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-200">
@@ -3800,19 +4110,6 @@ export default function ProductionProcessPage() {
                   </div>
                 </div>
 
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Lý do gộp lô
-                  </label>
-                  <textarea
-                    rows={2}
-                    maxLength={500}
-                    value={mergeReasonInput}
-                    onChange={(e) => setMergeReasonInput(e.target.value)}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs"
-                  />
-                </div>
-
                 <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-200">
                   <button
                     type="button"
@@ -3862,19 +4159,6 @@ export default function ProductionProcessPage() {
                   công đoạn còn lại mà không gộp vào lô chính.
                 </div>
 
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Ghi chú chuyển tiếp
-                  </label>
-                  <textarea
-                    rows={2}
-                    maxLength={500}
-                    value={continueSubNotesInput}
-                    onChange={(e) => setContinueSubNotesInput(e.target.value)}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs"
-                  />
-                </div>
-
                 <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-200">
                   <button
                     type="button"
@@ -3898,17 +4182,22 @@ export default function ProductionProcessPage() {
           </div>
         )}
 
-        {/* MODAL 7: GỬI YÊU CẦU MỞ KHÓA / OVERDRIVE (TỔ TRƯỞNG) */}
-        {requestOverdriveBatch && (
+        {/* MODAL 7: TỔ TRƯỞNG LẬP ĐƠN XÁC NHẬN HOÀN THIỆN SẢN PHẨM TẠI CÔNG ĐOẠN & BÁO QC KIỂM TRA */}
+        {completionModalStep && activeBatch && (
           <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
             <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
               <div className="flex items-center justify-between border-b border-slate-200 pb-3">
-                <h3 className="text-base font-bold text-slate-900">
-                  Gửi yêu cầu Chạy trước (Overdrive)
-                </h3>
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">
+                    Đơn xác nhận hoàn thiện sản phẩm
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Xác nhận hoàn thiện tại công đoạn và gửi chuông thông báo cho QC kiểm tra
+                  </p>
+                </div>
                 <button
                   type="button"
-                  onClick={() => setRequestOverdriveBatch(null)}
+                  onClick={() => setCompletionModalStep(null)}
                   className="text-slate-400 hover:text-slate-600 text-lg font-bold cursor-pointer"
                 >
                   ×
@@ -3916,40 +4205,43 @@ export default function ProductionProcessPage() {
               </div>
 
               <form
-                onSubmit={handleSubmitRequestOverdrive}
+                onSubmit={handleSubmitStageCompletion}
                 className="space-y-4 text-sm"
               >
-                <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-900">
-                  Gửi đề xuất tới Chủ xưởng phê duyệt mở khóa cho lô{" "}
-                  <strong className="font-mono">
-                    {requestOverdriveBatch.batchCode}
-                  </strong>
-                  .
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Lý do giải trình kỹ thuật &amp; Rủi ro ETD (bắt buộc)
-                  </label>
-                  <textarea
-                    rows={3}
-                    maxLength={500}
-                    value={requestOverdriveForm.justification}
-                    onChange={(e) =>
-                      setRequestOverdriveForm((prev) => ({
-                        ...prev,
-                        justification: e.target.value,
-                      }))
-                    }
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs"
-                    required
-                  />
+                <div className="p-3.5 bg-indigo-50 border border-indigo-200 rounded-xl text-xs text-indigo-950 space-y-1.5">
+                  <div className="flex justify-between gap-2">
+                    <span className="text-indigo-700">Mã đơn PO:</span>
+                    <strong className="font-mono">{spaceInfo?.poNumber || "—"}</strong>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-indigo-700">Sản phẩm:</span>
+                    <strong className="text-right">
+                      {currentLineItem?.productName} ({currentLineItem?.productSku})
+                    </strong>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-indigo-700">Lô sản xuất:</span>
+                    <strong className="font-mono">{activeBatch.batchCode}</strong>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-indigo-700">Công đoạn hoàn thiện:</span>
+                    <strong>
+                      S-{completionModalStep.stageSequence.toString().padStart(2, "0")}{" "}
+                      {completionModalStep.stageName}
+                    </strong>
+                  </div>
+                  <div className="flex justify-between gap-2 pt-1 border-t border-indigo-200">
+                    <span className="text-indigo-700">Số lượng bàn giao kiểm tra:</span>
+                    <strong className="text-indigo-900 text-sm">
+                      {fmtNum(activeBatch.batchQty)} SP
+                    </strong>
+                  </div>
                 </div>
 
                 <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-200">
                   <button
                     type="button"
-                    onClick={() => setRequestOverdriveBatch(null)}
+                    onClick={() => setCompletionModalStep(null)}
                     className="px-4 py-2 border border-slate-300 text-slate-700 font-semibold rounded-lg hover:bg-slate-50 cursor-pointer text-xs"
                   >
                     Hủy
@@ -3957,166 +4249,17 @@ export default function ProductionProcessPage() {
                   <button
                     type="submit"
                     disabled={isSubmittingAction}
-                    className="px-5 py-2 bg-amber-600 hover:bg-amber-700 text-white font-bold rounded-lg cursor-pointer text-xs disabled:opacity-50"
+                    className="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg cursor-pointer text-xs disabled:opacity-50"
                   >
-                    {isSubmittingAction ? "Đang gửi..." : "Gửi yêu cầu"}
+                    {isSubmittingAction
+                      ? "Đang gửi..."
+                      : "Xác nhận xong công đoạn"}
                   </button>
                 </div>
               </form>
             </div>
           </div>
         )}
-
-        {/* MODAL 8: PHÊ DUYỆT / TỪ CHỐI OVERDRIVE (CHỦ XƯỞNG / ADMIN) */}
-        {approveOverdriveBatch && (() => {
-          const overdriveStockCheck = computeProducibleForBatch(approveOverdriveBatch);
-          const canUnlockQty = overdriveStockCheck.producible;
-          const totalBatchQty = approveOverdriveBatch.batchQty;
-          const remainLockedAfterSplit = Math.max(0, totalBatchQty - canUnlockQty);
-          const scrapPct = itemBom?.scrapRatePercent ?? 0;
-
-          return (
-          <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
-            <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
-              <div className="flex items-center justify-between border-b border-slate-200 pb-3">
-                <h3 className="text-base font-bold text-slate-900">
-                  Phê duyệt Mở khóa Overdrive •{" "}
-                  {approveOverdriveBatch.batchCode}
-                </h3>
-                <button
-                  type="button"
-                  onClick={() => setApproveOverdriveBatch(null)}
-                  className="text-slate-400 hover:text-slate-600 text-lg font-bold cursor-pointer"
-                >
-                  ×
-                </button>
-              </div>
-
-              <form
-                onSubmit={handleSubmitApproveOverdrive}
-                className="space-y-4 text-sm"
-              >
-                {/* Khung đối chiếu tồn kho cho lô đang khóa */}
-                <div
-                  className={`p-3.5 rounded-xl border text-xs space-y-1 ${
-                    canUnlockQty <= 0
-                      ? "bg-rose-50 border-rose-200 text-rose-900"
-                      : canUnlockQty < totalBatchQty
-                        ? "bg-amber-50 border-amber-200 text-amber-900"
-                        : "bg-emerald-50 border-emerald-200 text-emerald-900"
-                  }`}
-                >
-                  <div className="font-bold">
-                    Đối chiếu nguyên liệu kho (đã cộng {scrapPct}% hao hụt):{" "}
-                    <span>
-                      Đủ cho {fmtNum(canUnlockQty)} / {fmtNum(totalBatchQty)} SP
-                    </span>
-                  </div>
-                  {canUnlockQty <= 0 ? (
-                    <p>
-                      Kho hiện không còn nguyên liệu để sản xuất thêm sản phẩm nào.
-                      Không thể phê duyệt mở khóa Overdrive cho đến khi bổ sung vật tư.
-                    </p>
-                  ) : canUnlockQty < totalBatchQty ? (
-                    <p>
-                      Hệ thống sẽ tự động <strong>tách lô nhỏ {fmtNum(canUnlockQty)} SP</strong>{" "}
-                      để sản xuất ngay và giữ lại{" "}
-                      <strong>{fmtNum(remainLockedAfterSplit)} SP</strong> ở trạng thái tạm khóa chờ bổ sung nguyên liệu.
-                    </p>
-                  ) : (
-                    <p>
-                      Kho đã đủ nguyên liệu cho toàn bộ {fmtNum(totalBatchQty)} SP của lô này.
-                    </p>
-                  )}
-                </div>
-
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setApproveOverdriveForm((p) => ({ ...p, approved: true }))
-                    }
-                    className={`flex-1 py-2 text-xs font-bold rounded-lg border cursor-pointer ${
-                      approveOverdriveForm.approved
-                        ? "bg-emerald-600 text-white border-emerald-700"
-                        : "bg-white text-slate-700 border-slate-300"
-                    }`}
-                  >
-                    {canUnlockQty > 0 && canUnlockQty < totalBatchQty
-                      ? `✓ Tách lô ${fmtNum(canUnlockQty)} SP chạy trước`
-                      : "✓ Chấp thuận mở khóa"}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setApproveOverdriveForm((p) => ({
-                        ...p,
-                        approved: false,
-                      }))
-                    }
-                    className={`flex-1 py-2 text-xs font-bold rounded-lg border cursor-pointer ${
-                      !approveOverdriveForm.approved
-                        ? "bg-rose-600 text-white border-rose-700"
-                        : "bg-white text-slate-700 border-slate-300"
-                    }`}
-                  >
-                    ✕ Từ chối (Giữ khóa)
-                  </button>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    {approveOverdriveForm.approved
-                      ? "Ghi chú chỉ đạo của Chủ xưởng"
-                      : "Lý do từ chối (tối thiểu 10 ký tự)"}
-                  </label>
-                  <textarea
-                    rows={3}
-                    maxLength={500}
-                    value={approveOverdriveForm.notes || ""}
-                    onChange={(e) =>
-                      setApproveOverdriveForm((prev) => ({
-                        ...prev,
-                        notes: e.target.value,
-                      }))
-                    }
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs"
-                    required={!approveOverdriveForm.approved}
-                  />
-                </div>
-
-                <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-200">
-                  <button
-                    type="button"
-                    onClick={() => setApproveOverdriveBatch(null)}
-                    className="px-4 py-2 border border-slate-300 text-slate-700 font-semibold rounded-lg hover:bg-slate-50 cursor-pointer text-xs"
-                  >
-                    Hủy
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={
-                      isSubmittingAction ||
-                      (approveOverdriveForm.approved && canUnlockQty <= 0)
-                    }
-                    className={`px-5 py-2 text-white font-bold rounded-lg cursor-pointer text-xs disabled:opacity-50 ${
-                      approveOverdriveForm.approved
-                        ? "bg-emerald-600 hover:bg-emerald-700"
-                        : "bg-rose-600 hover:bg-rose-700"
-                    }`}
-                  >
-                    {isSubmittingAction
-                      ? "Đang xử lý..."
-                      : approveOverdriveForm.approved && canUnlockQty < totalBatchQty
-                        ? `Tách & Mở khóa ${fmtNum(canUnlockQty)} SP`
-                        : "Xác nhận quyết định"}
-                  </button>
-                </div>
-              </form>
-            </div>
-          </div>
-          );
-        })()}
 
         {/* MODAL 9: HOÀN TẤT & NHẬP KHO THÀNH PHẨM */}
         {completeBatchModal && (
@@ -4195,24 +4338,6 @@ export default function ProductionProcessPage() {
                   />
                 </div>
 
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Ghi chú bàn giao
-                  </label>
-                  <textarea
-                    rows={2}
-                    value={completeForm.handoverNote || ""}
-                    onChange={(e) =>
-                      setCompleteForm((prev) => ({
-                        ...prev,
-                        handoverNote: e.target.value,
-                      }))
-                    }
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs"
-                    placeholder="Ghi chú bàn giao thủ kho..."
-                  />
-                </div>
-
                 <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-200">
                   <button
                     type="button"
@@ -4236,11 +4361,11 @@ export default function ProductionProcessPage() {
           </div>
         )}
 
-        {/* MODAL 10: XEM CHI TIẾT CÔNG ĐOẠN (KÈM NGÀY BẮT ĐẦU & NGÀY KẾT THÚC) */}
+        {/* MODAL 10: XEM CHI TIẾT CÔNG ĐOẠN (KÈM NGÀY BẮT ĐẦU, NGÀY HOÀN THÀNH CĐ & NGÀY KIỂM TRA QC) */}
         {detailModalContext && (
           <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
-            <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
-              <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+            <div className="bg-white rounded-2xl max-w-lg w-full max-h-[85vh] flex flex-col p-6 shadow-2xl overflow-hidden">
+              <div className="flex items-center justify-between border-b border-slate-200 pb-3 shrink-0">
                 <h3 className="text-base font-bold text-slate-900">
                   Chi tiết Công đoạn S-{detailModalContext.step.stageSequence}:{" "}
                   {detailModalContext.step.stageName}
@@ -4254,7 +4379,7 @@ export default function ProductionProcessPage() {
                 </button>
               </div>
 
-              <div className="space-y-3 text-xs">
+              <div className="space-y-3 text-xs mt-4 overflow-y-auto overscroll-contain pr-1 flex-1 min-h-0">
                 <div className="p-3 bg-slate-50 rounded-lg space-y-1">
                   <div>
                     Trạm máy:{" "}
@@ -4268,17 +4393,10 @@ export default function ProductionProcessPage() {
                     </span>
                     )
                   </div>
-                  <div>
-                    Cổng chất lượng:{" "}
-                    <strong>
-                      {detailModalContext.step.qualityGateName ||
-                        detailModalContext.step.qualityGateCode}
-                    </strong>
-                  </div>
                 </div>
 
-                {/* Ngày bắt đầu & Ngày kết thúc */}
-                <div className="grid grid-cols-2 gap-2">
+                {/* 3 mốc thời gian: Ngày bắt đầu, Ngày hoàn thành công đoạn & Ngày kiểm tra QC */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   <div className="p-2.5 bg-blue-50/70 border border-blue-200 rounded-lg">
                     <span className="text-slate-500">Ngày bắt đầu</span>
                     <div className="font-mono font-bold text-slate-900 mt-0.5">
@@ -4287,9 +4405,9 @@ export default function ProductionProcessPage() {
                         : "Chưa bắt đầu"}
                     </div>
                   </div>
-                  <div className="p-2.5 bg-emerald-50/70 border border-emerald-200 rounded-lg">
-                    <span className="text-slate-500">Ngày kết thúc</span>
-                    <div className="font-mono font-bold text-emerald-800 mt-0.5">
+                  <div className="p-2.5 bg-indigo-50/70 border border-indigo-200 rounded-lg">
+                    <span className="text-slate-500">Ngày hoàn thành CĐ</span>
+                    <div className="font-mono font-bold text-indigo-800 mt-0.5">
                       {detailModalContext.completedAt
                         ? fmtDateTime(detailModalContext.completedAt)
                         : detailModalContext.startedAt
@@ -4297,17 +4415,32 @@ export default function ProductionProcessPage() {
                           : "—"}
                     </div>
                   </div>
+                  <div className="p-2.5 bg-emerald-50/70 border border-emerald-200 rounded-lg">
+                    <span className="text-slate-500">Ngày kiểm tra QC</span>
+                    <div className="font-mono font-bold text-emerald-800 mt-0.5">
+                      {detailModalContext.step.inspectedAt
+                        ? fmtDateTime(detailModalContext.step.inspectedAt)
+                        : detailModalContext.step.stepStatus === "QC_PENDING" ||
+                            detailModalContext.completedAt
+                          ? "Chờ kiểm tra"
+                          : "—"}
+                    </div>
+                  </div>
                 </div>
 
-                <div className="space-y-1">
-                  <span className="font-bold text-slate-700">
-                    Tiêu chuẩn kiểm tra:
-                  </span>
-                  <p className="p-2.5 bg-slate-100 rounded-lg text-slate-800 font-mono text-[11px]">
-                    {detailModalContext.step.inspectionCriteria ||
-                      "Chưa có văn bản tiêu chuẩn"}
-                  </p>
-                </div>
+                {isLeaderOnly &&
+                  detailModalContext.step.defectDetails &&
+                  detailModalContext.step.defectDetails.length > 0 && (
+                    <div className="p-3 bg-rose-50 border border-rose-200 rounded-lg space-y-2">
+                      <span className="font-bold text-rose-800 block">
+                        Danh sách lỗi chi tiết từ Kiểm tra SP:
+                      </span>
+                      {renderStructuredDefectCards(
+                        detailModalContext.step.defectDetails,
+                        { maxHeightClass: "max-h-48" },
+                      )}
+                    </div>
+                  )}
 
                 <div className="grid grid-cols-3 gap-2 text-center pt-1">
                   <div className="p-2 bg-slate-50 border border-slate-200 rounded-lg">
@@ -4331,7 +4464,7 @@ export default function ProductionProcessPage() {
                 </div>
               </div>
 
-              <div className="flex justify-end pt-3 border-t border-slate-200">
+              <div className="flex justify-end pt-3 mt-3 border-t border-slate-200 shrink-0">
                 <button
                   type="button"
                   onClick={() => setDetailModalContext(null)}
@@ -4351,7 +4484,7 @@ export default function ProductionProcessPage() {
               <div className="flex items-center justify-between border-b border-slate-200 pb-3">
                 <div>
                   <h3 className="text-base font-bold text-slate-900">
-                    Đơn Đối chiếu Hao hụt &amp; Cấp bù Phế phẩm KCS
+                    Đơn Đối chiếu Hao hụt &amp; Cấp bù Phế phẩm Kiểm tra SP
                   </h3>
                   <p className="text-xs text-slate-500 mt-0.5">
                     Lô <span className="font-mono font-semibold">{qcScrapModal.batchCode}</span> •{" "}

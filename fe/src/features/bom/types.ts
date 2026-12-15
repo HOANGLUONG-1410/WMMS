@@ -4,7 +4,6 @@ export interface RoutingStageDto {
   stageName: string;
   isHoldPoint: boolean;
   workstationCode?: string;
-  qualityGateName?: string;
 }
 
 export interface BomDetailDto {

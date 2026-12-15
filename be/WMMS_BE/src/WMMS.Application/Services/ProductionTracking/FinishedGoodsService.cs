@@ -146,7 +146,7 @@ public class FinishedGoodsService : IFinishedGoodsService
             {
                 StepStatusEnum.WAITING => "Chờ thực hiện",
                 StepStatusEnum.IN_PROGRESS => "Đang gia công",
-                StepStatusEnum.QC_PENDING => "Đang chờ kiểm định KCS",
+                StepStatusEnum.QC_PENDING => "Đang chờ Kiểm tra SP",
                 StepStatusEnum.BLOCKED => "Đang bị khóa tại trạm dừng kỹ thuật",
                 _ => incompleteStep.StepStatus.ToString()
             };
@@ -177,7 +177,7 @@ public class FinishedGoodsService : IFinishedGoodsService
         if (finalCompletedQty < batch.BatchQty)
         {
             throw new AppException(
-                $"Số lượng thành phẩm bàn giao ({finalCompletedQty}) phải khớp với toàn bộ sản lượng đã nghiệm thu đạt chuẩn của lô ({batch.BatchQty}). Nếu phát sinh hao hụt/lỗi ở khâu đóng gói, vui lòng ghi nhận tại bước kiểm định KCS trước khi đóng lô.",
+                $"Số lượng thành phẩm bàn giao ({finalCompletedQty}) phải khớp với toàn bộ sản lượng đã nghiệm thu đạt chuẩn của lô ({batch.BatchQty}). Nếu phát sinh hao hụt/lỗi ở khâu đóng gói, vui lòng ghi nhận tại bước Kiểm tra SP trước khi đóng lô.",
                 400,
                 MessageCodes.Msg13ValidationError);
         }
@@ -349,17 +349,23 @@ public class FinishedGoodsService : IFinishedGoodsService
 
             var resolvedPoNumber = order?.PoNumber ?? batch.OrderItem?.CustomerOrder?.PoNumber ?? string.Empty;
             var resolvedProductSku = targetOrderItem?.Product?.ProductSku ?? batch.OrderItem?.Product?.ProductSku ?? string.Empty;
+            var resolvedProductName = targetOrderItem?.Product?.ProductName ?? batch.OrderItem?.Product?.ProductName ?? string.Empty;
+            var resolvedSpaceKey = order?.OrderSpace?.SpaceKey;
 
             if (_notificationHubService != null)
             {
                 try
                 {
                     await _notificationHubService.NotifyFinishedGoodsReceivedAsync(
+                        batch.BatchId,
                         batch.BatchCode,
                         batch.OrderItemId,
                         resolvedPoNumber,
+                        resolvedSpaceKey,
                         resolvedProductSku,
+                        resolvedProductName,
                         finalCompletedQty,
+                        request.WarehouseLocation,
                         isOrderItemDone,
                         isSalesOrderDone,
                         currentUserId > 0 ? currentUserId : null,

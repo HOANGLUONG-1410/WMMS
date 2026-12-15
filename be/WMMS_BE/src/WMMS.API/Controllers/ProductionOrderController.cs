@@ -114,11 +114,32 @@ public class ProductionOrderController : ControllerBase
     }
 
     /// <summary>
+    /// Tổ trưởng sản xuất (LEADER) gửi đơn xác nhận hoàn thiện sản phẩm tại công đoạn hiện tại
+    /// và phát chuông thông báo cho bộ phận QC vào kiểm tra chất lượng.
+    /// </summary>
+    [HttpPost("batches/{batchId:long}/request-qc-inspection")]
+    [Authorize(Roles = RoleConstants.Leader)]
+    public async Task<ActionResult<ApiResponse<RequestStageQcInspectionResultDto>>> RequestStageQcInspection(
+        long batchId,
+        [FromBody] RequestStageQcInspectionDto request)
+    {
+        if (request == null || request.BatchStepId <= 0)
+        {
+            return BadRequest(ApiResponse<RequestStageQcInspectionResultDto>.Fail(
+                "Vui lòng chọn đúng công đoạn cần xác nhận hoàn thiện."));
+        }
+
+        long currentUserId = GetCurrentUserId();
+        var result = await _productionOrderService.RequestStageQcInspectionAsync(batchId, request, currentUserId);
+        return Ok(ApiResponse<RequestStageQcInspectionResultDto>.Ok(result, result.Message));
+    }
+
+    /// <summary>
     /// SC-19, QT-06 &amp; KBN01: Ghi nhận kiểm định chất lượng tại cổng KCS (100% Rule)
     /// và thực thi thuật toán tách nhánh 97%-3% (sinh thẻ nhánh phụ REWORK_SUB_CARD nếu phát hiện lỗi).
     /// </summary>
     [HttpPost("batches/{batchId:long}/qc-inspect")]
-    [Authorize(Roles = $"{RoleConstants.Owner},{RoleConstants.Qc}")]
+    [Authorize(Roles = RoleConstants.Qc)]
     public async Task<ActionResult<ApiResponse<QcInspectionResultDto>>> RecordQcInspection(
         long batchId,
         [FromBody] RecordQcInspectionDto request)
@@ -184,9 +205,10 @@ public class ProductionOrderController : ControllerBase
 
     /// <summary>
     /// SC-20: Mở khóa chốt chặn Hold Point khi Thủ kho bấm xác nhận xuất kho phụ kiện bổ sung (Goods Issue).
+    /// Chỉ Thủ kho (WAREHOUSE) mới có quyền xác nhận xuất kho mở khóa lô sản xuất.
     /// </summary>
     [HttpPost("batches/{batchId:long}/hold-point/unlock")]
-    [Authorize(Roles = $"{RoleConstants.Owner},{RoleConstants.Warehouse}")]
+    [Authorize(Roles = RoleConstants.Warehouse)]
     public async Task<ActionResult<ApiResponse<OverdriveOperationResultDto>>> UnlockHoldPoint(long batchId)
     {
         long currentUserId = GetCurrentUserId();
@@ -201,7 +223,7 @@ public class ProductionOrderController : ControllerBase
     /// </para>
     /// </summary>
     [HttpPost("batches/{subBatchId:long}/reinspect")]
-    [Authorize(Roles = $"{RoleConstants.Owner},{RoleConstants.Qc}")]
+    [Authorize(Roles = RoleConstants.Qc)]
     public async Task<ActionResult<ApiResponse<ReinspectSubBatchResultDto>>> ReinspectSubBatch(
         long subBatchId,
         [FromBody] ReinspectSubBatchDto request)

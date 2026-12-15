@@ -27,6 +27,10 @@ public static class DbInitializer
                 BEGIN
                     ALTER TABLE [purchase_order_details] ADD [expected_delivery_date] datetime2 NULL;
                 END
+                IF COL_LENGTH('defect_logs', 'defect_name') IS NOT NULL AND COL_LENGTH('defect_logs', 'defect_name') < 4000
+                BEGIN
+                    ALTER TABLE [defect_logs] ALTER COLUMN [defect_name] nvarchar(2000) NOT NULL;
+                END
                 IF OBJECT_ID('notifications', 'U') IS NULL
                 BEGIN
                     CREATE TABLE [notifications] (
@@ -61,6 +65,10 @@ public static class DbInitializer
         }
 
         var now = DateTime.UtcNow;
+        var configuredSeedPassword = Environment.GetEnvironmentVariable("SEED_DEFAULT_PASSWORD");
+        var effectiveSeedPassword = string.IsNullOrWhiteSpace(configuredSeedPassword)
+            ? "Admin@123"
+            : configuredSeedPassword.Trim();
 
         // 1. Seed Roles
         if (!await context.Roles.AnyAsync())
@@ -90,7 +98,7 @@ public static class DbInitializer
             {
                 Username = "admin",
                 Email = "admin@wmms.local",
-                PasswordHash = BCrypt.Net.BCrypt.HashPassword("Admin@123"),
+                PasswordHash = BCrypt.Net.BCrypt.HashPassword(effectiveSeedPassword),
                 FullName = "Quản trị viên Hệ thống",
                 Phone = "0901234567",
                 Status = UserStatusEnum.ACTIVE,
@@ -131,7 +139,7 @@ public static class DbInitializer
                 {
                     Username = s.Username,
                     Email = s.Email,
-                    PasswordHash = BCrypt.Net.BCrypt.HashPassword("Admin@123"),
+                    PasswordHash = BCrypt.Net.BCrypt.HashPassword(effectiveSeedPassword),
                     FullName = s.FullName,
                     Status = UserStatusEnum.ACTIVE,
                     CreatedAt = now,
@@ -143,17 +151,7 @@ public static class DbInitializer
                 await context.SaveChangesAsync();
             }
 
-            var seedAdmin = await context.Users.FirstAsync(u => u.Username == "admin");
-            var seedOwner = await context.Users.FirstAsync(u => u.Username == "owner");
-
-            if (!await context.AuditLogs.AnyAsync())
-            {
-                await context.AuditLogs.AddRangeAsync(
-                    new AuditLog { UserId = seedAdmin.UserId, ActionType = "AUTH_LOGIN_SUCCESS", EntityName = "User", EntityId = seedAdmin.UserId.ToString(), Reason = "Khởi tạo dữ liệu hệ thống", CreatedAt = now },
-                    new AuditLog { UserId = seedAdmin.UserId, ActionType = "USER_CREATED", EntityName = "User", EntityId = seedOwner.UserId.ToString(), Reason = "Khởi tạo dữ liệu hệ thống", CreatedAt = now },
-                    new AuditLog { UserId = seedOwner.UserId, ActionType = "AUTH_LOGIN_SUCCESS", EntityName = "User", EntityId = seedOwner.UserId.ToString(), Reason = "Khởi tạo dữ liệu hệ thống", CreatedAt = now });
-                await context.SaveChangesAsync();
-            }
+            // Không tự động seed audit_logs mẫu để giữ dữ liệu sạch khi reset hệ thống
         }
 
         // 3. Seed Defect Catalog
@@ -383,7 +381,7 @@ public static class DbInitializer
                     new() { RoutingId = routing.RoutingId, StageSequence = 4, StageName = "4. Khoan lỗ chốt & Phay mộng âm dương", IsHoldPoint = false },
                     new() { RoutingId = routing.RoutingId, StageSequence = 5, StageName = "5. Lắp ráp kết cấu & Vào mộng dán keo ép vam", IsHoldPoint = false },
                     new() { RoutingId = routing.RoutingId, StageSequence = 6, StageName = "6. Phun sơn lót PU & Sơn phủ hoàn thiện", IsHoldPoint = false },
-                    new() { RoutingId = routing.RoutingId, StageSequence = 7, StageName = "7. Kiểm tra xuất xưởng KCS & Đóng thùng carton", IsHoldPoint = false }
+                    new() { RoutingId = routing.RoutingId, StageSequence = 7, StageName = "7. Kiểm tra SP xuất xưởng & Đóng thùng carton", IsHoldPoint = false }
                 };
 
                 await context.RoutingStages.AddRangeAsync(stages);
@@ -391,183 +389,41 @@ public static class DbInitializer
             }
         }
 
-        // 8. Seed B2B Customers & Sales Orders / Order Spaces
-        if (!await context.OrderSpaces.AnyAsync())
+        // 8. Seed B2B Customers (Master Data) — KHÔNG tự động seed đơn hàng mẫu (sales_orders / order_spaces)
+        if (!await context.Customers.AnyAsync())
         {
-            var oAdmin = await context.Users.FirstAsync(u => u.Username == "admin");
-            var oCreator = await context.Users.FirstOrDefaultAsync(u => u.Username == "sales01") ?? oAdmin;
-            var oProducts = await context.Products.OrderBy(p => p.ProductId).ToListAsync();
-            if (oProducts.Count > 0)
-            {
-                if (!await context.Customers.AnyAsync())
-                {
-                    await context.Customers.AddRangeAsync(
-                        new Customer { CustomerCode = "CUST-ASHLEY-US", CompanyName = "Ashley Furniture HomeStore", Country = "Hoa Kỳ", ContactPerson = "Michael Vance (Giám đốc Thu mua)", Email = "procurement@ashleyfurniture.com", CreatedAt = now, UpdatedAt = now },
-                        new Customer { CustomerCode = "CUST-IKEA-SE", CompanyName = "IKEA Supply AG (Tập đoàn Nội thất Toàn cầu)", Country = "Thụy Điển", ContactPerson = "Johan Lindqvist (Quản lý Ngành hàng)", Email = "orders.apac@ikea.com", CreatedAt = now, UpdatedAt = now },
-                        new Customer { CustomerCode = "CUST-NITORI-JP", CompanyName = "Nitori Co., Ltd (Khối Nội thất)", Country = "Nhật Bản", ContactPerson = "Kenji Takahashi (Giám sát Chất lượng)", Email = "import@nitori.co.jp", CreatedAt = now, UpdatedAt = now },
-                        new Customer { CustomerCode = "CUST-WAYFAIR-US", CompanyName = "Wayfair E-Commerce Home Goods", Country = "Hoa Kỳ", ContactPerson = "Sarah Jenkins (Trưởng nhóm Chuỗi cung ứng)", Email = "vendor@wayfair.com", CreatedAt = now, UpdatedAt = now },
-                        new Customer { CustomerCode = "CUST-HOAPHAT-VN", CompanyName = "Tập đoàn Nội Thất Hòa Phát", Country = "Việt Nam", ContactPerson = "Nguyễn Văn Tuấn (Trưởng ban Cung ứng)", Email = "cungung@hoaphatfurniture.vn", CreatedAt = now, UpdatedAt = now }
-                    );
-                    await context.SaveChangesAsync();
-                }
-
-                var oCustomer = await context.Customers.FirstAsync(c => c.CustomerCode == "CUST-ASHLEY-US");
-                var orderSeeds = new (string Po, string Key, int Qty, Product Prod, int Days)[]
-                {
-                    ("ASH-2026-OCT-880504", "SPACE-PO-880504", 500, oProducts[0], 18),
-                    ("ASH-2026-OCT-880505", "SPACE-PO-880505", 350, oProducts[1 % oProducts.Count], 22),
-                    ("IKE-2026-OCT-990102", "SPACE-PO-990102", 300, oProducts[2 % oProducts.Count], 25),
-                    ("NIT-2026-OCT-770301", "SPACE-PO-770301", 300, oProducts[0], 30),
-                    ("HOA-2026-OCT-110205", "SPACE-PO-110205", 200, oProducts[3 % oProducts.Count], 35)
-                };
-                foreach (var os in orderSeeds)
-                {
-                    var order = new CustomerOrder
-                    {
-                        PoNumber = os.Po,
-                        CustomerId = oCustomer.CustomerId,
-                        CreatedBy = oCreator.UserId,
-                        OrderDate = now.Date.AddDays(-3),
-                        EtdDate = now.Date.AddDays(os.Days),
-                        TotalCbm = Math.Round((os.Prod.CbmPerUnit ?? 0.15m) * os.Qty, 4),
-                        Status = OrderStatusEnum.CONFIRMED,
-                        CreatedAt = now,
-                        UpdatedAt = now
-                    };
-                    await context.CustomerOrders.AddAsync(order);
-                    await context.SaveChangesAsync();
-
-                    await context.OrderItems.AddAsync(new OrderItem
-                    {
-                        OrderId = order.OrderId,
-                        ProductId = os.Prod.ProductId,
-                        OrderedQty = os.Qty,
-                        UnitPriceUsd = 48.50m,
-                        FscCertifiedReq = true,
-                        LengthMm = 450,
-                        WidthMm = 520,
-                        HeightMm = 880,
-                        Status = OrderItemStatusEnum.PENDING_BOM
-                    });
-
-                    await context.OrderSpaces.AddAsync(new OrderSpace
-                    {
-                        OrderId = order.OrderId,
-                        SpaceKey = os.Key,
-                        SpaceName = $"{os.Key} ({os.Prod.ProductName} - {oCustomer.CompanyName})",
-                        DrawingFolderUrl = $"/spaces/{os.Key}/drawings",
-                        OverallProgressPct = 0m,
-                        Status = SpaceStatusEnum.ACTIVE,
-                        CreatedAt = now,
-                        UpdatedAt = now
-                    });
-                    await context.SaveChangesAsync();
-                }
-            }
-        }
-
-        // 9. Seed 14 Inventory Stocks & 14 Initial Ledger Transactions (SC-12, SC-13 theo WMMS_DB_Test_Iteration1.sql)
-        if (!await context.MaterialStocks.AnyAsync())
-        {
-            var matMap = await context.Materials.ToDictionaryAsync(m => m.MaterialCode, m => m.MaterialId);
-            var stockSeeds = new (string Code, decimal Physical, decimal Allocated, decimal Available)[]
-            {
-                ("WOOD_OAK_01", 14.5000m, 13.0000m, 1.5000m),
-                ("WOOD_ASH_02", 1.5000m, 0.0000m, 1.5000m),
-                ("WOOD_RUBBER_03", 1.5000m, 0.0000m, 1.5000m),
-                ("WOOD_PLY_04", 1.5000m, 0.0000m, 1.5000m),
-                ("HW_SCREW_M4", 50000.0000m, 6240.0000m, 43760.0000m),
-                ("HW_SCREW_M5", 30000.0000m, 8694.0000m, 21306.0000m),
-                ("HW_HINGE_01", 5000.0000m, 0.0000m, 5000.0000m),
-                ("HW_HANDLE_01", 3000.0000m, 0.0000m, 3000.0000m),
-                ("HW_SLIDE_450", 2000.0000m, 362.2500m, 1637.7500m),
-                ("PAINT_SEALER_01", 800.0000m, 240.9900m, 559.0100m),
-                ("PAINT_TOP_MATT", 600.0000m, 160.6800m, 439.3200m),
-                ("GLUE_WOOD_T3", 300.0000m, 26.0000m, 274.0000m),
-                ("BOX_CARTON_01", 4000.0000m, 984.5000m, 3015.5000m),
-                ("FOAM_PE_01", 2000.0000m, 624.0000m, 1376.0000m)
-            };
-
-            foreach (var st in stockSeeds)
-            {
-                if (!matMap.TryGetValue(st.Code, out var mId)) continue;
-
-                await context.MaterialStocks.AddAsync(new MaterialStock
-                {
-                    MaterialId = mId,
-                    PhysicalQty = st.Physical,
-                    AllocatedQty = st.Allocated,
-                    AvailableQty = st.Available,
-                    UpdatedAt = now
-                });
-
-                await context.InventoryTransactions.AddAsync(new InventoryTransaction
-                {
-                    MaterialId = mId,
-                    TxType = InventoryTransactionTypeEnum.INITIAL_IMPORT,
-                    Quantity = st.Physical,
-                    ReferenceCode = "INIT-STOCK-2026-OCT-01",
-                    CreatedAt = now.AddDays(-5)
-                });
-            }
-
+            await context.Customers.AddRangeAsync(
+                new Customer { CustomerCode = "CUST-ASHLEY-US", CompanyName = "Ashley Furniture HomeStore", Country = "Hoa Kỳ", ContactPerson = "Michael Vance (Giám đốc Thu mua)", Email = "procurement@ashleyfurniture.com", CreatedAt = now, UpdatedAt = now },
+                new Customer { CustomerCode = "CUST-IKEA-SE", CompanyName = "IKEA Supply AG (Tập đoàn Nội thất Toàn cầu)", Country = "Thụy Điển", ContactPerson = "Johan Lindqvist (Quản lý Ngành hàng)", Email = "orders.apac@ikea.com", CreatedAt = now, UpdatedAt = now },
+                new Customer { CustomerCode = "CUST-NITORI-JP", CompanyName = "Nitori Co., Ltd (Khối Nội thất)", Country = "Nhật Bản", ContactPerson = "Kenji Takahashi (Giám sát Chất lượng)", Email = "import@nitori.co.jp", CreatedAt = now, UpdatedAt = now },
+                new Customer { CustomerCode = "CUST-WAYFAIR-US", CompanyName = "Wayfair E-Commerce Home Goods", Country = "Hoa Kỳ", ContactPerson = "Sarah Jenkins (Trưởng nhóm Chuỗi cung ứng)", Email = "vendor@wayfair.com", CreatedAt = now, UpdatedAt = now },
+                new Customer { CustomerCode = "CUST-HOAPHAT-VN", CompanyName = "Tập đoàn Nội Thất Hòa Phát", Country = "Việt Nam", ContactPerson = "Nguyễn Văn Tuấn (Trưởng ban Cung ứng)", Email = "cungung@hoaphatfurniture.vn", CreatedAt = now, UpdatedAt = now }
+            );
             await context.SaveChangesAsync();
         }
 
-        // 10. Seed Initial Material Allocations for Order 1 & Order 2 (SC-12 Detail)
-        if (!await context.MaterialAllocations.AnyAsync())
+        // 9. Đảm bảo mỗi vật tư trong Master Data đều có bản ghi tồn kho khởi tạo bằng 0 (KHÔNG seed số lượng tồn mẫu hay giao dịch mẫu)
+        var existingStockMaterialIds = await context.MaterialStocks
+            .Select(s => s.MaterialId)
+            .ToListAsync();
+        var existingStockSet = existingStockMaterialIds.ToHashSet();
+        var allMaterialIds = await context.Materials
+            .Select(m => m.MaterialId)
+            .ToListAsync();
+        var missingStocks = allMaterialIds
+            .Where(id => !existingStockSet.Contains(id))
+            .Select(id => new MaterialStock
+            {
+                MaterialId = id,
+                PhysicalQty = 0m,
+                AllocatedQty = 0m,
+                AvailableQty = 0m,
+                UpdatedAt = now
+            })
+            .ToList();
+        if (missingStocks.Count > 0)
         {
-            var matMap = await context.Materials.ToDictionaryAsync(m => m.MaterialCode, m => m.MaterialId);
-            var orderItems = await context.OrderItems
-                .Include(oi => oi.CustomerOrder)
-                .OrderBy(oi => oi.OrderItemId)
-                .ToListAsync();
-
-            var order1Item = orderItems.FirstOrDefault(oi => oi.CustomerOrder.PoNumber == "ASH-2026-OCT-880504");
-            var order2Item = orderItems.FirstOrDefault(oi => oi.CustomerOrder.PoNumber == "ASH-2026-OCT-880505");
-
-            if (order1Item != null && matMap.TryGetValue("WOOD_OAK_01", out var oakId))
-            {
-                await context.MaterialAllocations.AddAsync(new MaterialAllocation
-                {
-                    OrderItemId = order1Item.OrderItemId,
-                    MaterialId = oakId,
-                    RequiredQty = 13.0000m,
-                    ReservedQty = 13.0000m,
-                    IssuedQty = 0m,
-                    AllocationStatus = AllocationStatusEnum.RESERVED,
-                    AllocatedAt = now.AddDays(-3)
-                });
-            }
-
-            if (order1Item != null && matMap.TryGetValue("HW_SCREW_M4", out var screwM4Id))
-            {
-                await context.MaterialAllocations.AddAsync(new MaterialAllocation
-                {
-                    OrderItemId = order1Item.OrderItemId,
-                    MaterialId = screwM4Id,
-                    RequiredQty = 6240.0000m,
-                    ReservedQty = 6240.0000m,
-                    IssuedQty = 0m,
-                    AllocationStatus = AllocationStatusEnum.RESERVED,
-                    AllocatedAt = now.AddDays(-3)
-                });
-            }
-
-            if (order2Item != null && matMap.TryGetValue("HW_SCREW_M5", out var screwM5Id))
-            {
-                await context.MaterialAllocations.AddAsync(new MaterialAllocation
-                {
-                    OrderItemId = order2Item.OrderItemId,
-                    MaterialId = screwM5Id,
-                    RequiredQty = 8694.0000m,
-                    ReservedQty = 8694.0000m,
-                    IssuedQty = 0m,
-                    AllocationStatus = AllocationStatusEnum.RESERVED,
-                    AllocatedAt = now.AddDays(-2)
-                });
-            }
-
+            await context.MaterialStocks.AddRangeAsync(missingStocks);
             await context.SaveChangesAsync();
         }
 

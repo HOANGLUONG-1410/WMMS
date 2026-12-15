@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using WMMS.Application.Interfaces.Repositories;
 using WMMS.Domain.Entities.CatalogBom;
+using WMMS.Domain.Enums;
 using WMMS.Infrastructure.Persistence;
 
 namespace WMMS.Infrastructure.Repositories;
@@ -78,5 +79,18 @@ public class RoutingRepository : IRoutingRepository
             await _context.RoutingStages.AddRangeAsync(newStages);
             return template;
         }
+    }
+
+    /// <summary>
+    /// Kiểm tra xem sản phẩm đã đi vào sản xuất hay chưa (có dòng đơn hàng <c>IN_PROD</c>/<c>DONE</c> hoặc đã phát hành lô sản xuất).
+    /// </summary>
+    public async Task<bool> IsProductInProductionAsync(long productId)
+    {
+        return await _context.OrderItems
+            .AsNoTracking()
+            .AnyAsync(oi => oi.ProductId == productId &&
+                            (oi.Status == OrderItemStatusEnum.IN_PROD ||
+                             oi.Status == OrderItemStatusEnum.DONE ||
+                             oi.ProductionBatches.Any()));
     }
 }

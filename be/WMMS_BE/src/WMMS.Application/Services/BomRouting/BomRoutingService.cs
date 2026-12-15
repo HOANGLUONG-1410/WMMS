@@ -1,11 +1,11 @@
 using System.Text.Json;
-using AutoMapper;
 using WMMS.Application.Common.Helpers;
 using WMMS.Application.DTOs.BomRouting;
 using WMMS.Application.DTOs.ProductionQc;
 using WMMS.Application.Interfaces.External;
 using WMMS.Application.Interfaces.Repositories;
 using WMMS.Application.Interfaces.Services;
+using WMMS.Application.Mappers;
 using WMMS.Domain.Constants;
 using WMMS.Domain.Entities.CatalogBom;
 using WMMS.Domain.Entities.Identity;
@@ -34,7 +34,6 @@ public class BomRoutingService : IBomRoutingService
     private readonly ISystemConfigRepository _systemConfigRepository;
     private readonly IExcelBomParser _excelBomParser;
     private readonly IUnitOfWork _unitOfWork;
-    private readonly IMapper _mapper;
     private readonly INotificationHubService? _notificationHubService;
 
     public BomRoutingService(
@@ -46,7 +45,6 @@ public class BomRoutingService : IBomRoutingService
         ISystemConfigRepository systemConfigRepository,
         IExcelBomParser excelBomParser,
         IUnitOfWork unitOfWork,
-        IMapper mapper,
         INotificationHubService? notificationHubService = null)
     {
         _bomRepository = bomRepository;
@@ -57,7 +55,6 @@ public class BomRoutingService : IBomRoutingService
         _systemConfigRepository = systemConfigRepository;
         _excelBomParser = excelBomParser;
         _unitOfWork = unitOfWork;
-        _mapper = mapper;
         _notificationHubService = notificationHubService;
     }
 
@@ -66,13 +63,13 @@ public class BomRoutingService : IBomRoutingService
         var bom = await _bomRepository.GetByIdAsync(bomId);
         if (bom == null) return null;
 
-        var dto = _mapper.Map<BomDto>(bom);
+        var dto = BomMappingProfile.ToBomDto(bom);
         dto.HasActivePurchaseRequest = await _bomRepository.HasActivePurchaseRequestForOrderItemAsync(bom.OrderItemId);
         var routing = await _routingRepository.GetActiveRoutingByProductIdAsync(bom.ProductId);
         if (routing != null)
         {
             dto.RoutingStages = EnrichWorkstationAndQualityGate(
-                _mapper.Map<List<RoutingStageDto>>(routing.RoutingStages.OrderBy(s => s.StageSequence)));
+                BomMappingProfile.ToRoutingStageDtos(routing.RoutingStages.OrderBy(s => s.StageSequence)));
         }
 
         return dto;
@@ -83,13 +80,13 @@ public class BomRoutingService : IBomRoutingService
         var bom = await _bomRepository.GetByOrderItemIdAsync(orderItemId);
         if (bom == null) return null;
 
-        var dto = _mapper.Map<BomDto>(bom);
+        var dto = BomMappingProfile.ToBomDto(bom);
         dto.HasActivePurchaseRequest = await _bomRepository.HasActivePurchaseRequestForOrderItemAsync(bom.OrderItemId);
         var routing = await _routingRepository.GetActiveRoutingByProductIdAsync(bom.ProductId);
         if (routing != null)
         {
             dto.RoutingStages = EnrichWorkstationAndQualityGate(
-                _mapper.Map<List<RoutingStageDto>>(routing.RoutingStages.OrderBy(s => s.StageSequence)));
+                BomMappingProfile.ToRoutingStageDtos(routing.RoutingStages.OrderBy(s => s.StageSequence)));
         }
 
         return dto;
@@ -112,13 +109,13 @@ public class BomRoutingService : IBomRoutingService
 
         if (existingBom != null)
         {
-            result.Details = _mapper.Map<List<BomDetailDto>>(existingBom.BomDetails);
+            result.Details = BomMappingProfile.ToBomDetailDtos(existingBom.BomDetails);
         }
 
         if (routing != null)
         {
             result.RoutingStages = EnrichWorkstationAndQualityGate(
-                _mapper.Map<List<RoutingStageDto>>(routing.RoutingStages.OrderBy(s => s.StageSequence)));
+                BomMappingProfile.ToRoutingStageDtos(routing.RoutingStages.OrderBy(s => s.StageSequence)));
         }
         else
         {
@@ -135,7 +132,7 @@ public class BomRoutingService : IBomRoutingService
     public async Task<List<VisualCatalogProductDto>> GetVisualCatalogAsync(string? category = null, bool onlyWithBom = false)
     {
         var products = await _productRepository.GetAllAsync(category);
-        var mapped = _mapper.Map<List<VisualCatalogProductDto>>(products);
+        var mapped = BomMappingProfile.ToVisualCatalogProductDtos(products);
         var dtos = onlyWithBom
             ? mapped.Where(d => d.HasActiveBom).ToList()
             : mapped;
@@ -161,7 +158,7 @@ public class BomRoutingService : IBomRoutingService
         if (routing != null && routing.RoutingStages.Any())
         {
             return EnrichWorkstationAndQualityGate(
-                _mapper.Map<List<RoutingStageDto>>(routing.RoutingStages.OrderBy(s => s.StageSequence)));
+                BomMappingProfile.ToRoutingStageDtos(routing.RoutingStages.OrderBy(s => s.StageSequence)));
         }
 
         return GetStandardWoodworkingStages();
@@ -175,14 +172,16 @@ public class BomRoutingService : IBomRoutingService
             return null;
         }
 
+        var isLockedForProduction = await _routingRepository.IsProductInProductionAsync(productId);
         var routing = await _routingRepository.GetActiveRoutingByProductIdAsync(productId);
         if (routing != null)
         {
-            var dto = _mapper.Map<RoutingDto>(routing);
+            var dto = BomMappingProfile.ToRoutingDto(routing);
             dto.ProductSku = product.ProductSku;
             dto.ProductName = product.ProductName;
+            dto.IsLockedForProduction = isLockedForProduction;
             dto.Stages = EnrichWorkstationAndQualityGate(
-                _mapper.Map<List<RoutingStageDto>>(routing.RoutingStages.OrderBy(s => s.StageSequence)));
+                BomMappingProfile.ToRoutingStageDtos(routing.RoutingStages.OrderBy(s => s.StageSequence)));
             return dto;
         }
 
@@ -194,6 +193,7 @@ public class BomRoutingService : IBomRoutingService
             ProductName = product.ProductName,
             VersionCode = "v1.0-default",
             IsActive = true,
+            IsLockedForProduction = isLockedForProduction,
             Stages = GetStandardWoodworkingStages()
         };
     }
@@ -204,6 +204,14 @@ public class BomRoutingService : IBomRoutingService
         if (product == null)
         {
             throw new NotFoundException($"Không tìm thấy sản phẩm với ID {productId}.");
+        }
+
+        // Khóa cứng quy trình sản xuất ngay sau khi sản phẩm đã đi vào sản xuất (không cho sửa đổi)
+        if (await _routingRepository.IsProductInProductionAsync(productId))
+        {
+            throw new DomainException(
+                $"Sản phẩm '{product.ProductName}' ({product.ProductSku}) đã đi vào sản xuất, quy trình sản xuất đã bị khóa và không được phép chỉnh sửa.",
+                "ROUTING_LOCKED_IN_PRODUCTION");
         }
 
         if (request.Stages == null || !request.Stages.Any())
@@ -276,7 +284,7 @@ public class BomRoutingService : IBomRoutingService
                 VersionCode = updatedRouting?.VersionCode ?? template.VersionCode,
                 IsActive = updatedRouting?.IsActive ?? template.IsActive,
                 Stages = EnrichWorkstationAndQualityGate(
-                    _mapper.Map<List<RoutingStageDto>>(updatedRouting?.RoutingStages != null ? updatedRouting.RoutingStages.OrderBy(s => s.StageSequence) : Enumerable.Empty<RoutingStage>()))
+                    BomMappingProfile.ToRoutingStageDtos(updatedRouting?.RoutingStages != null ? updatedRouting.RoutingStages.OrderBy(s => s.StageSequence) : Enumerable.Empty<RoutingStage>()))
             };
 
             return resultDto;
@@ -903,17 +911,36 @@ public class BomRoutingService : IBomRoutingService
 
     private static string? FormatSubAssemblyNote(string? subAssemblyName, string? componentDimSpec, string? notes)
     {
-        if (!string.IsNullOrWhiteSpace(notes))
-        {
-            return notes;
-        }
-
         if (!string.IsNullOrWhiteSpace(subAssemblyName) && !string.IsNullOrWhiteSpace(componentDimSpec))
         {
-            return $"[{subAssemblyName}] {componentDimSpec}";
+            return $"[{subAssemblyName.Trim()}] {componentDimSpec.Trim()}";
         }
 
-        return subAssemblyName ?? componentDimSpec;
+        if (!string.IsNullOrWhiteSpace(subAssemblyName))
+        {
+            return $"[{subAssemblyName.Trim()}]";
+        }
+
+        if (!string.IsNullOrWhiteSpace(componentDimSpec))
+        {
+            return componentDimSpec.Trim();
+        }
+
+        // Bảo toàn thông tin kỹ thuật cụm/chi tiết nếu dữ liệu cũ gửi qua chuỗi có định dạng "[Cụm] Chi tiết: ...", bỏ phần ghi chú tự do
+        if (!string.IsNullOrWhiteSpace(notes))
+        {
+            var trimmed = notes.Trim();
+            var workshopMatch = System.Text.RegularExpressions.Regex.Match(
+                trimmed,
+                @"^\[([^\]]+)\]\s*Chi tiết:\s*(.+?)\s*\(((?:[^()]+|\([^()]*\))*)\)",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            if (workshopMatch.Success)
+            {
+                return $"[{workshopMatch.Groups[1].Value.Trim()}] Chi tiết: {workshopMatch.Groups[2].Value.Trim()} ({workshopMatch.Groups[3].Value.Trim()})";
+            }
+        }
+
+        return null;
     }
 
     private async Task ValidateScrapRateAsync(decimal scrapRate)
@@ -999,13 +1026,6 @@ public class BomRoutingService : IBomRoutingService
             {
                 stage.WorkstationCode = InferWorkstationCode(stage.StageSequence, stage.StageName);
             }
-
-            if (string.IsNullOrWhiteSpace(stage.QualityGateName))
-            {
-                stage.QualityGateName = stage.IsHoldPoint
-                    ? "Cổng kiểm soát chất lượng QC (Kiểm định bắt buộc)"
-                    : "Tự kiểm tra trên chuyền sản xuất";
-            }
         }
 
         return stages;
@@ -1070,10 +1090,10 @@ public class BomRoutingService : IBomRoutingService
             new()
             {
                 WorkstationCode = "WC-06-PACK",
-                WorkstationName = "Trạm KCS xuất xưởng & Đóng thùng Carton (KCS & Packing)",
+                WorkstationName = "Trạm Kiểm tra SP xuất xưởng & Đóng thùng Carton (QC & Packing)",
                 DefaultStageSequence = 7,
                 StandardCapacityPerHour = 150,
-                Description = "Kiểm tra chất lượng xuất xưởng toàn bộ sản phẩm, dán nhãn tem kiểm định KCS, bọc xốp màng PE và đóng thùng carton 5 lớp."
+                Description = "Kiểm tra chất lượng xuất xưởng toàn bộ sản phẩm, dán nhãn tem Kiểm tra SP, bọc xốp màng PE và đóng thùng carton 5 lớp."
             }
         };
     }
@@ -1112,7 +1132,7 @@ public class BomRoutingService : IBomRoutingService
             new()
             {
                 QualityGateCode = "QC-GATE-04",
-                QualityGateName = "Cổng KCS Kết cấu khung & Mộng dán keo (Assembly Gate)",
+                QualityGateName = "Cổng Kiểm tra SP Kết cấu khung & Mộng dán keo (Assembly Gate)",
                 StageSequence = 5,
                 IsHoldPoint = false,
                 InspectionType = "Cổng kiểm định chất lượng",
@@ -1130,7 +1150,7 @@ public class BomRoutingService : IBomRoutingService
             new()
             {
                 QualityGateCode = "QC-GATE-06",
-                QualityGateName = "Cổng KCS xuất xưởng & Đóng gói hoàn thiện (Final QC Gate)",
+                QualityGateName = "Cổng Kiểm tra SP xuất xưởng & Đóng gói hoàn thiện (Final QC Gate)",
                 StageSequence = 7,
                 IsHoldPoint = false,
                 InspectionType = "Cổng kiểm định bắt buộc",
@@ -1143,13 +1163,13 @@ public class BomRoutingService : IBomRoutingService
     {
         return new List<RoutingStageDto>
         {
-            new() { StageSequence = 1, StageName = "1. Pha phôi gỗ thô", IsHoldPoint = false, WorkstationCode = "WC-01-SAW", QualityGateName = "Tự kiểm tra trên chuyền" },
-            new() { StageSequence = 2, StageName = "2. Cắt/Xẻ định hình chi tiết", IsHoldPoint = false, WorkstationCode = "WC-01-SAW", QualityGateName = "Tự kiểm tra trên chuyền" },
-            new() { StageSequence = 3, StageName = "3. Bào 4 mặt & Chà nhám phẳng mịn", IsHoldPoint = false, WorkstationCode = "WC-02-SAND", QualityGateName = "Tự kiểm tra trên chuyền" },
-            new() { StageSequence = 4, StageName = "4. Khoan lỗ chốt & Phay mộng âm dương", IsHoldPoint = false, WorkstationCode = "WC-03-CNC", QualityGateName = "Tự kiểm tra trên chuyền" },
-            new() { StageSequence = 5, StageName = "5. Lắp ráp kết cấu & Vào mộng dán keo ép vam", IsHoldPoint = false, WorkstationCode = "WC-04-ASSY", QualityGateName = "Cổng kiểm định lắp ráp kết cấu" },
-            new() { StageSequence = 6, StageName = "6. Phun sơn lót PU & Sơn phủ hoàn thiện", IsHoldPoint = false, WorkstationCode = "WC-05-PAINT", QualityGateName = "Tự kiểm tra trên chuyền" },
-            new() { StageSequence = 7, StageName = "7. Kiểm tra xuất xưởng KCS & Đóng thùng carton", IsHoldPoint = false, WorkstationCode = "WC-06-PACK", QualityGateName = "Cổng kiểm định đóng gói thành phẩm" }
+            new() { StageSequence = 1, StageName = "1. Pha phôi gỗ thô", IsHoldPoint = false, WorkstationCode = "WC-01-SAW" },
+            new() { StageSequence = 2, StageName = "2. Cắt/Xẻ định hình chi tiết", IsHoldPoint = false, WorkstationCode = "WC-01-SAW" },
+            new() { StageSequence = 3, StageName = "3. Bào 4 mặt & Chà nhám phẳng mịn", IsHoldPoint = false, WorkstationCode = "WC-02-SAND" },
+            new() { StageSequence = 4, StageName = "4. Khoan lỗ chốt & Phay mộng âm dương", IsHoldPoint = false, WorkstationCode = "WC-03-CNC" },
+            new() { StageSequence = 5, StageName = "5. Lắp ráp kết cấu & Vào mộng dán keo ép vam", IsHoldPoint = false, WorkstationCode = "WC-04-ASSY" },
+            new() { StageSequence = 6, StageName = "6. Phun sơn lót PU & Sơn phủ hoàn thiện", IsHoldPoint = false, WorkstationCode = "WC-05-PAINT" },
+            new() { StageSequence = 7, StageName = "7. Kiểm tra SP xuất xưởng & Đóng thùng carton", IsHoldPoint = false, WorkstationCode = "WC-06-PACK" }
         };
     }
 

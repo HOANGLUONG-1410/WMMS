@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 import { poStatusLabel } from "../../../lib/statusLabels";
 import { useGoodsReceiptHistory, useWarehouseDailyHistory } from "../hooks/useWarehouse";
 import { useWmmsRealtime } from "../../notifications/hooks/useWmmsRealtime";
@@ -44,7 +45,17 @@ const fmtDateTime = (v?: string | null) => {
 
 export default function WarehouseHistoryPage() {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState<"receipts" | "daily">("receipts");
+
+  // Đồng bộ real-time qua SignalR khi Thủ kho xác nhận nhập kho (GRN), xuất kho vật tư hoặc có cập nhật PO/kho
+  useWmmsRealtime(
+    ["GRN", "GOODS_ISSUED", "PO_", "INVENTORY", "READY_FOR_GOODS_ISSUE", "PRODUCTION"],
+    () => {
+      void queryClient.invalidateQueries({ queryKey: ["warehouse", "goods-receipts-history"] });
+      void queryClient.invalidateQueries({ queryKey: ["warehouse", "daily-history"] });
+    },
+  );
 
   // Bộ lọc Tab 1: Lịch sử nhận hàng theo đơn PO
   const [receiptSearchInput, setReceiptSearchInput] = useState("");
@@ -67,7 +78,6 @@ export default function WarehouseHistoryPage() {
     data: receiptPaged,
     isLoading: isLoadingReceipts,
     isError: isErrorReceipts,
-    refetch: refetchReceipts,
   } = useGoodsReceiptHistory({
     search: receiptSearch || undefined,
     page: 1,
@@ -78,7 +88,6 @@ export default function WarehouseHistoryPage() {
     data: dailyPaged,
     isLoading: isLoadingDaily,
     isError: isErrorDaily,
-    refetch: refetchDaily,
   } = useWarehouseDailyHistory({
     txType: dailyTxType || undefined,
     search: dailySearch || undefined,
@@ -86,11 +95,6 @@ export default function WarehouseHistoryPage() {
     toDate: dailyToDate || undefined,
     page: dailyPage,
     pageSize: 10,
-  });
-
-  useWmmsRealtime(["GRN_", "GOODS_ISSUED_", "PO_", "READY_FOR_GOODS_ISSUE"], () => {
-    void refetchReceipts();
-    void refetchDaily();
   });
 
   // Gom nhóm các phiếu GRN theo từng đơn PO ở danh sách bên trái

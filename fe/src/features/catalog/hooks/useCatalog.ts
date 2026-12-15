@@ -5,10 +5,11 @@ import type { VisualCatalogProductDto, RoutingStageDto, MaterialCatalogDto } fro
 /**
  * Hook truy vấn danh mục sản phẩm hoàn thiện từ Backend
  */
-export function useVisualProducts(category?: string) {
+export function useVisualProducts(category?: string, enabled = true) {
   return useQuery<VisualCatalogProductDto[]>({
     queryKey: ["catalog", "products", category],
     queryFn: () => catalogApi.getVisualProducts(category),
+    enabled,
     staleTime: 1000 * 60 * 5, // 5 phút cache
   });
 }

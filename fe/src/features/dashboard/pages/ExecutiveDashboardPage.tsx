@@ -97,7 +97,7 @@ export default function ExecutiveDashboardPage() {
           </h1>
           <p className="text-sm text-slate-500 mt-1">
             Trung tâm giám sát tiến độ sản xuất, cảnh báo chậm hạn giao (ETD),
-            mật độ bán thành phẩm (WIP) theo trạm và chất lượng KCS toàn xưởng.
+            mật độ bán thành phẩm (WIP) theo trạm và chất lượng Kiểm tra SP toàn xưởng.
           </p>
         </div>
 
@@ -125,7 +125,7 @@ export default function ExecutiveDashboardPage() {
             onClick={() => navigate("/analytics/reports")}
             className="px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg shadow-xs transition cursor-pointer"
           >
-            Báo cáo KCS &amp; Overdrive →
+            Báo cáo Kiểm tra SP &amp; Overdrive →
           </button>
           <button
             type="button"
@@ -212,7 +212,7 @@ export default function ExecutiveDashboardPage() {
         <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs">
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
-              Tỷ lệ đạt chuẩn KCS
+              Tỷ lệ đạt chuẩn Kiểm tra SP
             </span>
             <span className="px-2 py-0.5 text-[11px] font-bold rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200">
               Yield Rate

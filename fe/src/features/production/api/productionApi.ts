@@ -19,6 +19,8 @@ import type {
   ReinspectSubBatchDto,
   ReinspectSubBatchResultDto,
   RequestOverdriveDto,
+  RequestStageQcInspectionDto,
+  RequestStageQcInspectionResultDto,
 } from "../types";
 
 interface ApiResponse<T> {
@@ -83,6 +85,21 @@ export const productionApi = {
   ): Promise<ProductionBatchDto> => {
     const res = await apiClient.post<ApiResponse<ProductionBatchDto>>(
       `/production-orders/batches/${batchId}/advance-step`,
+      payload
+    );
+    return res.data.data;
+  },
+
+  /**
+   * Tổ trưởng lập đơn xác nhận hoàn thiện sản phẩm tại công đoạn hiện tại và đẩy chuông thông báo cho QC kiểm tra
+   * POST /api/v1/production-orders/batches/{batchId}/request-qc-inspection
+   */
+  requestStageQcInspection: async (
+    batchId: number,
+    payload: RequestStageQcInspectionDto
+  ): Promise<RequestStageQcInspectionResultDto> => {
+    const res = await apiClient.post<ApiResponse<RequestStageQcInspectionResultDto>>(
+      `/production-orders/batches/${batchId}/request-qc-inspection`,
       payload
     );
     return res.data.data;

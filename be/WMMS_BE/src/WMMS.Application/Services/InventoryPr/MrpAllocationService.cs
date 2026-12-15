@@ -763,6 +763,8 @@ public class MrpAllocationService : IMrpAllocationService
             {
                 try
                 {
+                    // Thông báo cho Tổ trưởng (LEADER) biết vật tư đã xuất kho để bắt đầu gia công;
+                    // chỉ khi Tổ trưởng gửi đơn xác nhận hoàn thiện công đoạn mới gửi chuông thông báo cho QC kiểm tra.
                     await _notificationHubService.NotifyMaterialsIssuedToShopAsync(
                         orderId,
                         order.PoNumber ?? $"ORDER-{orderId}",
@@ -771,28 +773,6 @@ public class MrpAllocationService : IMrpAllocationService
                         unlockedBatchesCount,
                         currentUserId,
                         cancellationToken);
-
-                    // Nếu có lô sản xuất vừa được mở khóa sang IN_PROGRESS, thông báo luôn cho bộ phận KCS kiểm định công đoạn hiện tại
-                    foreach (var unlockedBatch in batches.Where(b =>
-                                 fullyIssuedOrderItemIds.Contains(b.OrderItemId) &&
-                                 b.BatchStatus == BatchStatusEnum.IN_PROGRESS &&
-                                 b.GoodsIssuedUnlocked))
-                    {
-                        var activeStep = unlockedBatch.BatchRoutingSteps
-                            .FirstOrDefault(s => s.StageSequence == unlockedBatch.CurrentStageSeq);
-                        if (activeStep != null && activeStep.StepStatus != StepStatusEnum.PASSED)
-                        {
-                            await _notificationHubService.NotifyQcInspectionRequiredAsync(
-                                unlockedBatch.BatchId,
-                                unlockedBatch.BatchCode,
-                                unlockedBatch.OrderItemId,
-                                activeStep.StageSequence,
-                                activeStep.StageName,
-                                unlockedBatch.BatchQty,
-                                currentUserId,
-                                cancellationToken);
-                        }
-                    }
                 }
                 catch
                 {
@@ -2029,6 +2009,15 @@ public class MrpAllocationService : IMrpAllocationService
                             space?.SpaceKey,
                             fullyAllocatedItemsCount,
                             currentUserId,
+                            cancellationToken);
+                    }
+                    else
+                    {
+                        await _notificationHubService.BroadcastRealtimeSyncAsync(
+                            "INVENTORY_ALLOCATED",
+                            space?.SpaceKey,
+                            order?.PoNumber,
+                            null,
                             cancellationToken);
                     }
                 }

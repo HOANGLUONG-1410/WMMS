@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import { useNavigate } from "react-router-dom";
 import { useMutation } from "@tanstack/react-query";
 import { authApi } from "../api/authApi";
 import { getErrorMessage } from "../store/SessionContext";
@@ -17,20 +18,21 @@ export default function ResetPasswordModal({
   isOpen,
   onClose,
 }: ResetPasswordModalProps) {
+  const navigate = useNavigate();
   const [recoveryEmail, setRecoveryEmail] = useState("");
   const [recoveryFeedback, setRecoveryFeedback] =
     useState<FeedbackMessage | null>(null);
 
   const forgotPasswordMutation = useMutation({
+    meta: { skipGlobalErrorToast: true },
     mutationFn: (email: string) => authApi.forgotPassword(email),
-    onSuccess: (apiRes) => {
-      setRecoveryFeedback({
-        type: "success",
-        text:
-          apiRes?.message ||
-          apiRes?.data?.message ||
-          "Hướng dẫn đặt lại mật khẩu đã được gửi tới email của bạn.",
-      });
+    onSuccess: (_apiRes, submittedEmail) => {
+      setRecoveryFeedback(null);
+      setRecoveryEmail("");
+      onClose();
+      navigate(
+        `/reset-password?email=${encodeURIComponent(submittedEmail)}&sent=1`,
+      );
     },
     onError: (err: unknown) => {
       setRecoveryFeedback({
@@ -44,24 +46,25 @@ export default function ResetPasswordModal({
 
   const handleSendRecoveryToken = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (!recoveryEmail.trim()) {
+    const trimmedEmail = recoveryEmail.trim();
+    if (!trimmedEmail) {
       setRecoveryFeedback({
         type: "error",
-        text: "Vui lòng nhập email nhân viên đã đăng ký.",
+        text: "Vui lòng nhập địa chỉ email tài khoản đã đăng ký.",
       });
       return;
     }
 
     setRecoveryFeedback(null);
-    forgotPasswordMutation.mutate(recoveryEmail.trim());
+    forgotPasswordMutation.mutate(trimmedEmail);
   };
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4">
-      <div className="w-full max-w-[490px] bg-white rounded-xl shadow-2xl border border-slate-200 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+      <div className="w-full max-w-[480px] bg-white rounded-xl shadow-2xl border border-slate-200 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
         <div className="px-6 py-4 flex items-center justify-between border-b border-slate-200">
           <h2 className="text-base font-bold text-slate-900">
-            Đặt lại mật khẩu cá nhân
+            Khôi phục mật khẩu qua Email
           </h2>
           <button
             type="button"
@@ -78,8 +81,8 @@ export default function ResetPasswordModal({
           className="px-6 py-5 space-y-4"
         >
           <p className="text-sm text-slate-600 leading-relaxed">
-            Nhập email nhân viên đã đăng ký. Hệ thống sẽ tạo một mã
-            xác thực dùng một lần và gửi vào hộp thư công ty của bạn.
+            Nhập địa chỉ email gắn với tài khoản của bạn. Hệ thống sẽ gửi mã xác
+            thực OTP 6 chữ số (hiệu lực 5 phút) tới hộp thư của bạn.
           </p>
 
           <div>
@@ -87,15 +90,15 @@ export default function ResetPasswordModal({
               htmlFor="recovery-email-input"
               className="block text-sm font-medium text-slate-700 mb-1.5"
             >
-              Địa chỉ email nhân viên
+              Địa chỉ email tài khoản
             </label>
             <input
               id="recovery-email-input"
               type="email"
+              autoFocus
               value={recoveryEmail}
               onChange={(e) => setRecoveryEmail(e.target.value)}
-              placeholder="nhanvien@nguyenkhoa.vn"
-              className="w-full px-3.5 py-2 text-sm text-slate-800 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+              className="w-full px-3.5 py-2.5 text-sm text-slate-800 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
             />
           </div>
 
@@ -129,8 +132,8 @@ export default function ResetPasswordModal({
                 <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
               )}
               {forgotPasswordMutation.isPending
-                ? "Đang gửi..."
-                : "Gửi mã khôi phục"}
+                ? "Đang gửi email..."
+                : "Gửi mã xác thực OTP"}
             </button>
           </div>
         </form>

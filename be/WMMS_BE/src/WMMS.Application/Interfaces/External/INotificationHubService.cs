@@ -125,8 +125,8 @@ public interface INotificationHubService
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Bước 7B (Leader -> QC): Phát thông báo cho bộ phận Kiểm định KCS (<c>QC</c>) khi lô sản xuất vào công đoạn cần kiểm tra chất lượng
-    /// (SC-19, SC-20, BR-008, QT-05).
+    /// Bước 7B (Leader -> QC): Phát thông báo cho bộ phận Kiểm định KCS (<c>QC</c>) khi Tổ trưởng lập đơn xác nhận hoàn thiện sản phẩm tại công đoạn
+    /// và yêu cầu QC kiểm tra chất lượng (SC-19, SC-20, BR-008, QT-05).
     /// </summary>
     Task NotifyQcInspectionRequiredAsync(
         long batchId,
@@ -136,12 +136,13 @@ public interface INotificationHubService
         string stageName,
         int batchQty,
         long? actorUserId = null,
+        string? leaderNote = null,
         CancellationToken cancellationToken = default)
         => Task.CompletedTask;
 
     /// <summary>
     /// Bước 8 (QC -> Leader / Owner): Phát thông báo cho Tổ trưởng (<c>LEADER</c>) khi KCS hoàn tất nghiệm thu công đoạn
-    /// để tiếp tục sản xuất / xử lý lô phụ, hoặc thông báo Chủ xưởng (<c>OWNER</c>) khi phát sinh phế phẩm cần duyệt bù (SC-20b, KBN01).
+    /// (kèm mô tả chi tiết lỗi nếu có) để tiếp tục sản xuất / xử lý lô phụ, hoặc thông báo Chủ xưởng (<c>OWNER</c>) khi phát sinh phế phẩm cần duyệt bù (SC-20b, KBN01).
     /// </summary>
     Task NotifyQcInspectionCompletedAsync(
         long batchId,
@@ -154,6 +155,7 @@ public interface INotificationHubService
         string? spawnedSubBatchCode,
         bool requiresScrapReplenishment,
         long? actorUserId = null,
+        string? defectDescription = null,
         CancellationToken cancellationToken = default)
         => Task.CompletedTask;
 
@@ -225,14 +227,30 @@ public interface INotificationHubService
     /// đồng thời thông báo Chủ xưởng (<c>OWNER</c>) và Kinh doanh (<c>SALES</c>) khi toàn bộ đơn hàng hoàn thành 100% (UC-63, UC-64).
     /// </summary>
     Task NotifyFinishedGoodsReceivedAsync(
+        long batchId,
         string batchCode,
         long orderItemId,
         string poNumber,
+        string? spaceKey,
         string productSku,
-        int completedQty,
+        string productName,
+        int receivedQty,
+        string? warehouseLocation,
         bool isOrderItemDone,
         bool isSalesOrderDone,
         long? actorUserId = null,
+        CancellationToken cancellationToken = default)
+        => Task.CompletedTask;
+
+    /// <summary>
+    /// Phát sự kiện đồng bộ thời gian thực (<c>RealtimeDataChanged</c>) qua SignalR tới toàn bộ các màn hình đang mở
+    /// (ví dụ sau khi khóa BOM, nhập/xuất kho, cập nhật lịch sử kho) để giao diện tự làm mới không cần F5.
+    /// </summary>
+    Task BroadcastRealtimeSyncAsync(
+        string eventType,
+        string? spaceKey = null,
+        string? referenceCode = null,
+        string? actionUrl = null,
         CancellationToken cancellationToken = default)
         => Task.CompletedTask;
 }

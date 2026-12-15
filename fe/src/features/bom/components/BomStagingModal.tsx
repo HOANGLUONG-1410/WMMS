@@ -492,7 +492,7 @@ export default function BomStagingModal({
                   <th className="py-3 px-3 w-12">Dòng</th>
                   <th className="py-3 px-3 w-48">Cụm BTP / Chi tiết phôi</th>
                   <th className="py-3 px-3 w-52">Mã NVL</th>
-                  <th className="py-3 px-3">Tên nguyên vật liệu &amp; Ghi chú</th>
+                  <th className="py-3 px-3">Tên nguyên vật liệu</th>
                   <th className="py-3 px-2.5 w-28">Nhóm</th>
                   <th className="py-3 px-2.5 w-20 text-center">ĐVT</th>
                   <th className="py-3 px-3 w-28 text-right">Định mức / SP</th>
@@ -576,23 +576,14 @@ export default function BomStagingModal({
                         </td>
 
                         <td className="py-3 px-3">
-                          <div className="space-y-1.5">
-                            <input
-                              type="text"
-                              value={row.materialName}
-                              onChange={(e) =>
-                                handleUpdateRowField(idx, "materialName", e.target.value)
-                              }
-                              className="w-full px-2.5 py-1 text-sm font-medium border border-slate-300 rounded-md bg-white text-slate-800"
-                            />
-                            <input
-                              type="text"
-                              value={row.notes || ""}
-                              onChange={(e) => handleUpdateRowField(idx, "notes", e.target.value)}
-                              placeholder="Ghi chú chi tiết..."
-                              className="w-full px-2.5 py-1 text-xs border border-slate-200 rounded-md bg-slate-50 text-slate-600"
-                            />
-                          </div>
+                          <input
+                            type="text"
+                            value={row.materialName}
+                            onChange={(e) =>
+                              handleUpdateRowField(idx, "materialName", e.target.value)
+                            }
+                            className="w-full px-2.5 py-1 text-sm font-medium border border-slate-300 rounded-md bg-white text-slate-800"
+                          />
                         </td>
 
                         <td className="py-3 px-2.5">

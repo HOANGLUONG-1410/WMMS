@@ -14,4 +14,15 @@ public interface IRealtimeNotificationDispatcher
     Task DispatchNotificationAsync(
         SystemNotificationItemDto notification,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Phát tín hiệu đồng bộ dữ liệu thời gian thực (<c>RealtimeDataChanged</c>) tới toàn bộ client đang kết nối
+    /// mà không cần tạo thông báo chuông mới (dùng cho đồng bộ trạng thái BOM, kho hàng, lịch sử nhập/xuất).
+    /// </summary>
+    Task BroadcastRealtimeDataChangedAsync(
+        string eventType,
+        string? spaceKey = null,
+        string? referenceCode = null,
+        string? actionUrl = null,
+        CancellationToken cancellationToken = default);
 }

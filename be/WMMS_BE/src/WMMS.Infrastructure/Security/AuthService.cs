@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using WMMS.Application.DTOs.Auth;
@@ -30,20 +31,28 @@ public class AuthService : IAuthService
     private readonly IEmailService _emailService;
     private readonly IConfiguration _configuration;
     private readonly ILogger<AuthService> _logger;
+    private readonly IMemoryCache _memoryCache;
+
+    private static readonly IMemoryCache FallbackOtpAttemptCache = new MemoryCache(new MemoryCacheOptions());
 
     private const int MaxFailedLoginAttempts = 5;
     private const int LockoutDurationMinutes = 30;
-    private const int PasswordResetExpiryMinutes = 15;
+    private const int PasswordResetExpiryMinutes = 5;
     private const int MaxResetRequestsPerWindow = 3;
-    private const int ResetRateLimitWindowMinutes = 10;
+    private const int ResetRateLimitWindowMinutes = 5;
+    private const int MaxFailedOtpVerifyAttempts = 5;
 
+    /// <summary>
+    /// Khởi tạo dịch vụ xác thực và quản lý phiên với bộ nhớ đệm chống vét cạn mã OTP (UC-01..UC-05, BR-SEC-01..03).
+    /// </summary>
     public AuthService(
         WmmsDbContext context,
         IJwtTokenGenerator jwtTokenGenerator,
         IPasswordHasher passwordHasher,
         IEmailService emailService,
         IConfiguration configuration,
-        ILogger<AuthService> logger)
+        ILogger<AuthService> logger,
+        IMemoryCache? memoryCache = null)
     {
         _context = context;
         _jwtTokenGenerator = jwtTokenGenerator;
@@ -51,6 +60,7 @@ public class AuthService : IAuthService
         _emailService = emailService;
         _configuration = configuration;
         _logger = logger;
+        _memoryCache = memoryCache ?? FallbackOtpAttemptCache;
     }
 
     /// <summary>
@@ -397,23 +407,37 @@ public class AuthService : IAuthService
         string? ipAddress,
         CancellationToken cancellationToken = default)
     {
-        var genericMessage = "Nếu địa chỉ email tồn tại trong hệ thống, mã xác thực OTP 6 chữ số và hướng dẫn đặt lại mật khẩu đã được gửi tới hộp thư của bạn.";
+        var successMessage = "Mã xác thực OTP 6 chữ số và hướng dẫn đặt lại mật khẩu đã được gửi tới hộp thư email của bạn (hiệu lực 5 phút).";
         var normalizedEmail = request.Email.Trim().ToLowerInvariant();
 
         var user = await _context.Users
             .FirstOrDefaultAsync(u => u.Email.ToLower() == normalizedEmail, cancellationToken);
 
-        // Nếu không tìm thấy email hoặc tài khoản bị BANNED/INACTIVE, vẫn trả thông báo thành công giả lập (MSG05) để chống dò quét
+        // Nếu không tìm thấy email hoặc tài khoản bị BANNED/INACTIVE:
+        // Giữ bộ đếm giới hạn 3 lần / 5 phút theo IP để chống dò quét tự động, đồng thời báo lỗi 404 rõ ràng cho hệ thống nội bộ xưởng
         if (user is null || user.Status == UserStatusEnum.BANNED || user.Status == UserStatusEnum.INACTIVE)
         {
-            return new ForgotPasswordResponseDto
+            var unknownRateKey = $"pwd_reset_unknown:{ipAddress ?? "local"}";
+            var unknownCount = _memoryCache.GetOrCreate(unknownRateKey, entry =>
             {
-                Message = genericMessage,
-                ExpiresInMinutes = PasswordResetExpiryMinutes
-            };
+                entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(ResetRateLimitWindowMinutes);
+                return 0;
+            });
+
+            if (unknownCount >= MaxResetRequestsPerWindow)
+            {
+                throw AppException.TooManyRequests(
+                    $"Bạn đã gửi quá nhiều yêu cầu khôi phục mật khẩu (tối đa {MaxResetRequestsPerWindow} lần trong {ResetRateLimitWindowMinutes} phút). Vui lòng thử lại sau.",
+                    MessageCodes.Msg09RateLimitExceeded);
+            }
+
+            _memoryCache.Set(unknownRateKey, unknownCount + 1, TimeSpan.FromMinutes(ResetRateLimitWindowMinutes));
+
+            throw AppException.NotFound(
+                "Địa chỉ email này chưa được đăng ký cho tài khoản đang hoạt động nào trong hệ thống. Vui lòng kiểm tra lại hoặc liên hệ Quản trị viên.");
         }
 
-        // Kiểm tra giới hạn tần suất (Rate Limiting): Tối đa 3 yêu cầu trong vòng 10 phút gần nhất (UC-04 Exception E2)
+        // Kiểm tra giới hạn tần suất (Rate Limiting): Tối đa 3 yêu cầu trong vòng 5 phút gần nhất (UC-04 Exception E2)
         var rateLimitCutoff = DateTime.UtcNow.AddMinutes(-ResetRateLimitWindowMinutes);
         var recentRequestsCount = await _context.PasswordResetTokens
             .CountAsync(prt => prt.UserId == user.UserId && prt.CreatedAt >= rateLimitCutoff, cancellationToken);
@@ -421,11 +445,27 @@ public class AuthService : IAuthService
         if (recentRequestsCount >= MaxResetRequestsPerWindow)
         {
             throw AppException.TooManyRequests(
-                "Bạn đã gửi quá nhiều yêu cầu khôi phục mật khẩu (tối đa 3 lần trong 10 phút). Vui lòng thử lại sau.",
+                $"Bạn đã gửi quá nhiều yêu cầu khôi phục mật khẩu (tối đa {MaxResetRequestsPerWindow} lần trong {ResetRateLimitWindowMinutes} phút). Vui lòng thử lại sau.",
                 MessageCodes.Msg09RateLimitExceeded);
         }
 
-        // Vô hiệu hóa các mã khôi phục cũ chưa dùng của người dùng này
+        // Sinh Reset Token và mã OTP 6 chữ số mới (hiệu lực 15 phút - BR-SEC-03)
+        var (rawResetToken, resetTokenHash, _) = _jwtTokenGenerator.GenerateRefreshToken(false);
+        var otpCode = _jwtTokenGenerator.GenerateSixDigitOtp();
+        var otpHash = _jwtTokenGenerator.ComputeSha256Hash(otpCode);
+        var expiresAt = DateTime.UtcNow.AddMinutes(PasswordResetExpiryMinutes);
+
+        // Gửi email OTP thực tế qua SMTP trước khi lưu token mới:
+        // Nếu cấu hình SMTP lỗi hoặc gửi thất bại sẽ ném AppException(503) ngay, không làm mất hiệu lực mã cũ và không tính nhầm lượt Rate-limit
+        await _emailService.SendPasswordResetEmailAsync(
+            user.Email,
+            user.FullName,
+            rawResetToken,
+            otpCode,
+            expiresAt,
+            cancellationToken);
+
+        // Vô hiệu hóa các mã khôi phục cũ chưa dùng của người dùng này sau khi email mới đã gửi đi thành công
         var previousUnusedTokens = await _context.PasswordResetTokens
             .Where(prt => prt.UserId == user.UserId && !prt.IsUsed && prt.ExpiresAt > DateTime.UtcNow)
             .ToListAsync(cancellationToken);
@@ -434,12 +474,6 @@ public class AuthService : IAuthService
         {
             oldToken.MarkAsUsed();
         }
-
-        // Sinh Reset Token và mã OTP 6 chữ số mới (hiệu lực 15 phút - BR-SEC-03)
-        var (rawResetToken, resetTokenHash, _) = _jwtTokenGenerator.GenerateRefreshToken(false);
-        var otpCode = _jwtTokenGenerator.GenerateSixDigitOtp();
-        var otpHash = _jwtTokenGenerator.ComputeSha256Hash(otpCode);
-        var expiresAt = DateTime.UtcNow.AddMinutes(PasswordResetExpiryMinutes);
 
         var resetEntity = new PasswordResetToken
         {
@@ -461,31 +495,16 @@ public class AuthService : IAuthService
             user.UserId.ToString(),
             beforeState: null,
             afterState: JsonSerializer.Serialize(new { ExpiresAt = expiresAt, RequestedByIp = ipAddress }),
-            reason: "Hệ thống đã khởi tạo mã OTP và liên kết khôi phục mật khẩu (hiệu lực 15 phút).",
+            reason: $"Hệ thống đã gửi email mã xác thực OTP 6 chữ số và liên kết khôi phục mật khẩu (hiệu lực {PasswordResetExpiryMinutes} phút).",
             ipAddress: ipAddress,
             cancellationToken: cancellationToken);
 
         await _context.SaveChangesAsync(cancellationToken);
 
-        await _emailService.SendPasswordResetEmailAsync(
-            user.Email,
-            user.FullName,
-            rawResetToken,
-            otpCode,
-            expiresAt,
-            cancellationToken);
-
-        var isDev = string.Equals(
-            _configuration["ASPNETCORE_ENVIRONMENT"] ?? Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT") ?? "Development",
-            "Development",
-            StringComparison.OrdinalIgnoreCase);
-
         return new ForgotPasswordResponseDto
         {
-            Message = genericMessage,
-            ExpiresInMinutes = PasswordResetExpiryMinutes,
-            DevResetToken = isDev ? rawResetToken : null,
-            DevOtpCode = isDev ? otpCode : null
+            Message = successMessage,
+            ExpiresInMinutes = PasswordResetExpiryMinutes
         };
     }
 
@@ -515,15 +534,37 @@ public class AuthService : IAuthService
                 MessageCodes.Msg06ResetTokenInvalidOrExpired);
         }
 
-        var matchingResetToken = await _context.PasswordResetTokens
+        var activeResetTokens = await _context.PasswordResetTokens
             .Where(prt => prt.UserId == user.UserId && !prt.IsUsed && prt.ExpiresAt > DateTime.UtcNow)
             .OrderByDescending(prt => prt.CreatedAt)
-            .FirstOrDefaultAsync(
-                prt => prt.TokenHash == inputHash || prt.OtpHash == inputHash,
-                cancellationToken);
+            .ToListAsync(cancellationToken);
+
+        var matchingResetToken = activeResetTokens
+            .FirstOrDefault(prt => prt.TokenHash == inputHash || prt.OtpHash == inputHash);
 
         if (matchingResetToken is null)
         {
+            // Chống tấn công vét cạn OTP 6 chữ số (BR-SEC-03): nếu nhập sai quá 5 lần trên mã đang hoạt động thì tự động thu hồi mã ngay lập tức
+            var latestActiveToken = activeResetTokens.FirstOrDefault();
+            if (latestActiveToken is not null)
+            {
+                var attemptKey = $"otp_fail:{user.UserId}:{latestActiveToken.ResetTokenId}:{latestActiveToken.TokenHash[..Math.Min(12, latestActiveToken.TokenHash.Length)]}";
+                var ttl = TimeSpan.FromMinutes(PasswordResetExpiryMinutes);
+                var failedOtpAttempts = _memoryCache.GetOrCreate(attemptKey, entry =>
+                {
+                    entry.AbsoluteExpirationRelativeToNow = ttl;
+                    return 0;
+                }) + 1;
+
+                _memoryCache.Set(attemptKey, failedOtpAttempts, ttl);
+
+                if (failedOtpAttempts >= MaxFailedOtpVerifyAttempts)
+                {
+                    latestActiveToken.MarkAsUsed();
+                    await _context.SaveChangesAsync(cancellationToken);
+                }
+            }
+
             throw new AppException(
                 "Mã xác thực OTP hoặc liên kết đặt lại mật khẩu không hợp lệ hoặc đã hết hạn.",
                 400,

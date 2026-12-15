@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 import { ApiError } from "../../../lib/api/apiError";
 import { HeaderTopLeft } from "../../../components/layout/WmmsAppShell";
 import { useWmms } from "../../auth/hooks/WmmsContext";
@@ -39,6 +40,7 @@ const SUPPLY_BADGE_CLASS: Record<string, string> = {
 
 export default function InventoryReconciliationPage() {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const [searchParams] = useSearchParams();
   const { currentSpaceKey, setCurrentSpaceKey } = useWmms();
   const { currentUser } = useSession();
@@ -191,13 +193,15 @@ export default function InventoryReconciliationPage() {
     loadOrderSpaceData(activeSpaceKey);
   }, [activeSpaceKey]);
 
+  // Đồng bộ real-time qua SignalR khi có thay đổi BOM, Nhập/Xuất kho, Phế phẩm hoặc Khóa phân bổ vật tư
   useWmmsRealtime(
-    ["BOM_", "PR_", "GRN_", "GOODS_ISSUED_", "READY_FOR_GOODS_ISSUE", "SCRAP_", "ORDER_"],
-    () => {
-      if (activeSpaceKey) {
-        void loadOrderSpaceData(activeSpaceKey);
-      }
+    ["BOM", "INVENTORY", "PR_", "PO_", "GRN", "GOODS_ISSUED", "READY_FOR_GOODS_ISSUE", "SCRAP_", "ORDER_"],
+    (ev) => {
+      if (ev.spaceKey && activeSpaceKey && ev.spaceKey !== activeSpaceKey) return;
+      void loadOrderSpaceData(activeSpaceKey);
+      void queryClient.invalidateQueries({ queryKey: ["order-space"] });
     },
+    Boolean(activeSpaceKey),
   );
 
   // Thực thi Khóa phân bổ mềm (Soft-Allocation) & Gom PR ngày cho Space này

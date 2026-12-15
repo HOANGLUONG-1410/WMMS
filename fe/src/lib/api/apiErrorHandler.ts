@@ -6,13 +6,27 @@ import { setAccessToken } from "../../features/auth/store/tokenStore";
 
 type ErrorAction = (error: ApiError) => void;
 
+const isTechnicalErrorCode = (val?: string | null): boolean => {
+  if (!val) return true;
+  const trimmed = val.trim();
+  return /^[A-Z0-9_-]+$/.test(trimmed);
+};
+
+const pickReadableError = (e: ApiError): string => {
+  const firstErr = e.errors?.[0];
+  if (firstErr && !isTechnicalErrorCode(firstErr)) {
+    return firstErr;
+  }
+  return e.message || "Đã xảy ra lỗi không xác định.";
+};
+
 const handlers: Partial<Record<number, ErrorAction>> = {
   [HttpStatus.NETWORK_ERROR]: (e) =>
     toast.error("Lỗi mạng", { description: e.message, id: "network" }),
 
   [HttpStatus.BAD_REQUEST]: (e) =>
     toast.error("Lỗi dữ liệu không hợp lệ", {
-      description: e.errors[0] || e.message,
+      description: pickReadableError(e),
       id: "400",
     }),
 
@@ -43,13 +57,13 @@ const handlers: Partial<Record<number, ErrorAction>> = {
 
   [HttpStatus.CONFLICT]: (e) =>
     toast.error("Xung đột dữ liệu", {
-      description: e.errors[0] || e.message,
+      description: pickReadableError(e),
       id: "409",
     }),
 
   [HttpStatus.UNPROCESSABLE]: (e) =>
     toast.error("Dữ liệu không thể xử lý", {
-      description: e.errors[0] || e.message,
+      description: pickReadableError(e),
       id: "422",
     }),
 

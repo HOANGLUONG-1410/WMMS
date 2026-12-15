@@ -107,7 +107,7 @@ public static class WmmsStatusLabelHelper
     {
         "LOCKED" => "Chờ xuất kho vật tư",
         "IN_PROGRESS" => "Đang gia công",
-        "QC_PENDING" => "Chờ kiểm tra KCS",
+        "QC_PENDING" => "Chờ kiểm tra SP",
         "HOLD_POINT_BLOCKED" => "Tạm dừng tại chốt kiểm soát",
         "DONE" => "Hoàn thành",
         _ => string.IsNullOrWhiteSpace(code) ? "Đang xử lý" : code
@@ -127,8 +127,8 @@ public static class WmmsStatusLabelHelper
     {
         "WAITING" => "Chờ thực hiện",
         "IN_PROGRESS" => "Đang gia công",
-        "QC_PENDING" => "Chờ kiểm tra KCS",
-        "PASSED" => "Đã đạt KCS",
+        "QC_PENDING" => "Chờ kiểm tra SP",
+        "PASSED" => "Đã đạt kiểm tra SP",
         "BLOCKED" => "Đang tạm dừng",
         _ => string.IsNullOrWhiteSpace(code) ? "Chờ thực hiện" : code
     };

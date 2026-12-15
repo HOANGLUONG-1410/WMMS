@@ -265,10 +265,13 @@ public class ProductionOrderService : IProductionOrderService
         int? holdPointSeq = null;
 
         // [SC-19 CORE & BR-008]: Bước 6 - Xác định trạng thái kích hoạt của các lô vừa phát hành
+        // Lưu ý: Thủ kho xuất kho theo định mức Net (IssuedQty) và giữ lại phần quỹ hao hụt BOM (ReservedQty),
+        // nên điều kiện đã xuất đủ là AllocationStatus == ISSUED_TO_SHOP, IssuedNowQty >= tổng phát hành và (IssuedQty + ReservedQty >= RequiredQty).
         bool isIssuedToShop = activeAllocations.Any() &&
+                              issuedNowQty >= splits.Sum() &&
                               activeAllocations.All(a =>
                                   a.AllocationStatus == AllocationStatusEnum.ISSUED_TO_SHOP &&
-                                  a.IssuedQty >= a.RequiredQty);
+                                  a.IssuedQty + a.ReservedQty + 0.0001m >= a.RequiredQty);
 
         bool isOverdriver;
         bool goodsIssuedUnlocked;
@@ -419,20 +422,6 @@ public class ProductionOrderService : IProductionOrderService
                             currentUserId,
                             cancellationToken);
                     }
-
-                    foreach (var activeBatch in createdBatches.Where(b => b.BatchStatus == BatchStatusEnum.IN_PROGRESS))
-                    {
-                        var firstStage = routingStages.OrderBy(r => r.StageSequence).FirstOrDefault();
-                        await _notificationHubService.NotifyQcInspectionRequiredAsync(
-                            activeBatch.BatchId,
-                            activeBatch.BatchCode,
-                            activeBatch.OrderItemId,
-                            activeBatch.CurrentStageSeq,
-                            firstStage?.StageName ?? $"Công đoạn {activeBatch.CurrentStageSeq}",
-                            activeBatch.BatchQty,
-                            currentUserId,
-                            cancellationToken);
-                    }
                 }
                 catch
                 {
@@ -479,25 +468,60 @@ public class ProductionOrderService : IProductionOrderService
     public async Task<List<ProductionBatchDto>> GetBatchesByOrderItemIdAsync(long orderItemId, CancellationToken cancellationToken = default)
     {
         var batches = await _batchRepository.GetByOrderItemIdAsync(orderItemId, cancellationToken);
-        return batches.Select(b => MapBatchToDto(b)).ToList();
+        return MapBatchesWithOriginDefects(batches);
     }
 
     public async Task<List<ProductionBatchDto>> GetBatchesByOrderIdAsync(long orderId, CancellationToken cancellationToken = default)
     {
         var batches = await _batchRepository.GetByOrderIdAsync(orderId, cancellationToken);
-        return batches.Select(b => MapBatchToDto(b)).ToList();
+        return MapBatchesWithOriginDefects(batches);
     }
 
     public async Task<List<ProductionBatchDto>> GetBatchesBySpaceKeyAsync(string spaceKey, CancellationToken cancellationToken = default)
     {
         var batches = await _batchRepository.GetBySpaceKeyAsync(spaceKey, cancellationToken);
-        return batches.Select(b => MapBatchToDto(b)).ToList();
+        return MapBatchesWithOriginDefects(batches);
     }
 
     public async Task<ProductionBatchDto?> GetBatchByIdAsync(long batchId, CancellationToken cancellationToken = default)
     {
         var batch = await _batchRepository.GetByIdAsync(batchId, cancellationToken);
-        return batch == null ? null : MapBatchToDto(batch);
+        if (batch == null) return null;
+
+        var dto = MapBatchToDto(batch);
+        if (batch.ParentBatchId.HasValue && batch.BatchType == BatchTypeEnum.REWORK_SUB_CARD)
+        {
+            var parentInspections = await _unitOfWork.QcInspections.GetByBatchIdAsync(batch.ParentBatchId.Value, cancellationToken);
+            var originDefects = parentInspections
+                .OrderByDescending(i => i.InspectedAt)
+                .SelectMany(i => i.DefectLogs
+                    .Where(dl => dl.SpawnedSubBatchId == batch.BatchId)
+                    .Select(dl => MapDefectLogToDto(dl, i.InspectedAt)))
+                .ToList();
+            if (originDefects.Count > 0)
+            {
+                dto.OriginDefectDetails = originDefects;
+                dto.OriginDefectDescription = BuildDefectSummaryText(originDefects);
+            }
+        }
+        else if (batch.BatchType == BatchTypeEnum.REPLENISH_LOT)
+        {
+            var siblingBatches = await _batchRepository.GetByOrderItemIdAsync(batch.OrderItemId, cancellationToken);
+            var scrapDefects = siblingBatches
+                .SelectMany(sb => sb.BatchRoutingSteps)
+                .SelectMany(st => st.QcInspections.OrderByDescending(q => q.InspectedAt)
+                    .SelectMany(q => (q.DefectLogs ?? new List<DefectLog>())
+                        .Where(dl => dl.Disposition == DefectDispositionEnum.SCRAP_REPLENISH)
+                        .Select(dl => MapDefectLogToDto(dl, q.InspectedAt))))
+                .OrderByDescending(d => d.InspectedAt)
+                .ToList();
+            if (scrapDefects.Count > 0)
+            {
+                dto.OriginDefectDetails = scrapDefects;
+                dto.OriginDefectDescription = BuildDefectSummaryText(scrapDefects);
+            }
+        }
+        return dto;
     }
 
     public List<StandardWorkstationDto> GetStandardWorkstations()
@@ -547,10 +571,10 @@ public class ProductionOrderService : IProductionOrderService
             new()
             {
                 WorkstationCode = "WC-06-PACK",
-                WorkstationName = "Trạm KCS xuất xưởng & Đóng thùng Carton (KCS & Packing)",
+                WorkstationName = "Trạm Kiểm tra SP xuất xưởng & Đóng thùng Carton (QC & Packing)",
                 DefaultStageSequence = 7,
                 StandardCapacityPerHour = 150,
-                Description = "Kiểm tra chất lượng xuất xưởng toàn bộ sản phẩm, dán nhãn tem kiểm định KCS, bọc xốp màng PE và đóng thùng carton 5 lớp."
+                Description = "Kiểm tra chất lượng xuất xưởng toàn bộ sản phẩm, dán nhãn tem Kiểm tra SP, bọc xốp màng PE và đóng thùng carton 5 lớp."
             }
         };
     }
@@ -742,32 +766,12 @@ public class ProductionOrderService : IProductionOrderService
                 EntityId = batch.BatchCode,
                 BeforeState = $"Stage_{currentSeq}",
                 AfterState = targetSeq <= maxSeq ? $"Stage_{targetSeq}" : "DONE",
-                Reason = request.Notes ?? $"Chuyển bước lô sản xuất {batch.BatchCode} từ công đoạn {currentSeq} sang {(targetSeq <= maxSeq ? $"công đoạn {targetSeq}" : "Hoàn tất sản xuất")} sau khi hoàn tất kiểm định KCS.",
+                Reason = request.Notes ?? $"Chuyển bước lô sản xuất {batch.BatchCode} từ công đoạn {currentSeq} sang {(targetSeq <= maxSeq ? $"công đoạn {targetSeq}" : "Hoàn tất sản xuất")} sau khi hoàn tất Kiểm tra SP.",
                 CreatedAt = DateTime.UtcNow
             });
 
             await _unitOfWork.SaveChangesAsync(cancellationToken);
             await _unitOfWork.CommitTransactionAsync();
-
-            if (_notificationHubService != null && nextStep != null)
-            {
-                try
-                {
-                    await _notificationHubService.NotifyQcInspectionRequiredAsync(
-                        batch.BatchId,
-                        batch.BatchCode,
-                        batch.OrderItemId,
-                        nextStep.StageSequence,
-                        nextStep.StageName,
-                        batch.BatchQty,
-                        currentUserId,
-                        cancellationToken);
-                }
-                catch
-                {
-                    // Bỏ qua lỗi phụ khi phát thông báo sau khi đã commit giao dịch
-                }
-            }
 
             return MapBatchToDto(batch);
         }
@@ -812,6 +816,139 @@ public class ProductionOrderService : IProductionOrderService
     /// <param name="currentUserId">ID nhân viên kiểm định KCS (QcInspector).</param>
     /// <param name="cancellationToken">Token hủy tác vụ bất đồng bộ.</param>
     /// <returns>DTO kết quả kiểm định KCS, cờ <c>IsBranched</c> và thông tin thẻ phụ nếu có.</returns>
+    /// <summary>
+    /// Tổ trưởng (LEADER) lập đơn xác nhận hoàn thiện sản phẩm tại công đoạn hiện tại,
+    /// chuyển công đoạn sang trạng thái <c>QC_PENDING</c> và đẩy chuông thông báo cho bộ phận QC kiểm tra chất lượng.
+    /// </summary>
+    public async Task<RequestStageQcInspectionResultDto> RequestStageQcInspectionAsync(
+        long batchId,
+        RequestStageQcInspectionDto request,
+        long currentUserId,
+        CancellationToken cancellationToken = default)
+    {
+        var batch = await _batchRepository.GetByIdAsync(batchId, cancellationToken);
+        if (batch == null)
+        {
+            throw new NotFoundException("Không tìm thấy lô sản xuất được yêu cầu.");
+        }
+
+        if (batch.BatchStatus == BatchStatusEnum.DONE)
+        {
+            throw new DomainException("Lô sản xuất đã hoàn tất toàn bộ công đoạn.", "BATCH_DONE");
+        }
+
+        if (batch.BatchStatus == BatchStatusEnum.LOCKED)
+        {
+            throw new DomainException(
+                "Lô sản xuất đang tạm khóa chờ Thủ kho xác nhận xuất kho nguyên vật liệu, chưa thể xác nhận hoàn thiện công đoạn.",
+                "BATCH_LOCKED_MATERIAL_REQUIRED");
+        }
+
+        if (batch.BatchStatus == BatchStatusEnum.HOLD_POINT_BLOCKED)
+        {
+            throw new DomainException(
+                "Lô sản xuất đang bị khóa chờ xuất kho bổ sung vật tư, chưa thể gửi yêu cầu kiểm định QC.",
+                "HOLD_POINT_BLOCKED");
+        }
+
+        var step = batch.BatchRoutingSteps.FirstOrDefault(s => s.BatchStepId == request.BatchStepId);
+        if (step == null)
+        {
+            throw new NotFoundException("Không tìm thấy công đoạn thực thi được yêu cầu.");
+        }
+
+        if (step.StageSequence != batch.CurrentStageSeq)
+        {
+            throw new DomainException(
+                $"Chỉ được phép xác nhận hoàn thiện cho công đoạn hiện tại (Công đoạn {batch.CurrentStageSeq}).",
+                "INVALID_STAGE_FOR_QC_REQUEST");
+        }
+
+        if (step.StepStatus == StepStatusEnum.PASSED)
+        {
+            throw new DomainException(
+                $"Công đoạn {step.StageSequence} ({step.StageName}) đã được QC nghiệm thu đạt chuẩn trước đó.",
+                "STEP_ALREADY_PASSED");
+        }
+
+        if (step.StepStatus == StepStatusEnum.QC_PENDING)
+        {
+            throw new DomainException(
+                $"Công đoạn {step.StageSequence} ({step.StageName}) đã được gửi đơn xác nhận hoàn thiện và đang chờ bộ phận QC kiểm tra.",
+                "QC_ALREADY_REQUESTED");
+        }
+
+        var now = DateTime.UtcNow;
+        var cleanNote = string.IsNullOrWhiteSpace(request.Notes) ? null : request.Notes.Trim();
+
+        await _unitOfWork.BeginTransactionAsync();
+        try
+        {
+            step.StepStatus = StepStatusEnum.QC_PENDING;
+            step.CompletedAt = now;
+            batch.BatchStatus = BatchStatusEnum.QC_PENDING;
+            batch.UpdatedAt = now;
+
+            await _batchRepository.UpdateStepAsync(step);
+            await _batchRepository.UpdateAsync(batch);
+
+            await _bomRepository.AddAuditLogAsync(new AuditLog
+            {
+                UserId = currentUserId,
+                ActionType = "STAGE_COMPLETION_CONFIRMED_FOR_QC",
+                EntityName = "ProductionBatch",
+                EntityId = batch.BatchCode,
+                BeforeState = $"Stage_{step.StageSequence}_IN_PROGRESS",
+                AfterState = $"Stage_{step.StageSequence}_QC_PENDING",
+                Reason = $"Tổ trưởng xác nhận hoàn thiện {batch.BatchQty} SP lô {batch.BatchCode} tại công đoạn {step.StageSequence} ({step.StageName}) và gửi yêu cầu QC kiểm tra.{(cleanNote != null ? $" Ghi chú: {cleanNote}" : string.Empty)}",
+                CreatedAt = now
+            });
+
+            await _unitOfWork.SaveChangesAsync(cancellationToken);
+            await _unitOfWork.CommitTransactionAsync();
+
+            if (_notificationHubService != null)
+            {
+                try
+                {
+                    await _notificationHubService.NotifyQcInspectionRequiredAsync(
+                        batch.BatchId,
+                        batch.BatchCode,
+                        batch.OrderItemId,
+                        step.StageSequence,
+                        step.StageName,
+                        batch.BatchQty,
+                        currentUserId,
+                        cleanNote,
+                        cancellationToken);
+                }
+                catch
+                {
+                    // Không làm gián đoạn kết quả lưu CSDL nếu kênh thông báo gặp sự cố
+                }
+            }
+
+            return new RequestStageQcInspectionResultDto
+            {
+                BatchId = batch.BatchId,
+                BatchCode = batch.BatchCode,
+                BatchStepId = step.BatchStepId,
+                StageSequence = step.StageSequence,
+                StageName = step.StageName,
+                CompletedQty = batch.BatchQty,
+                StepStatus = step.StepStatus.ToString(),
+                BatchStatus = batch.BatchStatus.ToString(),
+                RequestedAt = now,
+                Message = $"Đã gửi đơn xác nhận hoàn thiện {batch.BatchQty} SP tại công đoạn {step.StageSequence} ({step.StageName}) và đẩy thông báo lên chuông cho bộ phận QC kiểm tra!"
+            };
+        }
+        catch
+        {
+            await _unitOfWork.RollbackTransactionAsync();
+            throw;
+        }
+    }
+
     public async Task<QcInspectionResultDto> RecordQcInspectionAsync(
         long batchId,
         RecordQcInspectionDto request,
@@ -828,14 +965,14 @@ public class ProductionOrderService : IProductionOrderService
         // Chốt chặn 1: Thẻ đã hoàn tất sản xuất (DONE) -> Không thể ghi nhận KCS bổ sung
         if (batch.BatchStatus == BatchStatusEnum.DONE)
         {
-            throw new DomainException("Lô sản xuất đã hoàn thành, không thể ghi nhận kiểm định KCS bổ sung.", "BATCH_DONE");
+            throw new DomainException("Lô sản xuất đã hoàn thành, không thể ghi nhận Kiểm tra SP bổ sung.", "BATCH_DONE");
         }
 
         // Chốt chặn 2: Thẻ đang bị khóa chờ vật tư (LOCKED - BR-008) -> Phải xuất kho trước khi KCS
         if (batch.BatchStatus == BatchStatusEnum.LOCKED)
         {
             throw new DomainException(
-                "Lô sản xuất đang ở trạng thái tạm khóa chờ xuất kho. Thủ kho cần xác nhận xuất kho cấp phát vật tư trước khi KCS kiểm định.",
+                "Lô sản xuất đang ở trạng thái tạm khóa chờ xuất kho. Thủ kho cần xác nhận xuất kho cấp phát vật tư trước khi thực hiện Kiểm tra SP.",
                 "BATCH_LOCKED_MATERIAL_REQUIRED");
         }
 
@@ -850,7 +987,7 @@ public class ProductionOrderService : IProductionOrderService
         if (step.StageSequence != batch.CurrentStageSeq)
         {
             throw new DomainException(
-                $"Không thể kiểm định KCS cho công đoạn {step.StageSequence} ({step.StageName}) vì lô sản xuất hiện đang ở công đoạn {batch.CurrentStageSeq}.",
+                $"Không thể Kiểm tra SP cho công đoạn {step.StageSequence} ({step.StageName}) vì lô sản xuất hiện đang ở công đoạn {batch.CurrentStageSeq}.",
                 "INVALID_QC_STAGE");
         }
 
@@ -859,6 +996,13 @@ public class ProductionOrderService : IProductionOrderService
             throw new DomainException(
                 $"Công đoạn {step.StageSequence} ({step.StageName}) đã được nghiệm thu đạt chuẩn, không thể nghiệm thu lại.",
                 "QC_STEP_ALREADY_PASSED");
+        }
+
+        if (step.StepStatus != StepStatusEnum.QC_PENDING)
+        {
+            throw new DomainException(
+                $"Công đoạn {step.StageSequence} ({step.StageName}) chưa được Tổ trưởng lập đơn xác nhận hoàn thiện sản phẩm. Vui lòng đợi Tổ trưởng xác nhận hoàn thiện trước khi QC kiểm tra.",
+                "LEADER_COMPLETION_REQUIRED_BEFORE_QC");
         }
 
         // Chốt chặn 4: Quy tắc kiểm định 100% (BR-008) - Phải kiểm tra đúng bằng số lượng hiện có của thẻ lô
@@ -877,6 +1021,8 @@ public class ProductionOrderService : IProductionOrderService
                 "QC_SUM_MISMATCH");
         }
 
+        var inspectedAtUtc = DateTime.UtcNow;
+
         await _unitOfWork.BeginTransactionAsync();
         try
         {
@@ -890,18 +1036,22 @@ public class ProductionOrderService : IProductionOrderService
                 ResultStatus = request.FailQty == 0
                     ? QcResultStatusEnum.FULL_PASS_100
                     : (request.PassQty > 0 ? QcResultStatusEnum.BRANCHED_PARTIAL : QcResultStatusEnum.FULL_REJECT),
-                InspectedAt = DateTime.UtcNow
+                InspectedAt = inspectedAtUtc
             };
 
             await _unitOfWork.QcInspections.AddInspectionAsync(inspection, cancellationToken);
 
             if (request.FailQty == 0)
             {
-                // Trường hợp 100% đạt chuẩn
+                // Trường hợp 100% đạt chuẩn -> giữ nguyên Ngày hoàn thành công đoạn của Tổ trưởng (nếu có), ghi nhận riêng Ngày kiểm tra QC
                 step.PassedQty = request.PassQty;
                 step.DefectQty = 0;
                 step.StepStatus = StepStatusEnum.PASSED;
+                step.CompletedAt ??= inspectedAtUtc;
+                batch.BatchStatus = BatchStatusEnum.IN_PROGRESS;
+                batch.UpdatedAt = inspectedAtUtc;
                 await _batchRepository.UpdateStepAsync(step);
+                await _batchRepository.UpdateAsync(batch);
 
                 await _bomRepository.AddAuditLogAsync(new AuditLog
                 {
@@ -909,10 +1059,10 @@ public class ProductionOrderService : IProductionOrderService
                     ActionType = AuditActionConstants.QcInspectionRecorded,
                     EntityName = "QcInspection",
                     EntityId = batch.BatchCode,
-                    BeforeState = $"Stage_{step.StageSequence}_IN_PROGRESS",
+                    BeforeState = $"Stage_{step.StageSequence}_QC_PENDING",
                     AfterState = $"Stage_{step.StageSequence}_100_PASS",
                     Reason = $"Kiểm định KCS đạt chuẩn toàn bộ ({request.PassQty}/{request.InspectedQty} sản phẩm) tại công đoạn {step.StageName} cho lô {batch.BatchCode}.",
-                    CreatedAt = DateTime.UtcNow
+                    CreatedAt = inspectedAtUtc
                 });
 
                 await _unitOfWork.SaveChangesAsync(cancellationToken);
@@ -933,6 +1083,7 @@ public class ProductionOrderService : IProductionOrderService
                             null,
                             false,
                             currentUserId,
+                            null,
                             cancellationToken);
 
                         int maxStageSeq = steps.Max(s => s.StageSequence);
@@ -962,7 +1113,7 @@ public class ProductionOrderService : IProductionOrderService
                     PassQty = request.PassQty,
                     FailQty = 0,
                     IsBranched = false,
-                    Message = $"Ghi nhận kiểm định đạt chuẩn ({request.PassQty} SP). Lô sản xuất {batch.BatchCode} đủ điều kiện chuyển sang công đoạn tiếp theo."
+                    Message = $"Ghi nhận kiểm định đạt chuẩn ({request.PassQty} SP) và đã cập nhật ngày kiểm tra. Lô sản xuất {batch.BatchCode} đủ điều kiện chuyển sang công đoạn tiếp theo."
                 };
             }
             else
@@ -972,10 +1123,12 @@ public class ProductionOrderService : IProductionOrderService
                     ? DefectDispositionEnum.SCRAP_REPLENISH
                     : DefectDispositionEnum.REWORK_SUB_CARD;
 
-                // 1. Cập nhật Thẻ chính với số lượng đạt chuẩn (PassQty)
+                // 1. Cập nhật Thẻ chính với số lượng đạt chuẩn (PassQty), giữ nguyên Ngày hoàn thành công đoạn của Tổ trưởng (nếu đã có)
                 batch.BatchQty = request.PassQty;
                 step.PassedQty = request.PassQty;
                 step.DefectQty = request.FailQty;
+                step.CompletedAt ??= inspectedAtUtc;
+                batch.UpdatedAt = inspectedAtUtc;
 
                 if (request.PassQty == 0)
                 {
@@ -985,6 +1138,7 @@ public class ProductionOrderService : IProductionOrderService
                 }
                 else
                 {
+                    batch.BatchStatus = BatchStatusEnum.IN_PROGRESS;
                     step.StepStatus = StepStatusEnum.PASSED;
                 }
 
@@ -998,54 +1152,58 @@ public class ProductionOrderService : IProductionOrderService
                     await _batchRepository.UpdateStepAsync(downstreamStep);
                 }
 
-                // 2. Xử lý phân nhánh lỗi: REWORK_SUB_CARD vs SCRAP_REPLENISH (P0-04, KBN01)
-                ProductionBatch? subBatch = null;
-
-                if (disposition == DefectDispositionEnum.REWORK_SUB_CARD)
+                // 2. Validate danh sách dòng lỗi chi tiết trước khi khởi tạo thẻ nhánh phụ
+                var hasStructuredEntries = request.DefectEntries != null && request.DefectEntries.Count > 0;
+                if (hasStructuredEntries)
                 {
-                    // Trường hợp sửa chữa: Sinh thẻ nhánh phụ viền cam (Sub-Card) để sửa chữa tại công đoạn này
-                    string baseSubBatchCode = $"SUB-{batch.BatchCode}-R{step.StageSequence}";
-                    string subBatchCode = baseSubBatchCode;
-                    int subBatchCounter = 1;
-                    while (await _batchRepository.GetByCodeAsync(subBatchCode, cancellationToken) != null)
+                    for (int i = 0; i < request.DefectEntries!.Count; i++)
                     {
-                        subBatchCounter++;
-                        subBatchCode = $"{baseSubBatchCode}-{subBatchCounter}";
+                        var entry = request.DefectEntries[i];
+                        var entryIndex = i + 1;
+                        var trimmedName = (entry.DefectName ?? string.Empty).Trim();
+                        var trimmedMethod = (entry.HandlingMethod ?? string.Empty).Trim();
+                        var trimmedLocation = (entry.DefectLocation ?? string.Empty).Trim();
+
+                        if (string.IsNullOrWhiteSpace(trimmedName))
+                        {
+                            throw new DomainException($"Vui lòng nhập tên lỗi cho Lỗi {entryIndex:D2}.", "DEFECT_NAME_REQUIRED");
+                        }
+                        if (CountNonWhitespaceChars(trimmedName) > 400 || trimmedName.Length > 650)
+                        {
+                            throw new DomainException($"Tên lỗi của Lỗi {entryIndex:D2} không được vượt quá 400 ký tự (không tính khoảng trắng).", "DEFECT_NAME_TOO_LONG");
+                        }
+                        if (entry.DefectQty <= 0)
+                        {
+                            throw new DomainException($"Số lượng sản phẩm lỗi của Lỗi {entryIndex:D2} phải lớn hơn 0.", "DEFECT_QTY_INVALID");
+                        }
+                        if (string.IsNullOrWhiteSpace(trimmedMethod))
+                        {
+                            throw new DomainException($"Vui lòng nhập phương án xử lý cho Lỗi {entryIndex:D2}.", "DEFECT_HANDLING_REQUIRED");
+                        }
+                        if (CountNonWhitespaceChars(trimmedMethod) > 400 || trimmedMethod.Length > 650)
+                        {
+                            throw new DomainException($"Phương án xử lý của Lỗi {entryIndex:D2} không được vượt quá 400 ký tự (không tính khoảng trắng).", "DEFECT_HANDLING_TOO_LONG");
+                        }
+                        if (string.IsNullOrWhiteSpace(trimmedLocation))
+                        {
+                            throw new DomainException($"Vui lòng nhập vị trí lỗi cho Lỗi {entryIndex:D2}.", "DEFECT_LOCATION_REQUIRED");
+                        }
+                        if (CountNonWhitespaceChars(trimmedLocation) > 400 || trimmedLocation.Length > 650)
+                        {
+                            throw new DomainException($"Vị trí lỗi của Lỗi {entryIndex:D2} không được vượt quá 400 ký tự (không tính khoảng trắng).", "DEFECT_LOCATION_TOO_LONG");
+                        }
                     }
 
-                    subBatch = new ProductionBatch
+                    int sumEntryQty = request.DefectEntries.Sum(e => e.DefectQty);
+                    if (sumEntryQty != request.FailQty)
                     {
-                        BatchCode = subBatchCode,
-                        OrderItemId = batch.OrderItemId,
-                        ParentBatchId = batch.BatchId,
-                        BatchType = BatchTypeEnum.REWORK_SUB_CARD,
-                        BatchQty = request.FailQty,
-                        CurrentStageSeq = step.StageSequence,
-                        IsOverdriver = batch.IsOverdriver,
-                        HoldPointStageSeq = batch.HoldPointStageSeq,
-                        GoodsIssuedUnlocked = batch.GoodsIssuedUnlocked,
-                        BatchStatus = BatchStatusEnum.IN_PROGRESS,
-                        CreatedAt = DateTime.UtcNow
-                    };
-
-                    await _batchRepository.AddAsync(subBatch, cancellationToken);
-
-                    // Sinh các routing steps cho thẻ phụ (tại công đoạn lỗi và các công đoạn sau)
-                    var subSteps = steps.Where(s => s.StageSequence >= step.StageSequence).Select(s => new BatchRoutingStep
-                    {
-                        ProductionBatch = subBatch,
-                        StageSequence = s.StageSequence,
-                        StageName = s.StageName,
-                        IsHoldPoint = s.IsHoldPoint,
-                        TargetQty = request.FailQty,
-                        PassedQty = 0,
-                        DefectQty = 0,
-                        StepStatus = s.StageSequence == step.StageSequence ? StepStatusEnum.IN_PROGRESS : StepStatusEnum.WAITING
-                    }).ToList();
-
-                    await _batchRepository.AddStepsRangeAsync(subSteps, cancellationToken);
+                        throw new DomainException(
+                            $"Tổng số lượng các dòng lỗi chi tiết ({sumEntryQty} SP) không khớp với tổng số lượng sản phẩm lỗi ({request.FailQty} SP). Vui lòng kiểm tra lại.",
+                            "DEFECT_ENTRIES_QTY_MISMATCH");
+                    }
                 }
-                // 3. Ghi nhận DefectLog & Đảm bảo DefectCatalog tồn tại trong CSDL để tránh vi phạm khóa ngoại (Foreign Key)
+
+                // 3. Đảm bảo DefectCatalog tồn tại trong CSDL để tránh vi phạm khóa ngoại (Foreign Key)
                 string rawDefectCode = string.IsNullOrWhiteSpace(request.DefectCode)
                     ? (step.StageSequence == 1 || step.StageSequence == 2 ? DefectCodeConstants.CutErr01
                        : step.StageSequence == 3 ? DefectCodeConstants.SurfErr02
@@ -1060,9 +1218,11 @@ public class ProductionOrderService : IProductionOrderService
                 DefectCatalog? newlyCreatedCatalog = null;
                 if (catalog == null)
                 {
-                    string defName = string.IsNullOrWhiteSpace(request.DefectName)
-                        ? $"Lỗi kỹ thuật tại công đoạn {step.StageName}"
-                        : request.DefectName.Trim();
+                    string defName = hasStructuredEntries
+                        ? request.DefectEntries![0].DefectName.Trim()
+                        : (string.IsNullOrWhiteSpace(request.DefectName)
+                            ? $"Lỗi kỹ thuật tại công đoạn {step.StageName}"
+                            : request.DefectName.Trim());
                     if (defName.Length > 255) defName = defName.Substring(0, 255);
 
                     newlyCreatedCatalog = new DefectCatalog
@@ -1070,46 +1230,171 @@ public class ProductionOrderService : IProductionOrderService
                         DefectCode = rawDefectCode,
                         DefectName = defName,
                         StandardStage = step.StageName,
-                        RootCause = "Phát hiện trong quá trình kiểm định KCS tại phân xưởng",
+                        RootCause = "Phát hiện trong quá trình Kiểm tra SP tại phân xưởng",
                         RecommendedAction = "Phân loại tách lô sửa chữa (Rework) hoặc cấp bù phôi mới"
                     };
                     catalog = newlyCreatedCatalog;
                 }
 
-                var defectLog = new DefectLog
-                {
-                    QcInspection = inspection,
-                    DefectCode = catalog.DefectCode,
-                    DefectName = string.IsNullOrWhiteSpace(request.DefectName)
-                        ? catalog.DefectName
-                        : (request.DefectName.Length > 255 ? request.DefectName.Substring(0, 255) : request.DefectName.Trim()),
-                    DefectQty = request.FailQty,
-                    Disposition = disposition,
-                    SpawnedSubBatch = subBatch
-                };
+                // 4. Xử lý phân nhánh lỗi: Nếu là REWORK_SUB_CARD -> tách RIÊNG từng lô phụ theo đúng số lượng của từng đơn lỗi (VD: lỗi 8 SP và lỗi 2 SP -> tách thành 2 lô phụ 8 SP và 2 SP)
+                var spawnedSubBatches = new List<(ProductionBatch SubBatch, string DefectDisplayName)>();
+                var usedSubBatchCodes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-                if (newlyCreatedCatalog != null)
+                async Task<ProductionBatch> CreateReworkSubBatchAsync(int qty)
                 {
-                    defectLog.DefectCatalog = newlyCreatedCatalog;
+                    string baseSubBatchCode = $"SUB-{batch.BatchCode}-R{step.StageSequence}";
+                    string candidateCode = baseSubBatchCode;
+                    int counter = 1;
+                    while (usedSubBatchCodes.Contains(candidateCode)
+                           || await _batchRepository.GetByCodeAsync(candidateCode, cancellationToken) != null)
+                    {
+                        counter++;
+                        candidateCode = $"{baseSubBatchCode}-{counter}";
+                    }
+                    usedSubBatchCodes.Add(candidateCode);
+
+                    var createdSub = new ProductionBatch
+                    {
+                        BatchCode = candidateCode,
+                        OrderItemId = batch.OrderItemId,
+                        ParentBatchId = batch.BatchId,
+                        BatchType = BatchTypeEnum.REWORK_SUB_CARD,
+                        BatchQty = qty,
+                        CurrentStageSeq = step.StageSequence,
+                        IsOverdriver = batch.IsOverdriver,
+                        HoldPointStageSeq = batch.HoldPointStageSeq,
+                        GoodsIssuedUnlocked = batch.GoodsIssuedUnlocked,
+                        BatchStatus = BatchStatusEnum.IN_PROGRESS,
+                        CreatedAt = inspectedAtUtc
+                    };
+
+                    await _batchRepository.AddAsync(createdSub, cancellationToken);
+
+                    var subSteps = steps.Where(s => s.StageSequence >= step.StageSequence).Select(s => new BatchRoutingStep
+                    {
+                        ProductionBatch = createdSub,
+                        StageSequence = s.StageSequence,
+                        StageName = s.StageName,
+                        IsHoldPoint = s.IsHoldPoint,
+                        TargetQty = qty,
+                        PassedQty = 0,
+                        DefectQty = 0,
+                        StepStatus = s.StageSequence == step.StageSequence ? StepStatusEnum.IN_PROGRESS : StepStatusEnum.WAITING
+                    }).ToList();
+
+                    await _batchRepository.AddStepsRangeAsync(subSteps, cancellationToken);
+                    return createdSub;
                 }
 
-                await _unitOfWork.QcInspections.AddDefectLogsRangeAsync(new[] { defectLog }, cancellationToken);
+                var defectLogsToAdd = new List<DefectLog>();
+                int totalReworkQty = 0;
+                int totalScrappedQty = 0;
 
-                if (disposition == DefectDispositionEnum.REWORK_SUB_CARD && subBatch != null)
+                if (hasStructuredEntries)
                 {
-                    await _bomRepository.AddAuditLogAsync(new AuditLog
+                    foreach (var entry in request.DefectEntries!)
                     {
-                        UserId = currentUserId,
-                        ActionType = AuditActionConstants.ReworkSubBatchSpawned,
-                        EntityName = "ProductionBatch",
-                        EntityId = subBatch.BatchCode,
-                        BeforeState = $"MainCard_{batch.BatchCode}_Qty_{request.InspectedQty}",
-                        AfterState = $"MainCard_{request.PassQty}_SubCard_{subBatch.BatchCode}_{request.FailQty}",
-                        Reason = $"Thực hiện tách nhánh xử lý lỗi: Lô chính {batch.BatchCode} tiếp tục với {request.PassQty} sản phẩm đạt chuẩn, đồng thời tách lô phụ {subBatch.BatchCode} ({request.FailQty} sản phẩm) để sửa chữa.",
-                        CreatedAt = DateTime.UtcNow
-                    });
+                        var entryDisposition = string.IsNullOrWhiteSpace(entry.Disposition)
+                            ? disposition
+                            : (entry.Disposition.Trim().ToUpperInvariant() == "SCRAP_REPLENISH"
+                                ? DefectDispositionEnum.SCRAP_REPLENISH
+                                : DefectDispositionEnum.REWORK_SUB_CARD);
+
+                        ProductionBatch? entrySubBatch = null;
+                        if (entryDisposition == DefectDispositionEnum.REWORK_SUB_CARD)
+                        {
+                            entrySubBatch = await CreateReworkSubBatchAsync(entry.DefectQty);
+                            spawnedSubBatches.Add((entrySubBatch, entry.DefectName.Trim()));
+                            totalReworkQty += entry.DefectQty;
+                        }
+                        else
+                        {
+                            totalScrappedQty += entry.DefectQty;
+                        }
+
+                        var formattedName = FormatStructuredDefectName(
+                            entry.DefectName,
+                            entry.HandlingMethod,
+                            entry.DefectLocation);
+
+                        var dl = new DefectLog
+                        {
+                            QcInspection = inspection,
+                            DefectCode = catalog.DefectCode,
+                            DefectName = formattedName,
+                            DefectQty = entry.DefectQty,
+                            Disposition = entryDisposition,
+                            SpawnedSubBatch = entrySubBatch
+                        };
+                        if (newlyCreatedCatalog != null)
+                        {
+                            dl.DefectCatalog = newlyCreatedCatalog;
+                        }
+                        defectLogsToAdd.Add(dl);
+                    }
                 }
                 else
+                {
+                    ProductionBatch? fallbackSubBatch = null;
+                    var fallbackName = string.IsNullOrWhiteSpace(request.DefectName)
+                        ? catalog.DefectName
+                        : (request.DefectName.Length > 255 ? request.DefectName.Substring(0, 255) : request.DefectName.Trim());
+
+                    if (disposition == DefectDispositionEnum.REWORK_SUB_CARD)
+                    {
+                        fallbackSubBatch = await CreateReworkSubBatchAsync(request.FailQty);
+                        spawnedSubBatches.Add((fallbackSubBatch, fallbackName));
+                        totalReworkQty = request.FailQty;
+                    }
+                    else
+                    {
+                        totalScrappedQty = request.FailQty;
+                    }
+
+                    var defectLog = new DefectLog
+                    {
+                        QcInspection = inspection,
+                        DefectCode = catalog.DefectCode,
+                        DefectName = fallbackName,
+                        DefectQty = request.FailQty,
+                        Disposition = disposition,
+                        SpawnedSubBatch = fallbackSubBatch
+                    };
+
+                    if (newlyCreatedCatalog != null)
+                    {
+                        defectLog.DefectCatalog = newlyCreatedCatalog;
+                    }
+                    defectLogsToAdd.Add(defectLog);
+                }
+
+                await _unitOfWork.QcInspections.AddDefectLogsRangeAsync(defectLogsToAdd, cancellationToken);
+
+                var defectSummaryForNotification = BuildDefectSummaryText(
+                    defectLogsToAdd.Select(dl => MapDefectLogToDto(dl, inspection.InspectedAt)).ToList());
+
+                var primarySubBatch = spawnedSubBatches.FirstOrDefault().SubBatch;
+                var spawnedCodesJoined = string.Join(", ", spawnedSubBatches.Select(x => $"{x.SubBatch.BatchCode} ({x.SubBatch.BatchQty} SP)"));
+
+                if (spawnedSubBatches.Count > 0)
+                {
+                    foreach (var (sb, defectTitle) in spawnedSubBatches)
+                    {
+                        await _bomRepository.AddAuditLogAsync(new AuditLog
+                        {
+                            UserId = currentUserId,
+                            ActionType = AuditActionConstants.ReworkSubBatchSpawned,
+                            EntityName = "ProductionBatch",
+                            EntityId = sb.BatchCode,
+                            BeforeState = $"MainCard_{batch.BatchCode}_Qty_{request.InspectedQty}",
+                            AfterState = $"MainCard_{request.PassQty}_SubCard_{sb.BatchCode}_{sb.BatchQty}",
+                            Reason = $"Tách lô phụ sửa chữa {sb.BatchCode} ({sb.BatchQty} SP) cho lỗi \"{defectTitle}\" từ lô chính {batch.BatchCode} tại công đoạn {step.StageName}.",
+                            CreatedAt = inspectedAtUtc
+                        });
+                    }
+                }
+
+                if (totalScrappedQty > 0)
                 {
                     await _bomRepository.AddAuditLogAsync(new AuditLog
                     {
@@ -1118,9 +1403,9 @@ public class ProductionOrderService : IProductionOrderService
                         EntityName = "ProductionBatch",
                         EntityId = batch.BatchCode,
                         BeforeState = $"MainCard_{batch.BatchCode}_Qty_{request.InspectedQty}",
-                        AfterState = $"MainCard_{batch.BatchCode}_PassQty_{request.PassQty}_ScrappedQty_{request.FailQty}",
-                        Reason = $"Ghi nhận {request.FailQty} sản phẩm phế phẩm không thể sửa chữa. Lô chính {batch.BatchCode} tiếp tục với {request.PassQty} sản phẩm đạt chuẩn. Cần yêu cầu cấp bù vật tư và phát hành lô sản xuất bù.",
-                        CreatedAt = DateTime.UtcNow
+                        AfterState = $"MainCard_{batch.BatchCode}_PassQty_{request.PassQty}_ScrappedQty_{totalScrappedQty}",
+                        Reason = $"Ghi nhận {totalScrappedQty} sản phẩm phế phẩm không thể sửa chữa. Lô chính {batch.BatchCode} tiếp tục với {request.PassQty} sản phẩm đạt chuẩn. Cần yêu cầu cấp bù vật tư và phát hành lô sản xuất bù.",
+                        CreatedAt = inspectedAtUtc
                     });
                 }
 
@@ -1139,9 +1424,10 @@ public class ProductionOrderService : IProductionOrderService
                             step.StageName,
                             request.PassQty,
                             request.FailQty,
-                            subBatch?.BatchCode,
-                            disposition == DefectDispositionEnum.SCRAP_REPLENISH,
+                            spawnedSubBatches.Count > 1 ? spawnedCodesJoined : primarySubBatch?.BatchCode,
+                            totalScrappedQty > 0,
                             currentUserId,
+                            defectSummaryForNotification,
                             cancellationToken);
 
                         int maxStageSeq = steps.Max(s => s.StageSequence);
@@ -1162,22 +1448,20 @@ public class ProductionOrderService : IProductionOrderService
                     }
                 }
 
-                if (disposition == DefectDispositionEnum.SCRAP_REPLENISH)
+                string resultMessage;
+                if (spawnedSubBatches.Count > 0 && totalScrappedQty > 0)
                 {
-                    return new QcInspectionResultDto
-                    {
-                        QcId = inspection.QcId,
-                        BatchStepId = step.BatchStepId,
-                        BatchId = batch.BatchId,
-                        InspectedQty = request.InspectedQty,
-                        PassQty = request.PassQty,
-                        FailQty = request.FailQty,
-                        IsBranched = false,
-                        RequiresScrapReplenishment = true,
-                        SpawnedSubBatchId = null,
-                        SpawnedSubBatchCode = null,
-                        Message = $"Ghi nhận hủy {request.FailQty} sản phẩm phế phẩm thành công! Lô chính {batch.BatchCode} tiếp tục với {request.PassQty} SP đạt chuẩn. Cần yêu cầu cấp bù vật tư và phát hành lô sản xuất bù để bù đủ sản lượng đơn hàng."
-                    };
+                    resultMessage = $"Đã ghi nhận kiểm tra SP thành công! Lô chính {batch.BatchCode} còn {request.PassQty} SP đạt chuẩn; tách {spawnedSubBatches.Count} lô phụ sửa chữa ({spawnedCodesJoined}) và ghi nhận {totalScrappedQty} SP phế phẩm hỏng hẳn cần cấp bù.";
+                }
+                else if (totalScrappedQty > 0)
+                {
+                    resultMessage = $"Ghi nhận hủy {totalScrappedQty} sản phẩm phế phẩm thành công! Lô chính {batch.BatchCode} tiếp tục với {request.PassQty} SP đạt chuẩn. Cần yêu cầu cấp bù vật tư và phát hành lô sản xuất bù để bù đủ sản lượng đơn hàng.";
+                }
+                else
+                {
+                    resultMessage = spawnedSubBatches.Count > 1
+                        ? $"Đã tách {spawnedSubBatches.Count} lô phụ sửa chữa riêng theo từng đơn lỗi: {spawnedCodesJoined}. Lô chính {batch.BatchCode} cập nhật còn {request.PassQty} SP đạt chuẩn tại {step.StageName}."
+                        : $"Đã tách lô xử lý lỗi thành công! Lô chính {batch.BatchCode} cập nhật còn {request.PassQty} SP đạt chuẩn để tiếp tục; đã tạo lô phụ sửa chữa {primarySubBatch?.BatchCode} ({totalReworkQty} SP) tại {step.StageName}.";
                 }
 
                 return new QcInspectionResultDto
@@ -1188,11 +1472,20 @@ public class ProductionOrderService : IProductionOrderService
                     InspectedQty = request.InspectedQty,
                     PassQty = request.PassQty,
                     FailQty = request.FailQty,
-                    IsBranched = true,
-                    RequiresScrapReplenishment = false,
-                    SpawnedSubBatchId = subBatch?.BatchId,
-                    SpawnedSubBatchCode = subBatch?.BatchCode,
-                    Message = $"Đã tách lô xử lý lỗi thành công! Lô chính {batch.BatchCode} cập nhật còn {request.PassQty} SP đạt chuẩn để tiếp tục; đã tạo lô phụ sửa chữa {subBatch?.BatchCode} ({request.FailQty} SP) tại {step.StageName}."
+                    ReworkQty = totalReworkQty,
+                    ScrappedQty = totalScrappedQty,
+                    IsBranched = spawnedSubBatches.Count > 0,
+                    RequiresScrapReplenishment = totalScrappedQty > 0,
+                    SpawnedSubBatchId = primarySubBatch?.BatchId,
+                    SpawnedSubBatchCode = primarySubBatch?.BatchCode,
+                    SpawnedSubBatches = spawnedSubBatches.Select(x => new SpawnedSubBatchInfoDto
+                    {
+                        SubBatchId = x.SubBatch.BatchId,
+                        SubBatchCode = x.SubBatch.BatchCode,
+                        DefectQty = x.SubBatch.BatchQty,
+                        DefectName = x.DefectDisplayName
+                    }).ToList(),
+                    Message = resultMessage
                 };
             }
         }
@@ -1435,12 +1728,39 @@ public class ProductionOrderService : IProductionOrderService
                     ? latestRequestAudit.Reason
                     : "Phê duyệt chạy trước (Overdrive) theo vật tư hiện có trong kho.");
 
+            // Kiểm tra Thủ kho đã thực sự xuất kho đủ nguyên liệu (IssuedQty) cho producibleForBatch SP hay chưa.
+            // Chủ xưởng KHÔNG được tự ý bỏ qua bước xuất kho của Thủ kho.
+            bool hasIssuedMaterialsForUnlocked = true;
+            if (orderItem != null && orderItem.BomHeader != null && orderItem.BomHeader.BomDetails.Count > 0)
+            {
+                int otherActiveOrDoneGoodUnits = allItemBatches
+                    .Where(b => b.BatchId != batch.BatchId && b.BatchStatus != BatchStatusEnum.LOCKED)
+                    .Sum(b => b.BatchQty);
+
+                int maxIssuedUnitsForBatch = producibleForBatch;
+                foreach (var grp in orderItem.BomHeader.BomDetails.GroupBy(d => d.MaterialId))
+                {
+                    decimal perUnitNet = grp.Sum(d => d.NetQtyPerUnit);
+                    if (perUnitNet <= 0m) continue;
+                    decimal totalIssuedMat = activeAllocations
+                        .Where(a => a.MaterialId == grp.Key)
+                        .Sum(a => a.IssuedQty);
+                    decimal remainingIssuedMat = Math.Max(0m, totalIssuedMat - (otherActiveOrDoneGoodUnits * perUnitNet));
+                    int issuedUnitsByMat = (int)Math.Floor((remainingIssuedMat + 0.0001m) / perUnitNet);
+                    if (issuedUnitsByMat < maxIssuedUnitsForBatch)
+                    {
+                        maxIssuedUnitsForBatch = issuedUnitsByMat;
+                    }
+                }
+                hasIssuedMaterialsForUnlocked = maxIssuedUnitsForBatch >= producibleForBatch;
+            }
+
             ProductionBatch unlockedTargetBatch;
             int remainingLockedQty = 0;
 
             if (isPartialSplit)
             {
-                // Tách lô nhỏ đúng bằng số lượng đủ nguyên liệu (ví dụ lô khóa 50 SP nhưng kho đủ 2 SP -> tách lô 2 SP chạy ngay, giữ 48 SP khóa)
+                // Tách lô nhỏ đúng bằng số lượng đủ nguyên liệu (ví dụ lô khóa 50 SP nhưng kho đủ 2 SP -> tách lô 2 SP, giữ 48 SP khóa)
                 remainingLockedQty = batch.BatchQty - producibleForBatch;
 
                 batch.BatchQty = remainingLockedQty;
@@ -1476,8 +1796,8 @@ public class ProductionOrderService : IProductionOrderService
                     CurrentStageSeq = 1,
                     IsOverdriver = true,
                     HoldPointStageSeq = null,
-                    GoodsIssuedUnlocked = true,
-                    BatchStatus = BatchStatusEnum.IN_PROGRESS,
+                    GoodsIssuedUnlocked = hasIssuedMaterialsForUnlocked,
+                    BatchStatus = hasIssuedMaterialsForUnlocked ? BatchStatusEnum.IN_PROGRESS : BatchStatusEnum.LOCKED,
                     CreatedAt = DateTime.UtcNow
                 };
 
@@ -1492,7 +1812,7 @@ public class ProductionOrderService : IProductionOrderService
                     TargetQty = producibleForBatch,
                     PassedQty = 0,
                     DefectQty = 0,
-                    StepStatus = stg.StageSequence == 1 ? StepStatusEnum.IN_PROGRESS : StepStatusEnum.WAITING
+                    StepStatus = (stg.StageSequence == 1 && hasIssuedMaterialsForUnlocked) ? StepStatusEnum.IN_PROGRESS : StepStatusEnum.WAITING
                 }).ToList();
 
                 await _batchRepository.AddStepsRangeAsync(spawnedSteps, cancellationToken);
@@ -1502,18 +1822,21 @@ public class ProductionOrderService : IProductionOrderService
             }
             else
             {
-                // Kho đủ nguyên liệu cho toàn bộ lô -> mở khóa toàn bộ lô sang IN_PROGRESS
+                // Chỉ mở khóa sang IN_PROGRESS khi Thủ kho đã thực sự xuất kho đủ nguyên liệu; ngược lại giữ LOCKED chờ Thủ kho xuất kho
                 batch.IsOverdriver = true;
                 batch.HoldPointStageSeq = null;
-                batch.GoodsIssuedUnlocked = true;
-                batch.BatchStatus = BatchStatusEnum.IN_PROGRESS;
+                batch.GoodsIssuedUnlocked = hasIssuedMaterialsForUnlocked;
+                batch.BatchStatus = hasIssuedMaterialsForUnlocked ? BatchStatusEnum.IN_PROGRESS : BatchStatusEnum.LOCKED;
                 batch.UpdatedAt = DateTime.UtcNow;
 
-                var step1 = batch.BatchRoutingSteps.FirstOrDefault(s => s.StageSequence == 1);
-                if (step1 != null && (step1.StepStatus == StepStatusEnum.WAITING || step1.StepStatus == StepStatusEnum.BLOCKED))
+                if (hasIssuedMaterialsForUnlocked)
                 {
-                    step1.StepStatus = StepStatusEnum.IN_PROGRESS;
-                    await _batchRepository.UpdateStepAsync(step1);
+                    var step1 = batch.BatchRoutingSteps.FirstOrDefault(s => s.StageSequence == 1);
+                    if (step1 != null && (step1.StepStatus == StepStatusEnum.WAITING || step1.StepStatus == StepStatusEnum.BLOCKED))
+                    {
+                        step1.StepStatus = StepStatusEnum.IN_PROGRESS;
+                        await _batchRepository.UpdateStepAsync(step1);
+                    }
                 }
 
                 await _batchRepository.UpdateAsync(batch);
@@ -1565,16 +1888,15 @@ public class ProductionOrderService : IProductionOrderService
                         resolvedJustification,
                         cancellationToken);
 
-                    var activeStep = unlockedTargetBatch.BatchRoutingSteps.FirstOrDefault(s => s.StageSequence == unlockedTargetBatch.CurrentStageSeq);
-                    if (activeStep != null && activeStep.StepStatus != StepStatusEnum.PASSED)
+                    if (!hasIssuedMaterialsForUnlocked && orderItem != null)
                     {
-                        await _notificationHubService.NotifyQcInspectionRequiredAsync(
-                            unlockedTargetBatch.BatchId,
-                            unlockedTargetBatch.BatchCode,
-                            unlockedTargetBatch.OrderItemId,
-                            activeStep.StageSequence,
-                            activeStep.StageName,
-                            unlockedTargetBatch.BatchQty,
+                        await _notificationHubService.NotifyOverdriveGoodsIssueRequiredAsync(
+                            orderItem.OrderId,
+                            orderItem.CustomerOrder?.PoNumber ?? $"PO-{orderItem.OrderId}",
+                            orderItem.CustomerOrder?.OrderSpace?.SpaceKey,
+                            orderItem.Product?.ProductSku ?? string.Empty,
+                            producibleForBatch,
+                            true,
                             currentUserId,
                             cancellationToken);
                     }
@@ -1741,20 +2063,6 @@ public class ProductionOrderService : IProductionOrderService
                         1,
                         currentUserId,
                         cancellationToken);
-
-                    var unlockedStep = batch.BatchRoutingSteps.FirstOrDefault(s => s.StageSequence == batch.CurrentStageSeq);
-                    if (unlockedStep != null && unlockedStep.StepStatus != StepStatusEnum.PASSED)
-                    {
-                        await _notificationHubService.NotifyQcInspectionRequiredAsync(
-                            batch.BatchId,
-                            batch.BatchCode,
-                            batch.OrderItemId,
-                            unlockedStep.StageSequence,
-                            unlockedStep.StageName,
-                            batch.BatchQty,
-                            currentUserId,
-                            cancellationToken);
-                    }
                 }
                 catch
                 {
@@ -1886,7 +2194,7 @@ public class ProductionOrderService : IProductionOrderService
                 if (alloc == null) return false;
                 return alloc.RequiredQty + 0.0001m >= kvp.Value &&
                        alloc.AllocationStatus == AllocationStatusEnum.ISSUED_TO_SHOP &&
-                       alloc.IssuedQty >= alloc.RequiredQty;
+                       alloc.IssuedQty + alloc.ReservedQty + 0.0001m >= alloc.RequiredQty;
             });
         }
 
@@ -1894,7 +2202,7 @@ public class ProductionOrderService : IProductionOrderService
                               hasIssuedExtraForReplenish &&
                               activeRepAllocations.All(a =>
                                   a.AllocationStatus == AllocationStatusEnum.ISSUED_TO_SHOP &&
-                                  a.IssuedQty >= a.RequiredQty);
+                                  a.IssuedQty + a.ReservedQty + 0.0001m >= a.RequiredQty);
 
         bool isOverdriver = false;
         bool goodsIssuedUnlocked = false;
@@ -2000,20 +2308,6 @@ public class ProductionOrderService : IProductionOrderService
                         request.ReplenishQty,
                         isOverdriver,
                         cancellationToken);
-
-                    if (replenishBatch.BatchStatus == BatchStatusEnum.IN_PROGRESS)
-                    {
-                        var firstStage = routingStages.OrderBy(r => r.StageSequence).FirstOrDefault();
-                        await _notificationHubService.NotifyQcInspectionRequiredAsync(
-                            replenishBatch.BatchId,
-                            replenishBatch.BatchCode,
-                            replenishBatch.OrderItemId,
-                            replenishBatch.CurrentStageSeq,
-                            firstStage?.StageName ?? $"Công đoạn {replenishBatch.CurrentStageSeq}",
-                            replenishBatch.BatchQty,
-                            currentUserId,
-                            cancellationToken);
-                    }
                 }
                 catch
                 {
@@ -2028,6 +2322,179 @@ public class ProductionOrderService : IProductionOrderService
             await _unitOfWork.RollbackTransactionAsync();
             throw;
         }
+    }
+
+    /// <summary>Đếm số ký tự thực tế không bao gồm khoảng trắng.</summary>
+    private static int CountNonWhitespaceChars(string? text)
+    {
+        if (string.IsNullOrEmpty(text)) return 0;
+        int count = 0;
+        foreach (var ch in text)
+        {
+            if (!char.IsWhiteSpace(ch)) count++;
+        }
+        return count;
+    }
+
+    /// <summary>
+    /// Chuẩn hóa chuỗi lưu vào cột <c>defect_logs.defect_name</c> (tối đa 2000 ký tự) theo định dạng có cấu trúc
+    /// gồm Tên lỗi, Phương án xử lý và Vị trí lỗi để không bị tràn cột CSDL.
+    /// </summary>
+    private static string FormatStructuredDefectName(string defectName, string? handlingMethod, string? defectLocation)
+    {
+        var name = Regex.Replace((defectName ?? string.Empty).Trim(), @"\s+", " ");
+        var method = Regex.Replace((handlingMethod ?? string.Empty).Trim(), @"\s+", " ");
+        var location = Regex.Replace((defectLocation ?? string.Empty).Trim(), @"\s+", " ");
+
+        var parts = new List<string> { name };
+        if (!string.IsNullOrWhiteSpace(method))
+        {
+            parts.Add($"Phương án: {method}");
+        }
+        if (!string.IsNullOrWhiteSpace(location))
+        {
+            parts.Add($"Vị trí: {location}");
+        }
+
+        var combined = string.Join(" | ", parts);
+        return combined.Length > 2000 ? combined.Substring(0, 2000) : combined;
+    }
+
+    /// <summary>
+    /// Phân tách ngược chuỗi <c>defect_logs.defect_name</c> về 3 trường riêng biệt: Tên lỗi, Phương án xử lý và Vị trí lỗi.
+    /// Tương thích hoàn toàn với các bản ghi cũ chỉ lưu chuỗi mô tả tự do.
+    /// </summary>
+    private static (string DefectName, string? HandlingMethod, string? DefectLocation) ParseStructuredDefectName(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return (string.Empty, null, null);
+        }
+
+        var segments = raw.Split('|', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        if (segments.Length <= 1)
+        {
+            return (raw.Trim(), null, null);
+        }
+
+        string defectName = segments[0];
+        string? handlingMethod = null;
+        string? defectLocation = null;
+
+        for (int i = 1; i < segments.Length; i++)
+        {
+            var seg = segments[i];
+            if (seg.StartsWith("Phương án:", StringComparison.OrdinalIgnoreCase))
+            {
+                handlingMethod = seg.Substring("Phương án:".Length).Trim();
+            }
+            else if (seg.StartsWith("Vị trí:", StringComparison.OrdinalIgnoreCase))
+            {
+                defectLocation = seg.Substring("Vị trí:".Length).Trim();
+            }
+            else
+            {
+                defectName = $"{defectName} | {seg}";
+            }
+        }
+
+        return (defectName, handlingMethod, defectLocation);
+    }
+
+    /// <summary>
+    /// Chuyển đổi thực thể <see cref="DefectLog"/> sang <see cref="BatchStepDefectDetailDto"/> kèm các trường đã phân tách.
+    /// </summary>
+    private static BatchStepDefectDetailDto MapDefectLogToDto(DefectLog dl, DateTime inspectedAt)
+    {
+        var (defectName, handlingMethod, defectLocation) = ParseStructuredDefectName(dl.DefectName);
+        return new BatchStepDefectDetailDto
+        {
+            DefectLogId = dl.DefectLogId,
+            DefectCode = dl.DefectCode,
+            DefectName = defectName,
+            DefectQty = dl.DefectQty,
+            HandlingMethod = handlingMethod,
+            DefectLocation = defectLocation,
+            Disposition = dl.Disposition.ToString(),
+            SpawnedSubBatchCode = dl.SpawnedSubBatch?.BatchCode,
+            InspectedAt = inspectedAt
+        };
+    }
+
+    /// <summary>
+    /// Tổng hợp danh sách chi tiết lỗi thành chuỗi mô tả ngắn gọn để gửi chuông thông báo cho Tổ trưởng.
+    /// </summary>
+    private static string BuildDefectSummaryText(List<BatchStepDefectDetailDto> defects)
+    {
+        if (defects == null || defects.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        return string.Join("; ", defects.Select((d, idx) =>
+        {
+            var details = new List<string> { $"SL: {d.DefectQty}" };
+            if (!string.IsNullOrWhiteSpace(d.HandlingMethod)) details.Add($"Phương án: {d.HandlingMethod}");
+            if (!string.IsNullOrWhiteSpace(d.DefectLocation)) details.Add($"Vị trí: {d.DefectLocation}");
+            return $"Lỗi {idx + 1:D2} – {d.DefectName} ({string.Join(", ", details)})";
+        }));
+    }
+
+    private static List<ProductionBatchDto> MapBatchesWithOriginDefects(List<ProductionBatch> batches)
+    {
+        var originDefectsBySubBatchId = new Dictionary<long, List<BatchStepDefectDetailDto>>();
+        var scrapDefectsByOrderItemId = new Dictionary<long, List<BatchStepDefectDetailDto>>();
+
+        foreach (var b in batches)
+        {
+            foreach (var st in b.BatchRoutingSteps)
+            {
+                foreach (var qi in st.QcInspections.OrderByDescending(q => q.InspectedAt))
+                {
+                    foreach (var dl in qi.DefectLogs)
+                    {
+                        if (dl.SpawnedSubBatchId.HasValue && !string.IsNullOrWhiteSpace(dl.DefectName))
+                        {
+                            if (!originDefectsBySubBatchId.TryGetValue(dl.SpawnedSubBatchId.Value, out var list))
+                            {
+                                list = new List<BatchStepDefectDetailDto>();
+                                originDefectsBySubBatchId[dl.SpawnedSubBatchId.Value] = list;
+                            }
+                            list.Add(MapDefectLogToDto(dl, qi.InspectedAt));
+                        }
+
+                        if (dl.Disposition == DefectDispositionEnum.SCRAP_REPLENISH && !string.IsNullOrWhiteSpace(dl.DefectName))
+                        {
+                            if (!scrapDefectsByOrderItemId.TryGetValue(b.OrderItemId, out var scrapList))
+                            {
+                                scrapList = new List<BatchStepDefectDetailDto>();
+                                scrapDefectsByOrderItemId[b.OrderItemId] = scrapList;
+                            }
+                            scrapList.Add(MapDefectLogToDto(dl, qi.InspectedAt));
+                        }
+                    }
+                }
+            }
+        }
+
+        return batches.Select(b =>
+        {
+            var dto = MapBatchToDto(b);
+            if (originDefectsBySubBatchId.TryGetValue(b.BatchId, out var originDefects) && originDefects.Count > 0)
+            {
+                dto.OriginDefectDetails = originDefects;
+                dto.OriginDefectDescription = BuildDefectSummaryText(originDefects);
+            }
+            else if (b.BatchType == BatchTypeEnum.REPLENISH_LOT
+                     && scrapDefectsByOrderItemId.TryGetValue(b.OrderItemId, out var scrapDefects)
+                     && scrapDefects.Count > 0)
+            {
+                var orderedScraps = scrapDefects.OrderByDescending(x => x.InspectedAt).ToList();
+                dto.OriginDefectDetails = orderedScraps;
+                dto.OriginDefectDescription = BuildDefectSummaryText(orderedScraps);
+            }
+            return dto;
+        }).ToList();
     }
 
     private static ProductionBatchDto MapBatchToDto(
@@ -2061,9 +2528,14 @@ public class ProductionOrderService : IProductionOrderService
     {
         var wsCode = InferWorkstationCode(step.StageSequence, step.StageName);
         var wsName = InferWorkstationName(step.StageSequence, step.StageName);
-        var gateCode = $"QC-GATE-0{Math.Clamp(step.StageSequence, 1, 9)}";
-        var gateName = InferQualityGateName(step.StageSequence, step.StageName, step.IsHoldPoint);
-        var criteria = InferInspectionCriteria(step.StageSequence, step.StageName, step.IsHoldPoint);
+        var inspections = step.QcInspections?
+            .OrderByDescending(q => q.InspectedAt)
+            .ToList() ?? new List<QcInspection>();
+        var latestInspectedAt = inspections.FirstOrDefault()?.InspectedAt;
+
+        var defectDetails = inspections
+            .SelectMany(q => (q.DefectLogs ?? new List<DefectLog>()).Select(dl => MapDefectLogToDto(dl, q.InspectedAt)))
+            .ToList();
 
         return new BatchRoutingStepDto
         {
@@ -2073,15 +2545,14 @@ public class ProductionOrderService : IProductionOrderService
             StageName = step.StageName,
             WorkstationCode = wsCode,
             WorkstationName = wsName,
-            QualityGateCode = gateCode,
-            QualityGateName = gateName,
-            InspectionCriteria = criteria,
             IsHoldPoint = step.IsHoldPoint,
             TargetQty = step.TargetQty,
             PassedQty = step.PassedQty,
             DefectQty = step.DefectQty,
             StepStatus = step.StepStatus.ToString(),
-            CompletedAt = step.CompletedAt
+            CompletedAt = step.CompletedAt,
+            InspectedAt = latestInspectedAt,
+            DefectDetails = defectDetails
         };
     }
 
@@ -2173,6 +2644,13 @@ public class ProductionOrderService : IProductionOrderService
             throw new DomainException($"Công đoạn {step.StageSequence} ({step.StageName}) đã nghiệm thu đạt chuẩn, không thể nghiệm thu lại.", "STEP_ALREADY_PASSED");
         }
 
+        if (step.StepStatus != StepStatusEnum.QC_PENDING)
+        {
+            throw new DomainException(
+                $"Công đoạn {step.StageSequence} ({step.StageName}) của lô phụ chưa được Tổ trưởng xác nhận hoàn thiện sửa chữa. Vui lòng đợi Tổ trưởng gửi đơn xác nhận hoàn thiện trước khi QC kiểm tra.",
+                "LEADER_COMPLETION_REQUIRED_BEFORE_QC");
+        }
+
         if (step.StageSequence != subBatch.CurrentStageSeq)
         {
             throw new DomainException(
@@ -2194,6 +2672,9 @@ public class ProductionOrderService : IProductionOrderService
                 "QC_SUM_MISMATCH");
         }
 
+        var inspectedAtUtc = DateTime.UtcNow;
+        string? secondaryDefectName = null;
+
         await _unitOfWork.BeginTransactionAsync();
         try
         {
@@ -2207,7 +2688,7 @@ public class ProductionOrderService : IProductionOrderService
                 ResultStatus = request.FailQty == 0
                     ? QcResultStatusEnum.FULL_PASS_100
                     : (request.PassQty > 0 ? QcResultStatusEnum.BRANCHED_PARTIAL : QcResultStatusEnum.FULL_REJECT),
-                InspectedAt = DateTime.UtcNow
+                InspectedAt = inspectedAtUtc
             };
 
             await _unitOfWork.QcInspections.AddInspectionAsync(inspection, cancellationToken);
@@ -2215,6 +2696,7 @@ public class ProductionOrderService : IProductionOrderService
             step.PassedQty = request.PassQty;
             step.DefectQty = request.FailQty;
             step.StepStatus = request.PassQty > 0 ? StepStatusEnum.PASSED : StepStatusEnum.BLOCKED;
+            step.CompletedAt ??= inspectedAtUtc;
             await _batchRepository.UpdateStepAsync(step);
 
             if (request.FailQty > 0)
@@ -2234,13 +2716,12 @@ public class ProductionOrderService : IProductionOrderService
                     request.FailQty,
                     request.Notes,
                     cancellationToken);
+                secondaryDefectName = secondaryDefect.DefectName;
                 await _unitOfWork.QcInspections.AddDefectLogsRangeAsync(new[] { secondaryDefect }, cancellationToken);
             }
 
-            if (subBatch.BatchQty == 0)
-            {
-                subBatch.BatchStatus = BatchStatusEnum.DONE;
-            }
+            subBatch.BatchStatus = subBatch.BatchQty == 0 ? BatchStatusEnum.DONE : BatchStatusEnum.IN_PROGRESS;
+            subBatch.UpdatedAt = inspectedAtUtc;
             await _batchRepository.UpdateAsync(subBatch);
 
             await _bomRepository.AddAuditLogAsync(new AuditLog
@@ -2273,6 +2754,7 @@ public class ProductionOrderService : IProductionOrderService
                         null,
                         request.FailQty > 0,
                         currentUserId,
+                        secondaryDefectName,
                         cancellationToken);
 
                     int maxSubStageSeq = steps.Max(s => s.StageSequence);
@@ -2623,26 +3105,6 @@ public class ProductionOrderService : IProductionOrderService
             await _unitOfWork.SaveChangesAsync(cancellationToken);
             await _unitOfWork.CommitTransactionAsync();
 
-            if (_notificationHubService != null)
-            {
-                try
-                {
-                    await _notificationHubService.NotifyQcInspectionRequiredAsync(
-                        subBatch.BatchId,
-                        subBatch.BatchCode,
-                        subBatch.OrderItemId,
-                        nextStep.StageSequence,
-                        nextStep.StageName,
-                        subBatch.BatchQty,
-                        currentUserId,
-                        cancellationToken);
-                }
-                catch
-                {
-                    // Bỏ qua lỗi phụ khi phát thông báo
-                }
-            }
-
             return new ContinueSubBatchResultDto
             {
                 SubBatchId = subBatch.BatchId,
@@ -2790,34 +3252,6 @@ public class ProductionOrderService : IProductionOrderService
         return Math.Clamp(maxProducible, 0, targetBatch.BatchQty);
     }
 
-    private static string InferQualityGateName(int seq, string stageName, bool isHoldPoint)
-    {
-        var lower = (stageName ?? string.Empty).ToLowerInvariant();
-        if (lower.Contains("carton") || lower.Contains("xuất xưởng") || lower.Contains("đóng gói"))
-            return "Cổng kiểm định đóng gói thành phẩm";
-        if (lower.Contains("lắp ráp") || lower.Contains("kết cấu"))
-            return "Cổng kiểm định lắp ráp kết cấu";
-        return "Tự kiểm tra chất lượng tại công đoạn";
-    }
-
-    private static string InferInspectionCriteria(int seq, string stageName, bool isHoldPoint)
-    {
-        var lower = (stageName ?? string.Empty).ToLowerInvariant();
-        if (lower.Contains("pha phôi") || lower.Contains("cắt"))
-            return "Độ ẩm gỗ tự nhiên < 12%, kích thước phôi sai lệch không quá ±1.0mm.";
-        if (lower.Contains("bào") || lower.Contains("nhám"))
-            return "Bề mặt phẳng đều, không vết lẹm dao bào, độ nhám Ra <= 3.2µm.";
-        if (lower.Contains("khoan") || lower.Contains("mộng"))
-            return "Mộng âm dương khít chặt (khe hở <= 0.2mm), tim lỗ cam chốt chuẩn theo bản vẽ CAD.";
-        if (lower.Contains("lắp ráp") || lower.Contains("kết cấu"))
-            return "Độ vuông góc chéo sai lệch <= 1.0mm, keo ghép mộng ngấu đều, kết cấu chịu lực đạt chuẩn.";
-        if (lower.Contains("sơn") || lower.Contains("pu"))
-            return "Màng sơn phủ bóng đều màu, không da cam, không bọt khí rộp.";
-        if (lower.Contains("carton") || lower.Contains("xuất xưởng"))
-            return "Kiểm tra ngoại quan toàn bộ sản phẩm không trầy xước, dán tem phụ kiện và barcode đạt chuẩn.";
-        return "Kiểm tra chất lượng bán thành phẩm theo tiêu chuẩn kỹ thuật xưởng mộc.";
-    }
-
     private static List<RoutingStage> GetStandardWoodworkingStages()
     {
         return new List<RoutingStage>
@@ -2828,7 +3262,7 @@ public class ProductionOrderService : IProductionOrderService
             new() { StageSequence = 4, StageName = "4. Khoan lỗ chốt & Phay mộng âm dương", IsHoldPoint = false },
             new() { StageSequence = 5, StageName = "5. Lắp ráp kết cấu & Vào mộng dán keo ép vam", IsHoldPoint = false },
             new() { StageSequence = 6, StageName = "6. Phun sơn lót PU & Sơn phủ hoàn thiện", IsHoldPoint = false },
-            new() { StageSequence = 7, StageName = "7. Kiểm tra xuất xưởng KCS & Đóng thùng carton", IsHoldPoint = false }
+            new() { StageSequence = 7, StageName = "7. Kiểm tra SP xuất xưởng & Đóng thùng carton", IsHoldPoint = false }
         };
     }
 }
