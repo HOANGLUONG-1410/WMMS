@@ -198,11 +198,19 @@ export const dashboardApi = {
   getScrapReplenishmentPreview: async (
     orderItemId: number,
     scrappedQty?: number,
+    priorReplenishedQty?: number,
   ): Promise<ApiResponse<ScrapReplenishmentPreviewDataDto>> => {
+    const params: Record<string, number> = {};
+    if (scrappedQty && scrappedQty > 0) {
+      params.scrappedQty = scrappedQty;
+    }
+    if (priorReplenishedQty !== undefined && priorReplenishedQty >= 0) {
+      params.priorReplenishedQty = priorReplenishedQty;
+    }
     const res = await apiClient.get(
       `/mrp/order-items/${orderItemId}/scrap-replenishment-preview`,
       {
-        params: scrappedQty && scrappedQty > 0 ? { scrappedQty } : undefined,
+        params: Object.keys(params).length > 0 ? params : undefined,
       },
     );
     return res.data;

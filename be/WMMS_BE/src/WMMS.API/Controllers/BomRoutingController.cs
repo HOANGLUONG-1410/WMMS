@@ -108,11 +108,16 @@ public class BomRoutingController : ControllerBase
 
     /// <summary>
     /// UC-36 &amp; Screen 14: Lấy chi tiết quy trình công đoạn sản xuất (Dynamic Routing) của sản phẩm.
+    /// Khi truyền <paramref name="orderItemId"/>, trạng thái khóa quy trình được xác định theo đúng vòng đời BOM của dòng hàng đó.
     /// </summary>
+    /// <param name="productId">ID sản phẩm cần lấy quy trình.</param>
+    /// <param name="orderItemId">ID dòng sản phẩm trong đơn hàng hiện tại (tùy chọn).</param>
     [HttpGet("routing/{productId:long}")]
-    public async Task<ActionResult<ApiResponse<RoutingDto>>> GetProductRouting(long productId)
+    public async Task<ActionResult<ApiResponse<RoutingDto>>> GetProductRouting(
+        long productId,
+        [FromQuery] long? orderItemId = null)
     {
-        var routing = await _bomRoutingService.GetProductRoutingAsync(productId);
+        var routing = await _bomRoutingService.GetProductRoutingAsync(productId, orderItemId);
         if (routing == null)
         {
             return NotFound(ApiResponse<RoutingDto>.Fail($"Sản phẩm với ID {productId} không tồn tại."));
@@ -122,13 +127,17 @@ public class BomRoutingController : ControllerBase
 
     /// <summary>
     /// UC-37 &amp; BR-007 (Report 4 BOM01, Screen 14): Cấu hình quy trình sản xuất động (Dynamic Routing) &amp; trạm dừng kỹ thuật (Hold Points) cho sản phẩm.
-    /// Cho phép Kỹ sư Kế hoạch / Kỹ sư BOM (Planner), Chủ xưởng (Owner) và Quản trị viên (Admin) cấu hình quy trình.
+    /// Cho phép Kỹ sư Kế hoạch / Kỹ sư BOM (Planner), Chủ xưởng (Owner) và Quản trị viên (Admin) cấu hình quy trình khi BOM chưa duyệt.
     /// </summary>
+    /// <param name="productId">ID sản phẩm cần cấu hình quy trình.</param>
+    /// <param name="request">Danh sách công đoạn sản xuất theo thứ tự.</param>
+    /// <param name="orderItemId">ID dòng sản phẩm trong đơn hàng hiện tại để kiểm tra trạng thái khóa theo BOM của dòng hàng đó (tùy chọn).</param>
     [HttpPut("routing/{productId:long}")]
     [Authorize(Roles = BomWriteRoles)]
     public async Task<ActionResult<ApiResponse<RoutingDto>>> ConfigureDynamicRouting(
         long productId,
-        [FromBody] RoutingConfigDto request)
+        [FromBody] RoutingConfigDto request,
+        [FromQuery] long? orderItemId = null)
     {
         var validation = await _routingConfigValidator.ValidateAsync(request);
         if (!validation.IsValid)
@@ -137,7 +146,7 @@ public class BomRoutingController : ControllerBase
         }
 
         long currentUserId = GetCurrentUserId();
-        var result = await _bomRoutingService.SaveDynamicRoutingAsync(productId, request, currentUserId);
+        var result = await _bomRoutingService.SaveDynamicRoutingAsync(productId, request, currentUserId, orderItemId);
         return Ok(ApiResponse<RoutingDto>.Ok(result, "Cấu hình quy trình công đoạn sản xuất thành công."));
     }
 
@@ -231,8 +240,14 @@ public class BomRoutingController : ControllerBase
     }
 
     /// <summary>
-    /// SC-11 &amp; BR-011: Tải file Excel BOM lên vùng đệm Staging Grid UI, tự động kiểm tra định dạng và báo lỗi các ô/dòng không hợp lệ.
+    /// SC-11 &amp; BR-011: Tải file Excel BOM lên vùng đệm Staging Grid UI với hỗ trợ ánh xạ cột động (Dynamic Column Mapping),
+    /// tự khớp Sheet theo mã SKU sản phẩm và phát hiện vật tư lạ sẽ lưu thêm vào Master Data.
     /// </summary>
+    /// <param name="file">Tệp Excel BOM (.xlsx, .xls).</param>
+    /// <param name="orderItemId">ID dòng sản phẩm trong đơn hàng.</param>
+    /// <param name="productId">ID sản phẩm đang lập BOM.</param>
+    /// <param name="columnMappingJson">Chuỗi JSON cấu hình ánh xạ cột động (tùy chọn).</param>
+    /// <param name="targetProductSku">Mã SKU sản phẩm để tự khớp đúng Sheet trong file nhiều sản phẩm (tùy chọn).</param>
     [HttpPost("staging-preview")]
     [Authorize(Roles = BomWriteRoles)]
     [RequestSizeLimit(10 * 1024 * 1024)]
@@ -240,7 +255,9 @@ public class BomRoutingController : ControllerBase
     public async Task<ActionResult<ApiResponse<BomStagingPreviewDto>>> PreviewStaging(
         IFormFile file,
         [FromForm] long orderItemId,
-        [FromForm] long productId)
+        [FromForm] long productId,
+        [FromForm] string? columnMappingJson = null,
+        [FromForm] string? targetProductSku = null)
     {
         if (file == null || file.Length == 0)
         {
@@ -253,10 +270,32 @@ public class BomRoutingController : ControllerBase
             return BadRequest(ApiResponse<BomStagingPreviewDto>.Fail("Định dạng file không được hỗ trợ. Chỉ chấp nhận file Excel (.xlsx, .xls)."));
         }
 
+        BomExcelColumnMappingDto? columnMapping = null;
+        if (!string.IsNullOrWhiteSpace(columnMappingJson))
+        {
+            try
+            {
+                columnMapping = System.Text.Json.JsonSerializer.Deserialize<BomExcelColumnMappingDto>(
+                    columnMappingJson,
+                    new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+            }
+            catch
+            {
+                return BadRequest(ApiResponse<BomStagingPreviewDto>.Fail("Cấu hình ánh xạ cột Excel không đúng định dạng JSON hợp lệ."));
+            }
+        }
+
         using var stream = file.OpenReadStream();
         FileSignatureValidator.ValidateExcelStreamOrThrow(stream, file.FileName);
-        var preview = await _bomRoutingService.PreviewBomExcelStagingAsync(stream, file.FileName, orderItemId, productId);
-        return Ok(ApiResponse<BomStagingPreviewDto>.Ok(preview, preview.HasErrors ? "Tệp Excel có dòng dữ liệu lỗi, vui lòng kiểm tra và chỉnh sửa trên bảng tạm." : "Dữ liệu hợp lệ, sẵn sàng xác nhận định mức BOM."));
+        var preview = await _bomRoutingService.PreviewBomExcelStagingAsync(stream, file.FileName, orderItemId, productId, columnMapping, targetProductSku);
+
+        var msg = preview.HasErrors
+            ? $"Tệp Excel có {preview.ErrorRows} dòng dữ liệu lỗi, vui lòng kiểm tra hoặc điều chỉnh ánh xạ cột trên bảng tạm."
+            : preview.NewMaterialsCount > 0
+                ? $"Đã đọc {preview.TotalRows} dòng từ sheet \"{preview.SheetName}\" (gồm {preview.NewMaterialsCount} vật tư mới sẽ tự động lưu thêm vào Master Data)."
+                : $"Đã đọc {preview.TotalRows} dòng hợp lệ từ sheet \"{preview.SheetName}\", sẵn sàng xác nhận định mức BOM.";
+
+        return Ok(ApiResponse<BomStagingPreviewDto>.Ok(preview, msg));
     }
 
     /// <summary>

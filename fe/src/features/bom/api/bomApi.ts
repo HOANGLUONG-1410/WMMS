@@ -1,6 +1,7 @@
 import { apiClient } from "../../../lib/axios";
 import type {
   BomDto,
+  BomExcelColumnMappingDto,
   BomStagingPreviewDto,
   CalculateDemandRequestDto,
   CalculateDemandResponseDto,
@@ -59,32 +60,40 @@ export const bomApi = {
     return res.data;
   },
 
-  /** Lấy cấu hình quy trình động hiện tại của sản phẩm (GET /api/v1/bom/routing/{productId}) */
-  getProductRouting: async (productId: number) => {
+  /** Lấy cấu hình quy trình động hiện tại của sản phẩm (GET /api/v1/bom/routing/{productId}?orderItemId=...) */
+  getProductRouting: async (productId: number, orderItemId?: number) => {
+    const params = orderItemId && orderItemId > 0 ? { orderItemId } : undefined;
     const res = await apiClient.get<{
       success: boolean;
-      data: RoutingStageDto[] | { stages?: RoutingStageDto[] };
+      data: RoutingStageDto[] | { stages?: RoutingStageDto[]; isLockedForProduction?: boolean };
       message?: string;
-    }>(`/bom/routing/${productId}`);
+    }>(`/bom/routing/${productId}`, { params });
     const rawData = res.data?.data;
     const stages = Array.isArray(rawData)
       ? rawData
       : Array.isArray(rawData?.stages)
         ? rawData.stages
         : [];
+    const isLockedForProduction = !Array.isArray(rawData) && Boolean(rawData?.isLockedForProduction);
     return {
       ...res.data,
       data: stages,
+      isLockedForProduction,
     };
   },
 
-  /** Lưu cấu hình quy trình động cho sản phẩm (PUT /api/v1/bom/routing/{productId}) */
-  saveProductRouting: async (productId: number, stages: RoutingStageDto[]) => {
+  /** Lưu cấu hình quy trình động cho sản phẩm (PUT /api/v1/bom/routing/{productId}?orderItemId=...) */
+  saveProductRouting: async (
+    productId: number,
+    stages: RoutingStageDto[],
+    orderItemId?: number,
+  ) => {
+    const params = orderItemId && orderItemId > 0 ? { orderItemId } : undefined;
     const res = await apiClient.put<{
       success: boolean;
-      data: RoutingStageDto[] | { stages?: RoutingStageDto[] };
+      data: RoutingStageDto[] | { stages?: RoutingStageDto[]; isLockedForProduction?: boolean };
       message?: string;
-    }>(`/bom/routing/${productId}`, { stages });
+    }>(`/bom/routing/${productId}`, { stages }, { params });
     const rawData = res.data?.data;
     const savedStages = Array.isArray(rawData)
       ? rawData
@@ -133,12 +142,26 @@ export const bomApi = {
     return res.data;
   },
 
-  /** Upload file Excel BOM để kiểm tra Staging trước khi lưu (POST /api/v1/bom/staging-preview) */
-  previewBomStaging: async (file: File, orderItemId: number, productId: number) => {
+  /** Upload file Excel BOM để kiểm tra Staging trước khi lưu (POST /api/v1/bom/staging-preview) kèm ánh xạ cột động */
+  previewBomStaging: async (
+    file: File,
+    orderItemId: number,
+    productId: number,
+    options?: {
+      columnMapping?: BomExcelColumnMappingDto | null;
+      targetProductSku?: string | null;
+    },
+  ) => {
     const formData = new FormData();
     formData.append("file", file);
     formData.append("orderItemId", String(orderItemId));
     formData.append("productId", String(productId));
+    if (options?.columnMapping) {
+      formData.append("columnMappingJson", JSON.stringify(options.columnMapping));
+    }
+    if (options?.targetProductSku) {
+      formData.append("targetProductSku", options.targetProductSku);
+    }
 
     const res = await apiClient.post<{
       success: boolean;

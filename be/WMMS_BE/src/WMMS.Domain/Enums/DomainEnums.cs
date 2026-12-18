@@ -86,7 +86,8 @@ public enum InventoryTransactionTypeEnum
     INITIAL_IMPORT = 0,
     IN_RECEIPT = 1,
     OUT_ISSUE = 2,
-    ADJUST = 3
+    ADJUST = 3,
+    IN_RETURN = 4
 }
 
 public enum BatchTypeEnum

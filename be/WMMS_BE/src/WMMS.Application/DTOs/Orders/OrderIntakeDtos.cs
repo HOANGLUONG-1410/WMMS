@@ -228,6 +228,15 @@ public class OrderSpaceLineItemDto
     public string ItemStatusLabel => WmmsStatusLabelHelper.ToOrderItemAndBomLabel(ItemStatus);
     public string BomLifecycleBadge { get; set; } = string.Empty;
     public string BomLifecycleLabel => WmmsStatusLabelHelper.ToOrderItemAndBomLabel(BomLifecycleBadge);
+
+    /// <summary>Số sản phẩm tối đa kho hiện đủ nguyên vật liệu (giữ chỗ + đã xuất) để làm ngay trong phần còn lại chưa phát hành.</summary>
+    public int ProducibleNowQty { get; set; }
+
+    /// <summary>True khi kho đã giữ chỗ / xuất kho đủ 100% nguyên liệu kèm quỹ hao hụt dự phòng BOM cho toàn bộ số sản phẩm còn lại.</summary>
+    public bool HasFullGrossMaterials { get; set; }
+
+    /// <summary>True khi toàn bộ phân bổ vật tư của dòng hàng đã được Thủ kho xác nhận xuất kho xuống xưởng.</summary>
+    public bool IsMaterialIssuedToShop { get; set; }
 }
 
 /// <summary>

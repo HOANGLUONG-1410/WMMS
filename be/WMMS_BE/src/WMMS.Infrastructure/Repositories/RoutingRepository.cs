@@ -93,4 +93,22 @@ public class RoutingRepository : IRoutingRepository
                              oi.Status == OrderItemStatusEnum.DONE ||
                              oi.ProductionBatches.Any()));
     }
+
+    /// <summary>
+    /// Kiểm tra khóa quy trình sản xuất theo đúng vòng đời BOM của một dòng đơn hàng cụ thể (<paramref name="orderItemId"/>).
+    /// Chỉ khóa khi BOM của chính dòng hàng này đã được phê duyệt hoặc dòng hàng đã đi vào sản xuất.
+    /// </summary>
+    public async Task<bool> IsOrderItemRoutingLockedAsync(long orderItemId)
+    {
+        return await _context.OrderItems
+            .AsNoTracking()
+            .AnyAsync(oi => oi.OrderItemId == orderItemId &&
+                            (oi.Status == OrderItemStatusEnum.IN_PROD ||
+                             oi.Status == OrderItemStatusEnum.DONE ||
+                             oi.ProductionBatches.Any() ||
+                             (oi.BomHeader != null &&
+                              (oi.BomHeader.BomStatus == BomStatusEnum.READY_FOR_PRODUCTION ||
+                               oi.BomHeader.BomStatus == BomStatusEnum.APPROVED ||
+                               oi.BomHeader.BomStatus == BomStatusEnum.WAITING_FOR_MATERIALS))));
+    }
 }

@@ -122,10 +122,7 @@ export default function OrderSpaceDetailPage() {
   // Modal Phát hành Lệnh sản xuất Hàng loạt (Bulk Release Modal)
   const [isBulkModalOpen, setIsBulkModalOpen] = useState<boolean>(false);
   const [selectedBulkItemIds, setSelectedBulkItemIds] = useState<number[]>([]);
-  const [bulkSplitMode, setBulkSplitMode] = useState<'MERGE_SINGLE' | 'UNIFORM_SIZE'>('MERGE_SINGLE');
-  const [bulkUniformBatchSize, setBulkUniformBatchSize] = useState<number>(100);
   const [bulkAllowOverdrive, setBulkAllowOverdrive] = useState<boolean>(false);
-  const [bulkOverdriveJustification, setBulkOverdriveJustification] = useState<string>('');
   const [isBulkExecuting, setIsBulkExecuting] = useState<boolean>(false);
   const [bulkProgress, setBulkProgress] = useState<{
     current: number;
@@ -166,28 +163,56 @@ export default function OrderSpaceDetailPage() {
     }, 0);
     const remainingQty = Math.max(0, item.orderedQty - initialReleasedQty);
 
-    // Kiểm tra điều kiện BOM: phải có BOM header/ID và không ở trạng thái PENDING_BOM / NOT_CREATED
+    // Kiểm tra điều kiện BOM: phân biệt rõ Chưa có BOM / BOM Chờ duyệt (DRAFT) / Đã duyệt (Thiếu VT) / BOM Đã duyệt (Đủ 100%)
+    const bomBadgeUpper = String(item.bomLifecycleBadge || '').toUpperCase();
     const hasBom =
       Boolean(item.bomId) &&
-      item.bomLifecycleBadge !== 'PENDING_BOM' &&
-      item.bomLifecycleBadge !== 'NOT_CREATED';
+      bomBadgeUpper !== 'PENDING_BOM' &&
+      bomBadgeUpper !== 'NOT_CREATED';
 
-    const isBomApproved =
-      item.bomLifecycleBadge === 'READY_FOR_PRODUCTION' ||
-      item.bomLifecycleBadge === 'APPROVED';
+    const isBomReadyForProduction =
+      bomBadgeUpper === 'READY_FOR_PRODUCTION' ||
+      bomBadgeUpper === 'APPROVED';
+
+    const isBomWaitingMaterials =
+      bomBadgeUpper === 'WAITING_FOR_MATERIALS' ||
+      bomBadgeUpper === 'WAITING_MAT';
+
+    const isBomDraft = hasBom && !isBomReadyForProduction && !isBomWaitingMaterials;
+    const isBomApproved = isBomReadyForProduction || isBomWaitingMaterials;
+
+    const producibleNowQty =
+      hasBom && !isBomDraft && remainingQty > 0
+        ? Math.min(remainingQty, Math.max(0, Number(item.producibleNowQty ?? 0)))
+        : 0;
+
+    const hasFullGrossMaterials =
+      Boolean(item.hasFullGrossMaterials) &&
+      producibleNowQty >= remainingQty &&
+      remainingQty > 0;
+
+    const isMaterialIssuedToShop = Boolean(item.isMaterialIssuedToShop);
 
     // Đánh giá tính hợp lệ để tick chọn phát hành hàng loạt:
-    // 1. Chưa có BOM -> Chặn cứng (Disabled), nộp lên backend chắc chắn ném BOM_NOT_CONFIGURED
-    // 2. Đã phát hành đủ số lượng -> Chặn (Disabled)
+    // 1. Chưa có BOM -> Chặn cứng (Disabled)
+    // 2. BOM đang Bản nháp chưa bấm Duyệt (DRAFT) -> Chặn cứng (Disabled)
+    // 3. Đã phát hành đủ số lượng -> Chặn (Disabled)
+    // 4. Kho chưa đủ nguyên liệu để làm SP nào (0 SP) -> Chặn cứng (Disabled)
     let isEligible = true;
     let disableReason: string | null = null;
 
     if (!hasBom) {
       isEligible = false;
       disableReason = 'Chưa thiết lập định mức BOM (Chặn cứng)';
+    } else if (isBomDraft) {
+      isEligible = false;
+      disableReason = 'BOM chưa được phê duyệt — không được phát hành';
     } else if (remainingQty <= 0) {
       isEligible = false;
       disableReason = 'Đã phát hành đủ số lượng';
+    } else if (producibleNowQty <= 0) {
+      isEligible = false;
+      disableReason = 'Kho chưa đủ nguyên vật liệu cho sản phẩm nào (0 SP)';
     }
 
     return {
@@ -195,6 +220,12 @@ export default function OrderSpaceDetailPage() {
       remainingQty,
       hasBom,
       isBomApproved,
+      isBomReadyForProduction,
+      isBomWaitingMaterials,
+      isBomDraft,
+      producibleNowQty,
+      hasFullGrossMaterials,
+      isMaterialIssuedToShop,
       isEligible,
       disableReason,
       batchesCount: itemBatches.length,
@@ -350,16 +381,50 @@ export default function OrderSpaceDetailPage() {
     );
   };
 
+  // Phân tích các sản phẩm đang được tick chọn trong Modal Hàng loạt để hiển thị lựa chọn giống Ảnh 2 (Đủ 100% vs Overdrive)
+  const bulkSelectionAnalysis = useMemo(() => {
+    const selectedEntries = lineItems
+      .filter((item) => selectedBulkItemIds.includes(item.orderItemId))
+      .map((item) => ({ item, stats: getItemStats(item) }));
+
+    const fullReadyEntries = selectedEntries.filter((e) => e.stats.hasFullGrossMaterials);
+    const partialEntries = selectedEntries.filter(
+      (e) => !e.stats.hasFullGrossMaterials && e.stats.producibleNowQty > 0,
+    );
+
+    const totalFullReadyUnits = fullReadyEntries.reduce((sum, e) => sum + e.stats.remainingQty, 0);
+    const totalProducibleAllSelected = selectedEntries.reduce(
+      (sum, e) => sum + e.stats.producibleNowQty,
+      0,
+    );
+    const allFullReadyIssued =
+      fullReadyEntries.length > 0 && fullReadyEntries.every((e) => e.stats.isMaterialIssuedToShop);
+
+    return {
+      selectedEntries,
+      fullReadyEntries,
+      partialEntries,
+      totalFullReadyUnits,
+      totalProducibleAllSelected,
+      allFullReadyIssued,
+      hasFullReady: fullReadyEntries.length > 0,
+      hasPartial: partialEntries.length > 0,
+      isOnlyPartial: fullReadyEntries.length === 0 && partialEntries.length > 0,
+    };
+  }, [lineItems, selectedBulkItemIds, batches]);
+
   const handleOpenBulkModal = () => {
     if (isBulkReleaseDisabled) return;
-    // Mặc định chọn tất cả sản phẩm đủ điều kiện
-    setSelectedBulkItemIds(eligibleBulkItems.map((item) => item.orderItemId));
-    setBulkSplitMode('MERGE_SINGLE');
-    setBulkUniformBatchSize(100);
-    setBulkAllowOverdrive(false);
-    setBulkOverdriveJustification(
-      'Kích hoạt chạy trước sơ chế phôi hàng loạt cho các dòng sản phẩm trong Không gian đơn hàng.',
-    );
+    const defaultSelectedIds = eligibleBulkItems.map((item) => item.orderItemId);
+    const hasAnyFullReady = eligibleBulkItems.some((item) => getItemStats(item).hasFullGrossMaterials);
+    const hasAnyPartial = eligibleBulkItems.some((item) => {
+      const s = getItemStats(item);
+      return !s.hasFullGrossMaterials && s.producibleNowQty > 0;
+    });
+
+    setSelectedBulkItemIds(defaultSelectedIds);
+    // Nếu có ít nhất 1 SP đủ 100% vật tư -> mặc định chọn chế độ Đủ 100%; nếu toàn bộ đều thiếu 1 phần -> bật sẵn Overdrive
+    setBulkAllowOverdrive(!hasAnyFullReady && hasAnyPartial);
     setIsBulkModalOpen(true);
   };
 
@@ -368,14 +433,21 @@ export default function OrderSpaceDetailPage() {
     e.preventDefault();
     if (selectedBulkItemIds.length === 0) return;
 
-    if (bulkAllowOverdrive && !bulkOverdriveJustification.trim()) {
-      toast.error('Khi kích hoạt chế độ chạy trước Overdrive, bắt buộc phải nhập lý do giải trình.');
-      return;
-    }
+    const effectiveAllowOverdrive =
+      bulkSelectionAnalysis.isOnlyPartial ||
+      (bulkSelectionAnalysis.hasPartial && bulkAllowOverdrive);
 
-    const itemsToProcess = lineItems.filter((item) =>
-      selectedBulkItemIds.includes(item.orderItemId),
-    );
+    // Khi có 1 SP đủ + 1 SP thiếu và Quản đốc không bật Overdrive:
+    // mặc định chỉ phát hành các SP đã đủ 100% vật tư, giữ lại SP thiếu chờ bổ sung kho.
+    const itemsToProcess =
+      !effectiveAllowOverdrive && bulkSelectionAnalysis.hasFullReady
+        ? bulkSelectionAnalysis.fullReadyEntries.map((e) => e.item)
+        : lineItems.filter((item) => selectedBulkItemIds.includes(item.orderItemId));
+
+    const skippedPartialCount =
+      !effectiveAllowOverdrive && bulkSelectionAnalysis.hasFullReady
+        ? bulkSelectionAnalysis.partialEntries.length
+        : 0;
 
     setIsBulkExecuting(true);
     let successCount = 0;
@@ -392,8 +464,8 @@ export default function OrderSpaceDetailPage() {
         currentProductName: item.productName,
       });
 
-      if (!stats.hasBom) {
-        errors.push(`SP "${item.productName}": Chưa có cấu hình BOM.`);
+      if (!stats.hasBom || stats.isBomDraft) {
+        errors.push(`SP "${item.productName}": BOM chưa được phê duyệt.`);
         continue;
       }
 
@@ -401,19 +473,17 @@ export default function OrderSpaceDetailPage() {
         continue;
       }
 
-      const maxBatchSize =
-        bulkSplitMode === 'MERGE_SINGLE'
-          ? rem
-          : Math.max(1, bulkUniformBatchSize || rem);
+      const itemNeedsOverdrive = !stats.hasFullGrossMaterials;
 
       try {
         await productionApi.generateBatches({
           orderItemId: item.orderItemId,
-          maxBatchSize,
-          allowOverdrive: bulkAllowOverdrive,
-          justification: bulkAllowOverdrive
-            ? bulkOverdriveJustification.trim()
-            : `Phát hành hàng loạt theo định mức ${maxBatchSize} SP/lô.`,
+          maxBatchSize: itemNeedsOverdrive ? stats.producibleNowQty : rem,
+          allowOverdrive: itemNeedsOverdrive && effectiveAllowOverdrive,
+          justification:
+            itemNeedsOverdrive && effectiveAllowOverdrive
+              ? 'Kích hoạt chạy trước sơ chế phôi hàng loạt cho các dòng sản phẩm trong Không gian đơn hàng.'
+              : 'Phát hành lệnh sản xuất hàng loạt.',
         });
         successCount++;
       } catch (err) {
@@ -441,9 +511,16 @@ export default function OrderSpaceDetailPage() {
     ]);
 
     if (errors.length === 0) {
-      toast.success(`Đã phát hành lệnh sản xuất hàng loạt thành công cho ${successCount} sản phẩm!`);
+      if (skippedPartialCount > 0) {
+        toast.warning(
+          `Đã phát hành lệnh sản xuất cho ${successCount} sản phẩm đủ 100% vật tư. Giữ lại ${skippedPartialCount} sản phẩm đang thiếu vật tư chờ kho bổ sung.`,
+        );
+      } else {
+        toast.success(`Đã phát hành lệnh sản xuất hàng loạt thành công cho ${successCount} sản phẩm!`);
+      }
     } else {
-      toast.error(
+      // Cảnh báo màu vàng cam (không dùng màu đỏ) khi hoàn tất kèm cảnh báo thiếu vật tư
+      toast.warning(
         `Hoàn tất với cảnh báo: ${successCount} thành công, ${errors.length} thất bại. (${errors.join('; ')})`,
       );
     }
@@ -1322,17 +1399,17 @@ export default function OrderSpaceDetailPage() {
                         <th className="px-3 py-2">Trạng thái BOM</th>
                         <th className="px-3 py-2 text-right">SL Đặt</th>
                         <th className="px-3 py-2 text-right">Còn lại cần phát hành</th>
-                        <th className="px-3 py-2 text-center">Dự kiến chia lô</th>
+                        <th className="px-3 py-2 text-right">SP làm được</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
                       {lineItems.map((item) => {
                         const stats = getItemStats(item);
                         const isChecked = selectedBulkItemIds.includes(item.orderItemId);
-                        const estimatedBatchesCount =
-                          bulkSplitMode === 'MERGE_SINGLE'
-                            ? 1
-                            : Math.ceil(stats.remainingQty / (bulkUniformBatchSize || stats.remainingQty || 1));
+                        const isMissingScrapOnly =
+                          !stats.hasFullGrossMaterials &&
+                          stats.producibleNowQty >= stats.remainingQty &&
+                          stats.remainingQty > 0;
 
                         return (
                           <tr
@@ -1367,19 +1444,21 @@ export default function OrderSpaceDetailPage() {
                               )}
                             </td>
                             <td className="px-3 py-2.5 whitespace-nowrap">
-                              {stats.hasBom ? (
-                                <span
-                                  className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                                    stats.isBomApproved
-                                      ? 'bg-emerald-100 text-emerald-800'
-                                      : 'bg-amber-100 text-amber-800'
-                                  }`}
-                                >
-                                  {stats.isBomApproved ? '✓ BOM Đã duyệt' : 'BOM Chờ duyệt'}
-                                </span>
-                              ) : (
+                              {!stats.hasBom ? (
                                 <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800">
                                   ✕ Chưa có BOM
+                                </span>
+                              ) : stats.isBomReadyForProduction ? (
+                                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
+                                  ✓ BOM Đã duyệt
+                                </span>
+                              ) : stats.isBomWaitingMaterials ? (
+                                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">
+                                  ✓ Đã duyệt • Thiếu VT
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">
+                                  BOM Chờ duyệt
                                 </span>
                               )}
                             </td>
@@ -1389,14 +1468,27 @@ export default function OrderSpaceDetailPage() {
                             <td className="px-3 py-2.5 text-right font-bold text-slate-900 whitespace-nowrap">
                               {fmtNum(stats.remainingQty)} SP
                             </td>
-                            <td className="px-3 py-2.5 text-center font-bold text-blue-700 whitespace-nowrap">
-                              {!stats.isEligible ? (
-                                <span className="text-slate-400 font-normal italic">—</span>
-                              ) : bulkSplitMode === 'MERGE_SINGLE' ? (
-                                <span>1 lô ({fmtNum(stats.remainingQty)} SP)</span>
+                            <td className="px-3 py-2.5 text-right whitespace-nowrap">
+                              {!stats.hasBom || stats.isBomDraft || stats.remainingQty <= 0 ? (
+                                <span className="text-slate-400 font-medium">—</span>
+                              ) : stats.hasFullGrossMaterials ? (
+                                <div className="font-bold text-emerald-700">
+                                  {fmtNum(stats.producibleNowQty)} / {fmtNum(stats.remainingQty)} SP
+                                </div>
+                              ) : stats.producibleNowQty > 0 ? (
+                                <div>
+                                  <div className="font-bold text-amber-700">
+                                    {fmtNum(stats.producibleNowQty)} / {fmtNum(stats.remainingQty)} SP
+                                  </div>
+                                  {isMissingScrapOnly && (
+                                    <div className="text-[10px] font-semibold text-amber-600">
+                                      Thiếu hao hụt
+                                    </div>
+                                  )}
+                                </div>
                               ) : (
-                                <span>
-                                  {estimatedBatchesCount} lô (≤ {fmtNum(bulkUniformBatchSize)} SP/lô)
+                                <span className="font-bold text-rose-600">
+                                  0 / {fmtNum(stats.remainingQty)} SP
                                 </span>
                               )}
                             </td>
@@ -1408,130 +1500,71 @@ export default function OrderSpaceDetailPage() {
                 </div>
               </div>
 
-              {/* Chọn chế độ chia lô */}
-              <div className="space-y-3 p-4 bg-slate-50 border border-slate-200 rounded-xl">
-                <label className="block text-xs font-bold text-slate-700">
-                  Phương thức phân bổ kích thước lô (Batch Size Strategy):
-                </label>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <label
-                    className={`p-3.5 rounded-xl border cursor-pointer transition flex items-start gap-2.5 ${
-                      bulkSplitMode === 'MERGE_SINGLE'
-                        ? 'bg-blue-50 border-blue-400 ring-1 ring-blue-300'
-                        : 'bg-white border-slate-200 hover:border-slate-300'
-                    }`}
-                  >
-                    <input
-                      type="radio"
-                      name="bulkSplitMode"
-                      value="MERGE_SINGLE"
-                      checked={bulkSplitMode === 'MERGE_SINGLE'}
-                      onChange={() => setBulkSplitMode('MERGE_SINGLE')}
-                      className="mt-0.5 text-blue-600 focus:ring-blue-500"
-                    />
-                    <div className="text-xs">
-                      <strong className="text-slate-900 block font-bold">
-                        Gộp 1 lô duy nhất cho mỗi SP
-                      </strong>
-                      <span className="text-slate-500 mt-0.5 block leading-relaxed">
-                        Mỗi sản phẩm phát hành 1 thẻ lô bằng đúng số lượng còn lại chưa phát hành.
-                      </span>
-                    </div>
-                  </label>
-
-                  <label
-                    className={`p-3.5 rounded-xl border cursor-pointer transition flex items-start gap-2.5 ${
-                      bulkSplitMode === 'UNIFORM_SIZE'
-                        ? 'bg-blue-50 border-blue-400 ring-1 ring-blue-300'
-                        : 'bg-white border-slate-200 hover:border-slate-300'
-                    }`}
-                  >
-                    <input
-                      type="radio"
-                      name="bulkSplitMode"
-                      value="UNIFORM_SIZE"
-                      checked={bulkSplitMode === 'UNIFORM_SIZE'}
-                      onChange={() => setBulkSplitMode('UNIFORM_SIZE')}
-                      className="mt-0.5 text-blue-600 focus:ring-blue-500"
-                    />
-                    <div className="text-xs">
-                      <strong className="text-slate-900 block font-bold">
-                        Áp dụng định mức BatchSize chung
-                      </strong>
-                      <span className="text-slate-500 mt-0.5 block leading-relaxed">
-                        Tất cả sản phẩm chia thành các lô đều nhau theo công suất trạm tối đa.
-                      </span>
-                    </div>
-                  </label>
-                </div>
-
-                {bulkSplitMode === 'UNIFORM_SIZE' && (
-                  <div className="mt-3 pt-3 border-t border-slate-200 space-y-2">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <label className="text-xs font-bold text-slate-700">
-                        Kích thước tối đa mỗi lô (BatchSize đồng bộ):
-                      </label>
-                      <div className="flex flex-wrap gap-1.5">
-                        {[50, 100, 200, 250, 500].map((preset) => (
-                          <button
-                            key={preset}
-                            type="button"
-                            onClick={() => setBulkUniformBatchSize(preset)}
-                            className="px-2.5 py-1 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded text-[11px] font-semibold cursor-pointer"
-                          >
-                            {preset} SP/lô
-                          </button>
-                        ))}
+              {/* Chế độ phát hành theo tồn kho vật tư */}
+              {selectedBulkItemIds.length > 0 && (
+                <div className="space-y-2.5">
+                  {/* Khối 100% vật tư (mặc định — không cần nút chọn) */}
+                  {bulkSelectionAnalysis.hasFullReady && (
+                    <div className="p-3.5 rounded-xl border border-blue-300 bg-blue-50/70 text-xs space-y-0.5">
+                      <div className="font-bold text-slate-900">
+                        ✓ Đủ 100% vật tư của {fmtNum(bulkSelectionAnalysis.totalFullReadyUnits)} SP
+                        {bulkSelectionAnalysis.hasPartial
+                          ? ` (${bulkSelectionAnalysis.fullReadyEntries.length} sản phẩm đủ vật tư)`
+                          : ''}{' '}
+                        để sản xuất
                       </div>
+                      <p className="text-slate-600">
+                        {bulkSelectionAnalysis.hasPartial
+                          ? `Mặc định sẽ phát hành ngay ${bulkSelectionAnalysis.fullReadyEntries.length} sản phẩm đã đủ 100% nguyên liệu; giữ lại ${bulkSelectionAnalysis.partialEntries.length} sản phẩm đang thiếu vật tư chờ kho bổ sung đủ.`
+                          : bulkSelectionAnalysis.allFullReadyIssued
+                            ? 'Kho đã đủ 100% nguyên liệu và Thủ kho đã xác nhận xuất kho. Sẵn sàng phát hành và chạy ngay.'
+                            : 'Kho đã đủ 100% nguyên liệu giữ chỗ. Do Thủ kho chưa xác nhận xuất kho đưa lên xưởng, lô phát hành sẽ tạm khóa (LOCKED) chờ xuất kho.'}
+                      </p>
                     </div>
-                    <input
-                      type="number"
-                      min={1}
-                      max={10000}
-                      value={bulkUniformBatchSize}
-                      onChange={(e) => setBulkUniformBatchSize(Number(e.target.value))}
-                      className="w-full px-3 py-2 border border-slate-300 bg-white rounded-lg font-bold text-slate-900 text-sm"
-                      required
-                    />
-                  </div>
-                )}
-              </div>
+                  )}
 
-              {/* Tùy chọn Overdrive */}
-              <div className="p-4 rounded-xl border border-amber-200 bg-amber-50/60 space-y-2.5">
-                <label className="flex items-start gap-2.5 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={bulkAllowOverdrive}
-                    onChange={(e) => setBulkAllowOverdrive(e.target.checked)}
-                    className="mt-0.5 w-4 h-4 rounded border-amber-400 text-amber-600"
-                  />
-                  <div className="text-xs">
-                    <span className="font-bold text-amber-900">
-                      Kích hoạt chế độ Chạy trước (Overdrive) theo vật tư hiện có
-                    </span>
-                    <p className="text-slate-600 mt-0.5">
-                      Đối chiếu vật tư trong kho: đủ nguyên liệu bao nhiêu sản phẩm thì phát hành sản xuất trước bấy nhiêu; phần thiếu nguyên liệu sẽ không được kích hoạt cho đến khi đủ vật tư.
-                    </p>
-                  </div>
-                </label>
-
-                {bulkAllowOverdrive && (
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">
-                      Ghi chú phát hành (không bắt buộc):
-                    </label>
-                    <textarea
-                      rows={2}
-                      maxLength={500}
-                      value={bulkOverdriveJustification}
-                      onChange={(e) => setBulkOverdriveJustification(e.target.value)}
-                      className="w-full px-3 py-2 border border-amber-300 bg-white rounded-lg text-xs"
-                      placeholder="Nhập ghi chú nếu cần (tối đa 500 ký tự)..."
-                    />
-                  </div>
-                )}
-              </div>
+                  {/* Khối Chạy trước Overdrive (chỉ hiện khi có ít nhất 1 SP thiếu vật tư / thiếu hao hụt, không có ô ghi chú) */}
+                  {bulkSelectionAnalysis.hasPartial && (
+                    <div
+                      className={`p-3.5 rounded-xl border transition ${
+                        bulkAllowOverdrive || bulkSelectionAnalysis.isOnlyPartial
+                          ? 'border-amber-500 bg-amber-50/80 ring-1 ring-amber-200'
+                          : 'border-amber-200 bg-amber-50/50 hover:bg-amber-50/80'
+                      }`}
+                    >
+                      {bulkSelectionAnalysis.isOnlyPartial ? (
+                        <div className="text-xs space-y-0.5">
+                          <div className="font-bold text-amber-900">
+                            Chế độ Chạy trước (Overdrive) theo vật tư hiện có (
+                            {fmtNum(bulkSelectionAnalysis.totalProducibleAllSelected)} SP làm được)
+                          </div>
+                          <p className="text-slate-600">
+                            Đối chiếu vật tư trong kho: tự động phát hành tối đa theo cột &quot;SP làm được&quot; cho các sản phẩm đang thiếu một phần vật tư.
+                          </p>
+                        </div>
+                      ) : (
+                        <label className="flex items-start gap-2.5 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={bulkAllowOverdrive}
+                            onChange={(e) => setBulkAllowOverdrive(e.target.checked)}
+                            className="mt-0.5 w-4 h-4 rounded border-amber-400 text-amber-600"
+                          />
+                          <div className="text-xs space-y-0.5">
+                            <div className="font-bold text-amber-900">
+                              Kích hoạt chế độ Chạy trước (Overdrive) theo vật tư hiện có (
+                              {fmtNum(bulkSelectionAnalysis.totalProducibleAllSelected)} SP làm được)
+                            </div>
+                            <p className="text-slate-600">
+                              Đối chiếu vật tư trong kho: phát hành đủ cho sản phẩm đủ vật tư, đồng thời chạy trước tối đa theo cột &quot;SP làm được&quot; cho sản phẩm thiếu một phần vật tư.
+                            </p>
+                          </div>
+                        </label>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Thanh tiến trình thực thi hàng loạt */}
               {isBulkExecuting && bulkProgress && (

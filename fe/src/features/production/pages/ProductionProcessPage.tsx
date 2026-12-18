@@ -319,12 +319,9 @@ export default function ProductionProcessPage() {
     useState<boolean>(false);
   const [isSubmittingAction, setIsSubmittingAction] = useState<boolean>(false);
 
-  // Modal 1: Thiết lập Phát hành Lệnh sản xuất & Tùy chỉnh BatchSize
+  // Modal 1: Phát hành Lệnh sản xuất (gộp 1 lô duy nhất cho toàn bộ sản lượng phát hành)
   const [isGenerateModalOpen, setIsGenerateModalOpen] =
     useState<boolean>(false);
-  const [splitMode, setSplitMode] = useState<"MAX_SIZE" | "CUSTOM">("MAX_SIZE");
-  const [maxBatchSizeInput, setMaxBatchSizeInput] = useState<number>(100);
-  const [customSplitsInput, setCustomSplitsInput] = useState<number[]>([100]);
   const [allowOverdriveInput, setAllowOverdriveInput] =
     useState<boolean>(false);
   const [overdriveJustificationInput, setOverdriveJustificationInput] =
@@ -875,11 +872,13 @@ export default function ProductionProcessPage() {
       (a) => a.allocationStatus !== "RELEASED",
     );
 
-    // Đối chiếu tồn kho vật tư đã giữ chỗ/xuất kho theo định mức BOM -> tính số SP tối đa có thể sản xuất
+    // Đối chiếu tồn kho vật tư đã giữ chỗ/xuất kho theo Định mức Tịnh (perUnitNet) -> tính số SP tối đa có thể sản xuất
+    // Đồng thời kiểm tra đã đủ 100% Gross (gồm cả quỹ hao hụt BOM) hay chưa để tách riêng trạng thái "Thiếu hao hụt"
     const orderedQty = currentLineItem?.orderedQty ?? 0;
     const alreadyReleased = releaseSummary.initialMainReleasedQty;
     const remainingQty = releaseSummary.remainingUnreleasedQty;
     let rawMaxProducibleQty = Number.MAX_SAFE_INTEGER;
+    let hasFullGrossMaterials = true;
     let bottleneckMaterialName: string | null = null;
 
     if (itemBom?.bomDetails && itemBom.bomDetails.length > 0 && orderedQty > 0) {
@@ -902,7 +901,7 @@ export default function ProductionProcessPage() {
             return sum + unitGross;
           }, 0);
 
-          if (perUnitGross <= 0) continue;
+          if (perUnitNet <= 0) continue;
 
           const reqLine = mrpAnalysis.materialRequirements.find(
             (r) => r.materialId === materialId,
@@ -923,17 +922,30 @@ export default function ProductionProcessPage() {
           const totalNetRequired = perUnitNet * orderedQty;
           const totalGrossRequired = perUnitGross * orderedQty;
 
-          // Nếu vật tư đã được Thủ kho xuất đủ theo định mức Net (ISSUED_TO_SHOP) hoặc tổng giữ chỗ + đã xuất đạt >= tổng nhu cầu (dung sai làm tròn 4 chữ số thập phân) -> đủ 100% sản lượng đơn
-          let producibleForMat: number;
-          if (
-            coveredQty >= totalGrossRequired - 0.001 ||
-            (totalNetRequired > 0 &&
-              issuedForMat >= totalNetRequired - 0.001)
-          ) {
-            producibleForMat = orderedQty;
-          } else {
-            producibleForMat = Math.floor((coveredQty + 0.0005) / perUnitGross);
+          const matAllocs = activeItemAllocations.filter(
+            (a) => a.materialId === materialId,
+          );
+          const isLegacyFullNetIssued =
+            matAllocs.length > 0 &&
+            matAllocs.every((a) => a.allocationStatus === "ISSUED_TO_SHOP") &&
+            totalNetRequired > 0 &&
+            issuedForMat >= totalNetRequired - 0.001;
+
+          const hasFullGrossForMat =
+            isLegacyFullNetIssued || coveredQty >= totalGrossRequired - 0.001;
+          if (!hasFullGrossForMat) {
+            hasFullGrossMaterials = false;
+            if (!bottleneckMaterialName) {
+              bottleneckMaterialName =
+                reqLine?.materialName ||
+                details[0]?.materialName ||
+                details[0]?.materialCode ||
+                null;
+            }
           }
+
+          // Mẫu số tính số SP làm được luôn là Định mức 1 SP (perUnitNet), không chặn tại orderedQty để tính đúng cả tổng lũy kế gồm lô bù
+          const producibleForMat = Math.floor((coveredQty + 0.0005) / perUnitNet);
 
           if (producibleForMat < rawMaxProducibleQty) {
             rawMaxProducibleQty = producibleForMat;
@@ -945,23 +957,48 @@ export default function ProductionProcessPage() {
           }
         }
       } else if (activeItemAllocations.length > 0) {
-        for (const a of activeItemAllocations) {
-          if ((a.requiredQty || 0) <= 0) continue;
-          const covered = (a.reservedQty || 0) + (a.issuedQty || 0);
-          const producibleForMat =
-            a.allocationStatus === "ISSUED_TO_SHOP" ||
-            covered >= a.requiredQty - 0.001
-              ? orderedQty
-              : Math.floor((covered / a.requiredQty) * orderedQty + 0.0005);
+        for (const [materialId, details] of groupedByMat.entries()) {
+          const perUnitNet = details.reduce((sum, d) => sum + (d.netQtyPerUnit || 0), 0);
+          const perUnitGross = details.reduce((sum, d) => {
+            const unitGross =
+              d.grossTotalDemand > 0
+                ? d.grossTotalDemand / orderedQty
+                : d.netQtyPerUnit * (1 + scrapRate / 100);
+            return sum + unitGross;
+          }, 0);
+          if (perUnitNet <= 0) continue;
+
+          const matAllocs = activeItemAllocations.filter(
+            (a) => a.materialId === materialId,
+          );
+          const covered = matAllocs.reduce(
+            (s, a) => s + (a.reservedQty || 0) + (a.issuedQty || 0),
+            0,
+          );
+          const issued = matAllocs.reduce((s, a) => s + (a.issuedQty || 0), 0);
+          const totalNetRequired = perUnitNet * orderedQty;
+          const totalGrossRequired = perUnitGross * orderedQty;
+          const isLegacyFullNetIssued =
+            matAllocs.length > 0 &&
+            matAllocs.every((a) => a.allocationStatus === "ISSUED_TO_SHOP") &&
+            issued >= totalNetRequired - 0.001;
+
+          if (!isLegacyFullNetIssued && covered < totalGrossRequired - 0.001) {
+            hasFullGrossMaterials = false;
+          }
+
+          const producibleForMat = Math.floor((covered + 0.0005) / perUnitNet);
           if (producibleForMat < rawMaxProducibleQty) {
             rawMaxProducibleQty = producibleForMat;
           }
         }
       } else {
         rawMaxProducibleQty = 0;
+        hasFullGrossMaterials = false;
       }
     } else {
       rawMaxProducibleQty = orderedQty;
+      hasFullGrossMaterials = true;
     }
 
     if (rawMaxProducibleQty === Number.MAX_SAFE_INTEGER) {
@@ -977,8 +1014,18 @@ export default function ProductionProcessPage() {
       remainingQty,
       Math.max(0, maxCumulativeProducibleQty - alreadyReleased),
     );
+    const isMissingScrapOnly =
+      Boolean(itemBom?.bomDetails?.length) &&
+      remainingQty > 0 &&
+      producibleNowQty >= remainingQty &&
+      !hasFullGrossMaterials;
+    const isMissingScrapForOrder =
+      Boolean(itemBom?.bomDetails?.length) &&
+      maxCumulativeProducibleQty >= orderedQty &&
+      !hasFullGrossMaterials;
     const hasFullMaterialsForRemaining =
-      !itemBom?.bomDetails?.length || producibleNowQty >= remainingQty;
+      !itemBom?.bomDetails?.length ||
+      (producibleNowQty >= remainingQty && hasFullGrossMaterials);
 
     return {
       hasBomRecord,
@@ -993,6 +1040,9 @@ export default function ProductionProcessPage() {
       rawMaxProducibleQty,
       maxCumulativeProducibleQty,
       producibleNowQty,
+      hasFullGrossMaterials,
+      isMissingScrapOnly,
+      isMissingScrapForOrder,
       hasFullMaterialsForRemaining,
       bottleneckMaterialName,
     };
@@ -1022,8 +1072,27 @@ export default function ProductionProcessPage() {
   );
 
   const parentMainBatch = useMemo(() => {
-    if (!activeBatch || !activeBatch.parentBatchId) return null;
-    return batches.find((b) => b.batchId === activeBatch.parentBatchId) || null;
+    if (!activeBatch) return null;
+    if (activeBatch.parentBatchId) {
+      return batches.find((b) => b.batchId === activeBatch.parentBatchId) || null;
+    }
+    // Với Lô sản xuất bù (REPLENISH_LOT) chưa có parentBatchId -> tự động liên kết với Lô chính cùng OrderItem đang ở cùng công đoạn (hoặc lô chính chưa hoàn thành)
+    if (activeBatch.batchType === "REPLENISH_LOT") {
+      const mainCandidates = batches.filter(
+        (b) =>
+          b.orderItemId === activeBatch.orderItemId &&
+          b.batchType === "MAIN_CARD" &&
+          b.batchStatus !== "DONE",
+      );
+      return (
+        mainCandidates.find(
+          (b) => b.currentStageSeq === activeBatch.currentStageSeq,
+        ) ||
+        mainCandidates[0] ||
+        null
+      );
+    }
+    return null;
   }, [activeBatch, batches]);
 
   // Công đoạn hiện tại của lô đang chọn (dựa vào currentStageSeq)
@@ -1085,54 +1154,16 @@ export default function ProductionProcessPage() {
     ? prerequisiteState.producibleNowQty
     : releaseSummary.remainingUnreleasedQty;
 
-  // Tính toán danh sách lô dự kiến (Live Preview) trong Modal Phát hành Lệnh sản xuất
-  const previewBatchSplits = useMemo(() => {
-    const target = effectiveReleaseTargetQty;
-    if (target <= 0) return [];
-
-    if (splitMode === "CUSTOM") {
-      return customSplitsInput.filter((q) => Number.isFinite(q) && q > 0);
-    }
-
-    const cap = Math.max(
-      1,
-      Math.min(10000, Number(maxBatchSizeInput) || target),
-    );
-    const list: number[] = [];
-    let temp = target;
-    while (temp > 0) {
-      const sz = Math.min(temp, cap);
-      list.push(sz);
-      temp -= sz;
-    }
-    return list;
-  }, [
-    splitMode,
-    maxBatchSizeInput,
-    customSplitsInput,
-    effectiveReleaseTargetQty,
-  ]);
-
-  const previewSplitsTotal = useMemo(
-    () => previewBatchSplits.reduce((s, q) => s + q, 0),
-    [previewBatchSplits],
-  );
-
-  // Mở Modal Thiết lập Phát hành Lệnh sản xuất
+  // Mở Modal Phát hành Lệnh sản xuất
   const handleOpenGenerateModal = () => {
-    const rem = releaseSummary.remainingUnreleasedQty;
     const prodNow = prerequisiteState.producibleNowQty;
     const defaultOverdrive = !prerequisiteState.hasFullMaterialsForRemaining && prodNow > 0;
-    const initialTarget = defaultOverdrive ? prodNow : rem;
-    setSplitMode("MAX_SIZE");
-    setMaxBatchSizeInput(initialTarget > 0 ? initialTarget : 100);
-    setCustomSplitsInput(initialTarget > 0 ? [initialTarget] : [100]);
     setAllowOverdriveInput(defaultOverdrive);
     setOverdriveJustificationInput("");
     setIsGenerateModalOpen(true);
   };
 
-  // Thao tác 1: Submit Phát hành Lệnh sản xuất
+  // Thao tác 1: Submit Phát hành Lệnh sản xuất (1 lô duy nhất)
   const handleSubmitGenerateBatches = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!currentLineItem) return;
@@ -1169,20 +1200,10 @@ export default function ProductionProcessPage() {
       return;
     }
 
-    if (previewBatchSplits.length === 0) {
+    if (effectiveReleaseTargetQty <= 0) {
       setToastBanner({
         type: "error",
-        text: "Số lượng chia lô dự kiến phải lớn hơn 0.",
-      });
-      return;
-    }
-
-    if (previewSplitsTotal > effectiveReleaseTargetQty) {
-      setToastBanner({
-        type: "error",
-        text: allowOverdriveInput
-          ? `Tổng số lượng chia lô (${fmtNum(previewSplitsTotal)} SP) vượt quá số lượng tối đa đủ vật tư trong kho (${fmtNum(prerequisiteState.producibleNowQty)} SP).`
-          : `Tổng số lượng chia lô (${fmtNum(previewSplitsTotal)} SP) vượt quá số lượng còn lại chưa phát hành (${fmtNum(releaseSummary.remainingUnreleasedQty)} SP).`,
+        text: "Số lượng phát hành lệnh sản xuất phải lớn hơn 0.",
       });
       return;
     }
@@ -1190,28 +1211,14 @@ export default function ProductionProcessPage() {
     setIsGeneratingBatches(true);
     setToastBanner(null);
     try {
-      const payload =
-        splitMode === "CUSTOM"
-          ? {
-              orderItemId: currentLineItem.orderItemId,
-              customBatchSplits: previewBatchSplits,
-              allowOverdrive: allowOverdriveInput,
-              justification: allowOverdriveInput
-                ? overdriveJustificationInput.trim()
-                : "Phát hành lệnh sản xuất chia lô tùy chỉnh.",
-            }
-          : {
-              orderItemId: currentLineItem.orderItemId,
-              maxBatchSize: Math.max(
-                1,
-                Number(maxBatchSizeInput) ||
-                  releaseSummary.remainingUnreleasedQty,
-              ),
-              allowOverdrive: allowOverdriveInput,
-              justification: allowOverdriveInput
-                ? overdriveJustificationInput.trim()
-                : "Phát hành lệnh sản xuất theo kích thước lô cấu hình.",
-            };
+      const payload = {
+        orderItemId: currentLineItem.orderItemId,
+        maxBatchSize: effectiveReleaseTargetQty,
+        allowOverdrive: allowOverdriveInput,
+        justification: allowOverdriveInput
+          ? overdriveJustificationInput.trim()
+          : "Phát hành lệnh sản xuất.",
+      };
 
       const res = await productionApi.generateBatches(payload);
 
@@ -1579,18 +1586,15 @@ export default function ProductionProcessPage() {
         return { producible: targetBatch.batchQty, bottleneckName: null };
       }
 
-      const scrapRate = itemBom.scrapRatePercent ?? 0;
       const otherStartedBatches = currentItemBatches.filter(
         (b) => b.batchId !== targetBatch.batchId && b.batchStatus !== "LOCKED",
       );
-      const otherGoodUnits = otherStartedBatches.reduce((sum, b) => sum + b.batchQty, 0);
       const otherInitialUnits = otherStartedBatches
         .filter((b) => b.batchType === "MAIN_CARD" || b.batchType === "REPLENISH_LOT")
         .reduce((sum, b) => {
           const firstTarget = b.steps?.[0]?.targetQty ?? b.batchQty;
           return sum + Math.max(firstTarget, b.batchQty);
         }, 0);
-      const otherScrappedUnits = Math.max(0, otherInitialUnits - otherGoodUnits);
 
       const groupedByMat = new Map<number, typeof itemBom.bomDetails>();
       for (const d of itemBom.bomDetails) {
@@ -1605,16 +1609,7 @@ export default function ProductionProcessPage() {
       if (mrpAnalysis?.materialRequirements && mrpAnalysis.materialRequirements.length > 0 && currentLineItem) {
         for (const [materialId, details] of groupedByMat.entries()) {
           const perUnitNet = details.reduce((sum, d) => sum + (d.netQtyPerUnit || 0), 0);
-          const perUnitGross = details.reduce((sum, d) => {
-            const unitGross =
-              d.grossTotalDemand > 0
-                ? d.grossTotalDemand / orderedQty
-                : d.netQtyPerUnit * (1 + scrapRate / 100);
-            return sum + unitGross;
-          }, 0);
-
-          const unitDemandForTarget =
-            targetBatch.batchType === "REPLENISH_LOT" ? perUnitNet : perUnitGross;
+          const unitDemandForTarget = perUnitNet;
           if (unitDemandForTarget <= 0) continue;
 
           const reqLine = mrpAnalysis.materialRequirements.find(
@@ -1624,8 +1619,9 @@ export default function ProductionProcessPage() {
             .filter((b) => b.orderItemId === currentLineItem.orderItemId)
             .reduce((sum, b) => sum + (b.reservedQty || 0) + (b.issuedQty || 0), 0);
 
-          const consumedQty =
-            otherGoodUnits * perUnitGross + otherScrappedUnits * perUnitNet;
+          // Khi đã có lô bù, quỹ hao hụt 3.5% ban đầu đã được khấu trừ vào đơn cấp bù,
+          // nên không cộng trùng hao hụt cho các SP của lô chính nữa -> tiêu hao = otherInitialUnits * perUnitNet
+          const consumedQty = otherInitialUnits * perUnitNet;
           const remainingMaterial = Math.max(0, coveredQty - consumedQty);
           const producibleByMat = Math.floor(
             (remainingMaterial + 0.0001) / unitDemandForTarget,
@@ -1993,9 +1989,9 @@ export default function ProductionProcessPage() {
                   hành lệnh sản xuất
                 </h3>
                 <p className="text-sm text-slate-600">
-                  Kiểm tra điều kiện tiên quyết trước khi chia lô và phát hành
-                  xuống phân xưởng. Lưu ý: Lệnh sản xuất sau khi phát hành không
-                  thể hủy bỏ.
+                  Kiểm tra điều kiện tiên quyết trước khi phát hành lệnh sản
+                  xuất xuống phân xưởng. Lưu ý: Lệnh sản xuất sau khi phát hành
+                  không thể hủy bỏ.
                 </p>
               </div>
 
@@ -2148,7 +2144,12 @@ export default function ProductionProcessPage() {
                         {fmtNum(releaseSummary.orderedQty)} SP
                       </span>
                     </div>
-                    {!prerequisiteState.hasFullMaterialsForRemaining && (
+                    {prerequisiteState.isMissingScrapOnly ? (
+                      <div className="text-xs font-semibold text-amber-800 bg-amber-100/80 border border-amber-300 rounded-md px-2.5 py-1 mt-1 inline-block">
+                        ⚠ Thiếu hao hụt: Đã đủ nguyên liệu để làm đủ{" "}
+                        {fmtNum(releaseSummary.orderedQty)} SP nhưng chưa bổ sung đủ quỹ hao hụt BOM ({itemBom?.scrapRatePercent ?? 0}%). Phát hành ngay sẽ chạy ở chế độ Overdrive.
+                      </div>
+                    ) : !prerequisiteState.hasFullMaterialsForRemaining && (
                       <div className="text-xs text-slate-600">
                         Còn thiếu nguyên liệu cho{" "}
                         <strong className="text-rose-700">
@@ -2185,9 +2186,11 @@ export default function ProductionProcessPage() {
                   >
                     {prerequisiteState.hasFullMaterialsForRemaining
                       ? "Đủ 100% nguyên liệu"
-                      : prerequisiteState.producibleNowQty > 0
-                        ? `Có thể chạy trước ${fmtNum(prerequisiteState.producibleNowQty)} SP`
-                        : "Chưa đủ nguyên liệu"}
+                      : prerequisiteState.isMissingScrapOnly
+                        ? "⚠ Thiếu hao hụt (Overdrive)"
+                        : prerequisiteState.producibleNowQty > 0
+                          ? `Có thể chạy trước ${fmtNum(prerequisiteState.producibleNowQty)} SP`
+                          : "Chưa đủ nguyên liệu"}
                   </span>
                 </div>
               )}
@@ -2197,10 +2200,23 @@ export default function ProductionProcessPage() {
                   <button
                     type="button"
                     onClick={handleOpenGenerateModal}
-                    disabled={!prerequisiteState.hasBomRecord}
+                    disabled={
+                      !prerequisiteState.hasBomRecord ||
+                      !prerequisiteState.isBomApproved ||
+                      prerequisiteState.producibleNowQty <= 0
+                    }
+                    title={
+                      !prerequisiteState.hasBomRecord
+                        ? "Chưa thiết lập định mức BOM"
+                        : !prerequisiteState.isBomApproved
+                          ? "BOM chưa được phê duyệt"
+                          : prerequisiteState.producibleNowQty <= 0
+                            ? "Kho chưa đủ nguyên liệu để làm sản phẩm nào (0 SP)"
+                            : "Phát hành Lệnh sản xuất"
+                    }
                     className="px-6 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm rounded-lg shadow-sm transition inline-flex items-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                   >
-                    <span>Thiết lập Chia lô &amp; Phát hành Lệnh sản xuất</span>
+                    <span>Phát hành Lệnh sản xuất</span>
                   </button>
                 ) : (
                   <div className="text-xs text-slate-500 italic">
@@ -2706,7 +2722,15 @@ export default function ProductionProcessPage() {
                 displayTarget > 0
                   ? Math.min(100, Math.round((displayCovered / displayTarget) * 100))
                   : 100;
-              const isFull = displayMissing === 0;
+              const scrapRatePct = itemBom?.scrapRatePercent ?? 0;
+              const isScrapExhausted =
+                totalReplenishInitialQty > 0 &&
+                (scrapRatePct <= 0 ||
+                  totalReplenishInitialQty >=
+                    orderedQty * (scrapRatePct / 100) - 0.0001);
+              const isMissingScrapCard =
+                !isViewingReplenish && prerequisiteState.isMissingScrapForOrder;
+              const isFull = displayMissing === 0 && !isMissingScrapCard;
 
               return (
                 <div
@@ -2734,8 +2758,15 @@ export default function ProductionProcessPage() {
                               : "bg-rose-100 text-rose-800 border border-rose-300"
                         }`}
                       >
-                        {pct}% đáp ứng
+                        {isMissingScrapCard
+                          ? "⚠ Thiếu hao hụt"
+                          : `${pct}% đáp ứng`}
                       </span>
+                      {isScrapExhausted && (
+                        <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-300">
+                          Hết hao hụt
+                        </span>
+                      )}
                     </div>
 
                     <div className="text-base font-extrabold text-slate-900">
@@ -2751,7 +2782,18 @@ export default function ProductionProcessPage() {
                       >
                         {fmtNum(displayCovered)} / {fmtNum(displayTarget)} SP
                       </span>
+                      {isScrapExhausted && (
+                        <span className="ml-2 text-xs font-bold text-amber-700">
+                          (Hết hao hụt)
+                        </span>
+                      )}
                     </div>
+
+                    {isMissingScrapCard && (
+                      <div className="text-xs font-semibold text-amber-800 bg-amber-100/80 border border-amber-300 rounded-md px-2.5 py-1 inline-block">
+                        ⚠ Thiếu hao hụt: Kho đã đủ nguyên liệu để làm đủ {fmtNum(displayTarget)} SP nhưng chưa bổ sung đủ quỹ hao hụt dự phòng BOM ({itemBom?.scrapRatePercent ?? 0}%).
+                      </div>
+                    )}
 
                     <div className="text-xs text-slate-600 flex flex-wrap items-center gap-x-3 gap-y-0.5">
                       {isViewingReplenish ? (
@@ -3223,14 +3265,14 @@ export default function ProductionProcessPage() {
         )}
       </div>
 
-      {/* MODAL 1: THIẾT LẬP CHIA LÔ & PHÁT HÀNH LỆNH SẢN XUẤT */}
+      {/* MODAL 1: PHÁT HÀNH LỆNH SẢN XUẤT */}
         {isGenerateModalOpen && currentLineItem && (
           <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
             <div className="bg-white rounded-2xl max-w-2xl w-full max-h-[90vh] flex flex-col p-6 shadow-2xl overflow-hidden">
               <div className="flex items-center justify-between border-b border-slate-200 pb-3 shrink-0">
                 <div>
                   <h3 className="text-base font-bold text-slate-900">
-                    Thiết lập Chia lô &amp; Phát hành Lệnh sản xuất
+                    Phát hành Lệnh sản xuất
                   </h3>
                   <p className="text-xs text-slate-500 mt-0.5">
                     {currentLineItem.productName} ({currentLineItem.productSku})
@@ -3253,172 +3295,28 @@ export default function ProductionProcessPage() {
                 onSubmit={handleSubmitGenerateBatches}
                 className="space-y-4 text-sm mt-4 overflow-y-auto pr-1 flex-1 min-h-0"
               >
-                {/* Chọn chế độ chia lô */}
-                <div className="flex items-center gap-2 bg-slate-100 p-1 rounded-xl">
-                  <button
-                    type="button"
-                    onClick={() => setSplitMode("MAX_SIZE")}
-                    className={`flex-1 py-2 text-xs font-bold rounded-lg transition cursor-pointer ${
-                      splitMode === "MAX_SIZE"
-                        ? "bg-white text-blue-700 shadow-2xs"
-                        : "text-slate-600 hover:text-slate-900"
-                    }`}
-                  >
-                    Chia tự động theo Kích thước lô (BatchSize)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSplitMode("CUSTOM")}
-                    className={`flex-1 py-2 text-xs font-bold rounded-lg transition cursor-pointer ${
-                      splitMode === "CUSTOM"
-                        ? "bg-white text-blue-700 shadow-2xs"
-                        : "text-slate-600 hover:text-slate-900"
-                    }`}
-                  >
-                    Chia lô tùy chỉnh / Phát hành từng đợt
-                  </button>
-                </div>
-
-                {splitMode === "MAX_SIZE" ? (
-                  <div className="space-y-3 p-4 bg-slate-50 border border-slate-200 rounded-xl">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <label className="text-xs font-bold text-slate-700">
-                        Kích thước tối đa mỗi lô (MaxBatchSize):
-                      </label>
-                      <div className="flex flex-wrap gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setMaxBatchSizeInput(
-                              releaseSummary.remainingUnreleasedQty,
-                            )
-                          }
-                          className="px-2.5 py-1 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded text-[11px] font-bold cursor-pointer"
-                        >
-                          Gộp 1 lô (
-                          {fmtNum(releaseSummary.remainingUnreleasedQty)} SP)
-                        </button>
-                        {[100, 200, 250].map((preset) => (
-                          <button
-                            key={preset}
-                            type="button"
-                            onClick={() => setMaxBatchSizeInput(preset)}
-                            className="px-2.5 py-1 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded text-[11px] font-semibold cursor-pointer"
-                          >
-                            {preset} SP/lô
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                    <input
-                      type="number"
-                      min={1}
-                      max={10000}
-                      value={maxBatchSizeInput}
-                      onChange={(e) =>
-                        setMaxBatchSizeInput(Number(e.target.value))
-                      }
-                      className="w-full px-3 py-2 border border-slate-300 bg-white rounded-lg font-bold text-slate-900"
-                      required
-                    />
-                  </div>
-                ) : (
-                  <div className="space-y-3 p-4 bg-slate-50 border border-slate-200 rounded-xl">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-bold text-slate-700">
-                        Nhập số lượng cho từng lô (có thể phát hành một phần):
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setCustomSplitsInput((prev) => [...prev, 50])
-                        }
-                        className="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded text-xs font-bold cursor-pointer"
-                      >
-                        + Thêm lô
-                      </button>
-                    </div>
-                    <div className="space-y-2 max-h-40 overflow-y-auto pr-1">
-                      {customSplitsInput.map((qty, idx) => (
-                        <div key={idx} className="flex items-center gap-2">
-                          <span className="text-xs font-mono font-bold text-slate-500 w-16">
-                            Lô #{idx + 1}:
-                          </span>
-                          <input
-                            type="number"
-                            min={1}
-                            max={releaseSummary.remainingUnreleasedQty}
-                            value={qty}
-                            onChange={(e) => {
-                              const next = [...customSplitsInput];
-                              next[idx] = Number(e.target.value);
-                              setCustomSplitsInput(next);
-                            }}
-                            className="flex-1 px-3 py-1.5 border border-slate-300 bg-white rounded-lg font-bold text-xs"
-                            required
-                          />
-                          {customSplitsInput.length > 1 && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setCustomSplitsInput((prev) =>
-                                  prev.filter((_, i) => i !== idx),
-                                )
-                              }
-                              className="px-2.5 py-1.5 text-xs font-bold text-rose-600 hover:bg-rose-50 rounded-lg cursor-pointer"
-                            >
-                              Xóa
-                            </button>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {/* Live Preview kết quả chia lô */}
-                <div className="p-3.5 bg-blue-50/70 border border-blue-200 rounded-xl space-y-2">
+                {/* Tóm tắt số lượng phát hành đợt này */}
+                <div className="p-3.5 bg-blue-50/70 border border-blue-200 rounded-xl space-y-1.5">
                   <div className="flex items-center justify-between text-xs font-bold text-blue-900">
-                    <span>
-                      Xem trước danh sách lô sẽ tạo ({previewBatchSplits.length}{" "}
-                      lô):
-                    </span>
-                    <span
-                      className={
-                        previewSplitsTotal > effectiveReleaseTargetQty
-                          ? "text-rose-600"
-                          : "text-blue-800"
-                      }
-                    >
-                      Tổng phát hành đợt này: {fmtNum(previewSplitsTotal)} /{" "}
+                    <span>Số lượng phát hành đợt này:</span>
+                    <span className="text-blue-800">
+                      {fmtNum(effectiveReleaseTargetQty)} /{" "}
                       {fmtNum(releaseSummary.remainingUnreleasedQty)} SP
                     </span>
                   </div>
-                  {previewBatchSplits.length > 0 ? (
-                    <div className="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto pr-1">
-                      {previewBatchSplits.map((sz, i) => (
-                        <span
-                          key={i}
-                          className="px-2.5 py-1 bg-white border border-blue-200 rounded-md text-xs font-bold text-slate-800"
-                        >
-                          Lô {releaseSummary.mainBatchesCount + i + 1}:{" "}
-                          <span className="text-blue-700">{fmtNum(sz)} SP</span>
-                        </span>
-                      ))}
-                    </div>
-                  ) : (
+                  {effectiveReleaseTargetQty <= 0 && (
                     <div className="text-xs text-rose-600 font-semibold">
                       Không có sản phẩm nào đủ điều kiện vật tư để phát hành ở chế độ này.
                     </div>
                   )}
                   {allowOverdriveInput &&
-                    releaseSummary.remainingUnreleasedQty - previewSplitsTotal > 0 && (
+                    releaseSummary.remainingUnreleasedQty - effectiveReleaseTargetQty > 0 && (
                       <div className="text-[11px] text-amber-800 font-medium">
                         Còn lại{" "}
                         <strong>
                           {fmtNum(
                             releaseSummary.remainingUnreleasedQty -
-                              previewSplitsTotal,
+                              effectiveReleaseTargetQty,
                           )}{" "}
                           SP
                         </strong>{" "}
@@ -3472,12 +3370,6 @@ export default function ProductionProcessPage() {
                             onChange={() => {
                               if (cannotProduceAny) return;
                               setAllowOverdriveInput(false);
-                              const rem = releaseSummary.remainingUnreleasedQty;
-                              if (splitMode === "MAX_SIZE") {
-                                setMaxBatchSizeInput(rem > 0 ? rem : 100);
-                              } else {
-                                setCustomSplitsInput(rem > 0 ? [rem] : [100]);
-                              }
                             }}
                             className="mt-0.5 w-4 h-4 text-blue-600 disabled:cursor-not-allowed"
                           />
@@ -3519,38 +3411,44 @@ export default function ProductionProcessPage() {
                             onChange={() => {
                               if (cannotProduceAny) return;
                               setAllowOverdriveInput(true);
-                              const prodNow = prerequisiteState.producibleNowQty;
-                              if (prodNow > 0) {
-                                if (splitMode === "MAX_SIZE") {
-                                  setMaxBatchSizeInput(prodNow);
-                                } else {
-                                  setCustomSplitsInput([prodNow]);
-                                }
-                              }
                             }}
                             className="mt-0.5 w-4 h-4 text-amber-600 disabled:cursor-not-allowed"
                           />
-                          <div className="text-xs space-y-0.5">
+                          <div className="text-xs space-y-1">
                             <div className="font-bold text-amber-900">
-                              Chạy trước (Overdrive) — Đủ vật tư bao nhiêu sản xuất
-                              trước bấy nhiêu ({fmtNum(prerequisiteState.producibleNowQty)}{" "}
-                              SP)
+                              {prerequisiteState.isMissingScrapOnly
+                                ? `Chạy trước (Overdrive) — Sản xuất đủ ${fmtNum(prerequisiteState.producibleNowQty)} SP (Thiếu hao hụt)`
+                                : `Chạy trước (Overdrive) — Đủ vật tư bao nhiêu sản xuất trước bấy nhiêu (${fmtNum(prerequisiteState.producibleNowQty)} SP)`}
                             </div>
+                            {prerequisiteState.isMissingScrapOnly && (
+                              <div className="px-2.5 py-1.5 rounded-md bg-amber-100 border border-amber-300 text-amber-900 font-semibold">
+                                ⚠ Thiếu hao hụt: Kho đã đủ nguyên liệu để làm đủ{" "}
+                                {fmtNum(prerequisiteState.producibleNowQty)} SP nhưng chưa bổ sung đủ quỹ hao hụt dự phòng BOM ({itemBom?.scrapRatePercent ?? 0}%).
+                              </div>
+                            )}
                             <p className="text-slate-600">
                               {canPartialOverdrive
-                                ? `Đối chiếu tồn kho hiện tại: chỉ phát hành đúng ${fmtNum(
-                                    prerequisiteState.producibleNowQty,
-                                  )} SP đủ nguyên liệu (phần thiếu ${fmtNum(
-                                    Math.max(
-                                      0,
-                                      releaseSummary.remainingUnreleasedQty -
-                                        prerequisiteState.producibleNowQty,
-                                    ),
-                                  )} SP chưa được kích hoạt). ${
-                                    prerequisiteState.isMaterialIssuedToShop
-                                      ? "Thủ kho đã xuất kho nên lô sẽ chạy ngay."
-                                      : "Lưu ý: Nếu Thủ kho chưa xác nhận xuất kho đưa lên xưởng, lô tạo ra sẽ tạm khóa (LOCKED) chờ Thủ kho xuất kho."
-                                  }`
+                                ? prerequisiteState.isMissingScrapOnly
+                                  ? `Hệ thống sẽ phát hành đủ ${fmtNum(
+                                      prerequisiteState.producibleNowQty,
+                                    )} SP ở chế độ Chạy trước (Overdrive). Nếu quá trình sản xuất phát sinh sản phẩm lỗi hỏng, sẽ cần cấp bù thêm vật tư. ${
+                                      prerequisiteState.isMaterialIssuedToShop
+                                        ? "Thủ kho đã xuất kho nên lô sẽ chạy ngay."
+                                        : "Lưu ý: Nếu Thủ kho chưa xác nhận xuất kho đưa lên xưởng, lô tạo ra sẽ tạm khóa (LOCKED) chờ Thủ kho xuất kho."
+                                    }`
+                                  : `Đối chiếu tồn kho hiện tại: chỉ phát hành đúng ${fmtNum(
+                                      prerequisiteState.producibleNowQty,
+                                    )} SP đủ nguyên liệu (phần thiếu ${fmtNum(
+                                      Math.max(
+                                        0,
+                                        releaseSummary.remainingUnreleasedQty -
+                                          prerequisiteState.producibleNowQty,
+                                      ),
+                                    )} SP chưa được kích hoạt). ${
+                                      prerequisiteState.isMaterialIssuedToShop
+                                        ? "Thủ kho đã xuất kho nên lô sẽ chạy ngay."
+                                        : "Lưu ý: Nếu Thủ kho chưa xác nhận xuất kho đưa lên xưởng, lô tạo ra sẽ tạm khóa (LOCKED) chờ Thủ kho xuất kho."
+                                    }`
                                 : `Hiện kho không đủ nguyên liệu cho sản phẩm nào (0/${fmtNum(
                                     releaseSummary.remainingUnreleasedQty,
                                   )} SP). Không thể kích hoạt chạy trước.`}
@@ -3598,8 +3496,7 @@ export default function ProductionProcessPage() {
                     type="submit"
                     disabled={
                       isGeneratingBatches ||
-                      previewBatchSplits.length === 0 ||
-                      previewSplitsTotal > effectiveReleaseTargetQty ||
+                      effectiveReleaseTargetQty <= 0 ||
                       (!allowOverdriveInput &&
                         !prerequisiteState.hasFullMaterialsForRemaining) ||
                       (allowOverdriveInput &&
@@ -3610,7 +3507,9 @@ export default function ProductionProcessPage() {
                     {isGeneratingBatches
                       ? "Đang phát hành..."
                       : allowOverdriveInput
-                        ? `Phát hành trước ${fmtNum(previewSplitsTotal)} SP (Overdrive)`
+                        ? prerequisiteState.isMissingScrapOnly
+                          ? `Phát hành đủ ${fmtNum(effectiveReleaseTargetQty)} SP (Overdrive — Thiếu hao hụt)`
+                          : `Phát hành trước ${fmtNum(effectiveReleaseTargetQty)} SP (Overdrive)`
                         : "Xác nhận Phát hành Lệnh sản xuất"}
                   </button>
                 </div>
@@ -3639,6 +3538,7 @@ export default function ProductionProcessPage() {
 
               <form
                 onSubmit={handleSubmitQcInspection}
+                noValidate
                 className="flex flex-col flex-1 min-h-0 mt-4 text-sm"
               >
                 <div className="space-y-4 overflow-y-auto pr-1 flex-1 min-h-0">
@@ -3967,7 +3867,13 @@ export default function ProductionProcessPage() {
                   })()}
                 </div>
 
-                <div className="flex items-center justify-end gap-3 pt-3 mt-4 border-t border-slate-200 shrink-0">
+                {qcModalError && (
+                  <div className="mt-3 p-3 rounded-lg bg-rose-50 border border-rose-300 text-rose-700 text-xs font-semibold shrink-0">
+                    ⚠ {qcModalError}
+                  </div>
+                )}
+
+                <div className="flex items-center justify-end gap-3 pt-3 mt-3 border-t border-slate-200 shrink-0">
                   <button
                     type="button"
                     onClick={() => setQcModalStep(null)}

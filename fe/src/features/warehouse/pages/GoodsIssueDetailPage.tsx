@@ -91,7 +91,7 @@ export default function GoodsIssueDetailPage() {
   const totalReserved = allocations.reduce((s, a) => s + a.reservedQty, 0);
   const totalIssued = allocations.reduce((s, a) => s + a.issuedQty, 0);
   const totalShortage = allocations.reduce((s, a) => s + a.shortageQty, 0);
-  // Chỉ những dòng đang thực sự ở trạng thái RESERVED mới có thể bấm Xuất kho (các dòng ISSUED_TO_SHOP chỉ còn giữ lại quỹ hao hụt BOM)
+  // Chỉ những dòng đang ở trạng thái RESERVED và có ReservedQty > 0 mới có thể bấm Xuất kho
   const issuableAllocations = allocations.filter(
     (a) =>
       String(a.allocationStatus || "").toUpperCase() === "RESERVED" &&
@@ -325,7 +325,7 @@ export default function GoodsIssueDetailPage() {
               <div className="text-xs text-slate-600">
                 {isAllIssuedToShop ? (
                   <span className="text-emerald-700 font-semibold">
-                    ✓ Toàn bộ vật tư định mức của đơn hàng đã được xuất kho xuống phân xưởng (phần giữ chỗ còn lại là quỹ hao hụt BOM dự phòng).
+                    ✓ Toàn bộ vật tư theo định mức BOM của đơn hàng đã được xuất kho xuống phân xưởng.
                   </span>
                 ) : issuableAllocations.length === 0 ? (
                   <span>
@@ -341,7 +341,7 @@ export default function GoodsIssueDetailPage() {
                   </span>
                 ) : (
                   <span>
-                    Sẵn sàng xuất kho toàn bộ vật tư theo định mức Net đã giữ chỗ xuống phân xưởng.
+                    Sẵn sàng xuất kho toàn bộ vật tư đã giữ chỗ theo định mức BOM xuống phân xưởng.
                   </span>
                 )}
               </div>

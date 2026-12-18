@@ -1,10 +1,12 @@
 using System.Text.Json;
+using WMMS.Application.Common.Helpers;
 using WMMS.Application.DTOs.ProductionTracking;
 using WMMS.Application.Interfaces.External;
 using WMMS.Application.Interfaces.Repositories;
 using WMMS.Application.Interfaces.Services;
 using WMMS.Domain.Constants;
 using WMMS.Domain.Entities.Identity;
+using WMMS.Domain.Entities.WarehousePo;
 using WMMS.Domain.Enums;
 using WMMS.Domain.Exceptions;
 
@@ -236,6 +238,7 @@ public class FinishedGoodsService : IFinishedGoodsService
             bool isSalesOrderDone = false;
             string orderItemStatusStr = targetOrderItem?.Status.ToString() ?? OrderItemStatusEnum.IN_PROD.ToString();
             string salesOrderStatusStr = order?.Status.ToString() ?? OrderStatusEnum.IN_PRODUCTION.ToString();
+            var returnedUnusedMaterials = new List<ReturnedUnusedMaterialDto>();
 
             if (targetOrderItem != null)
             {
@@ -291,6 +294,102 @@ public class FinishedGoodsService : IFinishedGoodsService
                         Reason = $"Hạng mục sản phẩm '{targetOrderItem.Product?.ProductName ?? "trong đơn hàng"}' đã hoàn thành đủ sản lượng đặt hàng ({totalCompletedForOrderItem}/{orderedQty}).",
                         CreatedAt = now
                     });
+
+                    // Hoàn trả phần nguyên vật liệu hao hụt dư chưa sử dụng về kho (lưu lịch sử loại Trả nguyên liệu - IN_RETURN)
+                    var fullMrpItem = await _unitOfWork.OrderItems.GetByIdWithFullMrpGraphAsync(
+                        targetOrderItem.OrderItemId,
+                        cancellationToken);
+
+                    if (fullMrpItem?.BomHeader?.BomDetails != null && fullMrpItem.BomHeader.BomDetails.Count > 0)
+                    {
+                        var totalReplenishQty = itemBatches
+                            .Where(b => b.BatchType == BatchTypeEnum.REPLENISH_LOT)
+                            .Sum(b => b.BatchRoutingSteps.OrderBy(s => s.StageSequence).FirstOrDefault()?.TargetQty ?? b.BatchQty);
+
+                        var returnPo = order?.PoNumber ?? batch.OrderItem?.CustomerOrder?.PoNumber ?? $"ORDER-{orderId}";
+                        var returnSku = targetOrderItem.Product?.ProductSku ?? batch.OrderItem?.Product?.ProductSku ?? $"ITEM-{targetOrderItem.OrderItemId}";
+                        var returnRefCode = $"{returnPo} ({returnSku})";
+                        var returnTransactions = new List<InventoryTransaction>();
+
+                        foreach (var g in fullMrpItem.BomHeader.BomDetails.GroupBy(d => d.MaterialId))
+                        {
+                            var mat = g.First().Material;
+                            var uom = mat?.UnitOfMeasure ?? string.Empty;
+                            var perUnitNet = g.Sum(d => d.NetQtyPerUnit);
+                            if (perUnitNet <= 0m) continue;
+
+                            var activeMatAllocs = fullMrpItem.MaterialAllocations
+                                .Where(a => a.MaterialId == g.Key && a.AllocationStatus != AllocationStatusEnum.RELEASED)
+                                .ToList();
+                            var totalIssuedForMat = activeMatAllocs.Sum(a => a.IssuedQty);
+                            if (totalIssuedForMat <= 0m) continue;
+
+                            // Tổng nguyên liệu Tịnh thực tế đã dùng để làm đủ 100% sản phẩm + các lô làm bù
+                            var totalConsumedNet = Math.Round((orderedQty + totalReplenishQty) * perUnitNet, 4);
+                            var rawUnused = Math.Max(0m, Math.Round(totalIssuedForMat - totalConsumedNet, 4));
+                            var returnQty = UomConversionHelper.IsDiscreteUnit(uom)
+                                ? Math.Floor(rawUnused)
+                                : Math.Round(rawUnused, 4);
+
+                            if (returnQty <= 0m) continue;
+
+                            var stock = await _unitOfWork.MaterialStocks.GetOrCreateByMaterialIdAsync(g.Key, cancellationToken);
+                            stock.ReceiveStock(returnQty);
+                            await _unitOfWork.MaterialStocks.UpdateAsync(stock);
+
+                            // Đồng bộ quyết toán lượng thực xuất trên MaterialAllocation sau khi hoàn trả phần dư
+                            var remainingToDeduct = returnQty;
+                            foreach (var alloc in activeMatAllocs.OrderByDescending(a => a.IssuedQty))
+                            {
+                                if (remainingToDeduct <= 0m) break;
+                                var deduct = Math.Min(alloc.IssuedQty, remainingToDeduct);
+                                alloc.IssuedQty = Math.Round(alloc.IssuedQty - deduct, 4);
+                                alloc.RequiredQty = Math.Max(alloc.IssuedQty, Math.Round(alloc.RequiredQty - deduct, 4));
+                                await _unitOfWork.MaterialAllocations.UpdateAsync(alloc);
+                                remainingToDeduct = Math.Round(remainingToDeduct - deduct, 4);
+                            }
+
+                            returnTransactions.Add(new InventoryTransaction
+                            {
+                                MaterialId = g.Key,
+                                TxType = InventoryTransactionTypeEnum.IN_RETURN,
+                                Quantity = returnQty,
+                                ReferenceCode = returnRefCode,
+                                CreatedAt = now
+                            });
+
+                            returnedUnusedMaterials.Add(new ReturnedUnusedMaterialDto
+                            {
+                                MaterialId = g.Key,
+                                MaterialCode = mat?.MaterialCode ?? string.Empty,
+                                MaterialName = mat?.MaterialName ?? $"Vật tư #{g.Key}",
+                                UnitOfMeasure = uom,
+                                ReturnedQty = returnQty
+                            });
+                        }
+
+                        if (returnTransactions.Count > 0)
+                        {
+                            await _unitOfWork.MaterialStocks.AddTransactionsRangeAsync(returnTransactions, cancellationToken);
+
+                            await _unitOfWork.Boms.AddAuditLogAsync(new AuditLog
+                            {
+                                UserId = currentUserId > 0 ? currentUserId : null,
+                                ActionType = "UNUSED_SCRAP_RETURNED_TO_STOCK",
+                                EntityName = "OrderItem",
+                                EntityId = targetOrderItem.OrderItemId.ToString(),
+                                BeforeState = null,
+                                AfterState = JsonSerializer.Serialize(new
+                                {
+                                    PoNumber = returnPo,
+                                    ProductSku = returnSku,
+                                    ReturnedMaterials = returnedUnusedMaterials
+                                }),
+                                Reason = $"Tự động hoàn trả {returnedUnusedMaterials.Count} loại nguyên vật liệu hao hụt dư về kho sau khi hoàn tất 100% sản lượng ({orderedQty} SP) mã {returnSku}.",
+                                CreatedAt = now
+                            });
+                        }
+                    }
                 }
             }
 
@@ -370,6 +469,22 @@ public class FinishedGoodsService : IFinishedGoodsService
                         isSalesOrderDone,
                         currentUserId > 0 ? currentUserId : null,
                         cancellationToken);
+
+                    if (returnedUnusedMaterials.Count > 0)
+                    {
+                        var summaryParts = returnedUnusedMaterials.Select(m =>
+                            $"{m.MaterialCode} (+{m.ReturnedQty:0.####} {m.UnitOfMeasure})");
+                        await _notificationHubService.NotifyUnusedScrapReturnedToWarehouseAsync(
+                            batch.OrderItemId,
+                            resolvedPoNumber,
+                            resolvedSpaceKey,
+                            resolvedProductSku,
+                            resolvedProductName,
+                            string.Join(", ", summaryParts),
+                            returnedUnusedMaterials.Count,
+                            currentUserId > 0 ? currentUserId : null,
+                            cancellationToken);
+                    }
                 }
                 catch
                 {
@@ -381,6 +496,11 @@ public class FinishedGoodsService : IFinishedGoodsService
             var completionPercent = orderedQty > 0
                 ? Math.Min(100m, Math.Round((decimal)totalCompletedForOrderItem * 100m / orderedQty, 2))
                 : 100m;
+
+            var returnSummarySuffix = returnedUnusedMaterials.Count > 0
+                ? $" Đã hoàn trả {returnedUnusedMaterials.Count} loại nguyên liệu hao hụt dư về kho (" +
+                  string.Join(", ", returnedUnusedMaterials.Select(m => $"{m.MaterialCode}: +{m.ReturnedQty:0.####} {m.UnitOfMeasure}")) + ")."
+                : string.Empty;
 
             return new FinishedGoodsReceiptResultDto
             {
@@ -405,9 +525,11 @@ public class FinishedGoodsService : IFinishedGoodsService
                 WarehouseLocation = request.WarehouseLocation,
                 HandoverNote = request.HandoverNote,
                 CompletedAt = now,
-                Message = isSalesOrderDone
+                ReturnedUnusedMaterials = returnedUnusedMaterials,
+                Message = (isSalesOrderDone
                     ? $"Đã nhập kho thành phẩm lô '{batch.BatchCode}' ({finalCompletedQty} sản phẩm). Đơn hàng '{order?.PoNumber}' đã hoàn tất!"
-                    : $"Đã nhập kho thành phẩm lô '{batch.BatchCode}' ({finalCompletedQty} sản phẩm). Đã hoàn thành {totalCompletedForOrderItem}/{orderedQty} sản phẩm của hạng mục."
+                    : $"Đã nhập kho thành phẩm lô '{batch.BatchCode}' ({finalCompletedQty} sản phẩm). Đã hoàn thành {totalCompletedForOrderItem}/{orderedQty} sản phẩm của hạng mục.")
+                    + returnSummarySuffix
             };
         }
         catch

@@ -682,11 +682,14 @@ public class GoodsReceiptService : IGoodsReceiptService
             .AsNoTracking()
             .Include(t => t.Material)
             .Where(t => t.TxType == InventoryTransactionTypeEnum.IN_RECEIPT
-                     || t.TxType == InventoryTransactionTypeEnum.OUT_ISSUE);
+                     || t.TxType == InventoryTransactionTypeEnum.OUT_ISSUE
+                     || t.TxType == InventoryTransactionTypeEnum.IN_RETURN);
 
         if (!string.IsNullOrWhiteSpace(filter.TxType)
             && Enum.TryParse<InventoryTransactionTypeEnum>(filter.TxType.Trim(), true, out var parsedType)
-            && (parsedType == InventoryTransactionTypeEnum.IN_RECEIPT || parsedType == InventoryTransactionTypeEnum.OUT_ISSUE))
+            && (parsedType == InventoryTransactionTypeEnum.IN_RECEIPT
+                || parsedType == InventoryTransactionTypeEnum.OUT_ISSUE
+                || parsedType == InventoryTransactionTypeEnum.IN_RETURN))
         {
             query = query.Where(t => t.TxType == parsedType);
         }
@@ -769,6 +772,7 @@ public class GoodsReceiptService : IGoodsReceiptService
                 var entries = g.Select(t =>
                 {
                     var isReceipt = t.TxType == InventoryTransactionTypeEnum.IN_RECEIPT;
+                    var isReturn = t.TxType == InventoryTransactionTypeEnum.IN_RETURN;
                     string? poCode = null;
                     string? actorName = null;
                     if (isReceipt && t.ReferenceCode != null && grnMetaByCode.TryGetValue(t.ReferenceCode, out var meta))
@@ -782,7 +786,11 @@ public class GoodsReceiptService : IGoodsReceiptService
                         TransactionId = t.TransactionId,
                         CreatedAt = t.CreatedAt,
                         TxType = t.TxType.ToString(),
-                        TxTypeLabel = isReceipt ? "Nhập vật liệu (GRN)" : "Xuất vật liệu sản xuất",
+                        TxTypeLabel = isReturn
+                            ? "Trả nguyên liệu"
+                            : isReceipt
+                                ? "Nhập vật liệu (GRN)"
+                                : "Xuất vật liệu sản xuất",
                         ReferenceCode = t.ReferenceCode ?? string.Empty,
                         PoCode = poCode,
                         MaterialId = t.MaterialId,
@@ -790,7 +798,7 @@ public class GoodsReceiptService : IGoodsReceiptService
                         MaterialName = t.Material.MaterialName,
                         UnitOfMeasure = t.Material.UnitOfMeasure,
                         Quantity = t.Quantity,
-                        ActorName = actorName
+                        ActorName = actorName ?? (isReturn ? "Hệ thống quyết toán" : null)
                     };
                 }).ToList();
 
@@ -799,6 +807,7 @@ public class GoodsReceiptService : IGoodsReceiptService
                     Date = g.Key,
                     TotalReceiptsCount = entries.Count(e => e.TxType == nameof(InventoryTransactionTypeEnum.IN_RECEIPT)),
                     TotalIssuesCount = entries.Count(e => e.TxType == nameof(InventoryTransactionTypeEnum.OUT_ISSUE)),
+                    TotalReturnsCount = entries.Count(e => e.TxType == nameof(InventoryTransactionTypeEnum.IN_RETURN)),
                     Items = entries
                 };
             })

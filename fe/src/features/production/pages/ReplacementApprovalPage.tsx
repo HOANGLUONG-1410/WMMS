@@ -84,14 +84,19 @@ function OwnerScrapSummaryCard({
                       )}
                     </td>
                     <td className="py-2 px-3 text-right text-slate-700">
-                      {fromStock > 0 ? (
-                        <span className="font-semibold text-blue-700">
-                          Kho: {fmtQty(fromStock)}
-                        </span>
-                      ) : fromInitial > 0 ? (
-                        <span className="text-emerald-700">
-                          Hao hụt: {fmtQty(fromInitial)}
-                        </span>
+                      {fromInitial > 0 || fromStock > 0 ? (
+                        <div className="flex flex-col items-end gap-0.5">
+                          {fromInitial > 0 && (
+                            <span className="text-emerald-700 font-semibold">
+                              Hao hụt: {fmtQty(fromInitial)}
+                            </span>
+                          )}
+                          {fromStock > 0 && (
+                            <span className="font-semibold text-blue-700">
+                              Kho: {fmtQty(fromStock)}
+                            </span>
+                          )}
+                        </div>
                       ) : (
                         <span className="text-slate-400">0</span>
                       )}
@@ -174,25 +179,31 @@ export default function ReplacementApprovalPage() {
           .filter((b) => !b.parentBatchId)
           .sort((a, b) => a.batchId - b.batchId);
 
+        let cumulativePriorQty = 0;
         const roundsBase = rootReps.map((root, idx) => {
           const childOvrQty = repBatches
             .filter((c) => c.parentBatchId === root.batchId)
             .reduce((sum, c) => sum + getInitialQty(c), 0);
+          const roundQty = getInitialQty(root) + childOvrQty;
+          const priorQty = cumulativePriorQty;
+          cumulativePriorQty += roundQty;
           return {
             roundNumber: idx + 1,
             batchCode: root.batchCode,
-            qty: getInitialQty(root) + childOvrQty,
+            qty: roundQty,
+            priorQty,
             createdAt: root.createdAt,
           };
         });
 
-        // Gọi song song preview vật tư riêng cho từng đợt (theo đúng số lượng riêng của đợt đó)
+        // Gọi song song preview vật tư riêng cho từng đợt (truyền đúng số lượng đã bù trước đợt đó để tính lũy kế hao hụt chính xác)
         const enriched = await Promise.all(
           roundsBase.map(async (r) => {
             try {
               const prevRes = await dashboardApi.getScrapReplenishmentPreview(
                 item.orderItemId,
                 r.qty,
+                r.priorQty,
               );
               return {
                 ...r,

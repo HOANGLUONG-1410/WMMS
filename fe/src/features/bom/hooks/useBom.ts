@@ -4,6 +4,7 @@ import { ApiError } from "../../../lib/api/apiError";
 import { bomApi } from "../api/bomApi";
 import type {
   BomDto,
+  BomExcelColumnMappingDto,
   CalculateDemandRequestDto,
   ConfirmBomStagingRequestDto,
   CreateBomRequestDto,
@@ -199,11 +200,19 @@ export function usePreviewBomStaging() {
       file,
       orderItemId,
       productId,
+      columnMapping,
+      targetProductSku,
     }: {
       file: File;
       orderItemId: number;
       productId: number;
-    }) => bomApi.previewBomStaging(file, orderItemId, productId),
+      columnMapping?: BomExcelColumnMappingDto | null;
+      targetProductSku?: string | null;
+    }) =>
+      bomApi.previewBomStaging(file, orderItemId, productId, {
+        columnMapping,
+        targetProductSku,
+      }),
   });
 }
 

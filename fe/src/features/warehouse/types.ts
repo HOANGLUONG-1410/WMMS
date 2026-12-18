@@ -158,7 +158,7 @@ export interface GoodsReceiptHistoryItem {
 }
 
 export interface WarehouseHistoryFilter {
-  txType?: "IN_RECEIPT" | "OUT_ISSUE" | "";
+  txType?: "IN_RECEIPT" | "OUT_ISSUE" | "IN_RETURN" | "";
   search?: string;
   fromDate?: string;
   toDate?: string;
@@ -185,5 +185,6 @@ export interface WarehouseDailyHistoryGroup {
   date: string;
   totalReceiptsCount: number;
   totalIssuesCount: number;
+  totalReturnsCount?: number;
   items: WarehouseHistoryEntry[];
 }

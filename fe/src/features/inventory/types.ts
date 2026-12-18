@@ -27,6 +27,10 @@ export interface MaterialOrderAllocationDto {
   orderItemId: number;
   productSku: string;
   productName: string;
+  materialId?: number;
+  materialCode?: string;
+  materialName?: string;
+  unitOfMeasure?: string;
   requiredQty: number;
   reservedQty: number;
   issuedQty: number;

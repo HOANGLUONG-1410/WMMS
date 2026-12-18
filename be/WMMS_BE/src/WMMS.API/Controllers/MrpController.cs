@@ -222,6 +222,7 @@ public class MrpController : MasterDataControllerBase
     /// </summary>
     /// <param name="orderItemId">ID dòng sản phẩm đơn hàng.</param>
     /// <param name="scrappedQty">Số lượng phế phẩm muốn tính toán (nếu để trống, hệ thống tự động quét từ số lượng lỗi đã hủy).</param>
+    /// <param name="priorReplenishedQty">Tổng số lượng sản phẩm đã cấp bù trước đợt này (tùy chọn, dùng khi xem lại lịch sử từng đợt Đợt 1 / Đợt 2 / Đợt 3).</param>
     /// <param name="cancellationToken">Token hủy tác vụ.</param>
     [HttpGet("order-items/{orderItemId:long}/scrap-replenishment-preview")]
     [Authorize(Roles = $"{RoleConstants.Owner},{RoleConstants.Planner},{RoleConstants.Leader},{RoleConstants.Warehouse},{RoleConstants.Qc},{RoleConstants.Admin}")]
@@ -230,9 +231,10 @@ public class MrpController : MasterDataControllerBase
     public async Task<IActionResult> GetScrapReplenishmentPreviewAsync(
         [FromRoute] long orderItemId,
         [FromQuery] int? scrappedQty,
+        [FromQuery] int? priorReplenishedQty,
         CancellationToken cancellationToken)
     {
-        var result = await _mrpAllocationService.GetScrapReplenishmentPreviewAsync(orderItemId, scrappedQty, cancellationToken);
+        var result = await _mrpAllocationService.GetScrapReplenishmentPreviewAsync(orderItemId, scrappedQty, priorReplenishedQty, cancellationToken);
         return Ok(ApiResponse<ScrapReplenishmentPreviewDto>.Ok(result, "Tính toán định mức và đối soát tồn kho cấp bù phế phẩm thành công."));
     }
 

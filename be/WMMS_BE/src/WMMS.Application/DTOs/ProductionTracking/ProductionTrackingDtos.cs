@@ -52,6 +52,21 @@ public class FinishedGoodsReceiptResultDto
     public string? HandoverNote { get; set; }
     public DateTime CompletedAt { get; set; }
     public string Message { get; set; } = string.Empty;
+
+    /// <summary>Danh sách nguyên vật liệu hao hụt dư đã tự động hoàn trả về kho khi hạng mục hoàn tất 100% sản lượng.</summary>
+    public List<ReturnedUnusedMaterialDto> ReturnedUnusedMaterials { get; set; } = new();
+}
+
+/// <summary>
+/// Chi tiết một nguyên vật liệu hao hụt dư chưa sử dụng được tự động hoàn trả về kho sau khi hoàn tất 100% sản phẩm.
+/// </summary>
+public class ReturnedUnusedMaterialDto
+{
+    public long MaterialId { get; set; }
+    public string MaterialCode { get; set; } = string.Empty;
+    public string MaterialName { get; set; } = string.Empty;
+    public string UnitOfMeasure { get; set; } = string.Empty;
+    public decimal ReturnedQty { get; set; }
 }
 
 /// <summary>

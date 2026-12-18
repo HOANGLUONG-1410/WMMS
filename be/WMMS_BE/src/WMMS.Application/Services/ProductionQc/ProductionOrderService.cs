@@ -192,7 +192,7 @@ public class ProductionOrderService : IProductionOrderService
             .Where(a => a.AllocationStatus != AllocationStatusEnum.RELEASED)
             .ToList();
 
-        var (_, producibleNowQty, issuedNowQty) = CalculateProducibleQuantities(orderItem, activeAllocations, alreadyReleasedQty, remainingQty);
+        var (_, producibleNowQty, issuedNowQty, hasFullGrossMaterials) = CalculateProducibleQuantities(orderItem, activeAllocations, alreadyReleasedQty, remainingQty);
 
         int maxReleasableNowQty;
         if (request.AllowOverdrive)
@@ -207,22 +207,30 @@ public class ProductionOrderService : IProductionOrderService
         }
         else
         {
-            if (orderItem.BomHeader != null && orderItem.BomHeader.BomDetails.Count > 0 && producibleNowQty < remainingQty)
+            if (orderItem.BomHeader != null && orderItem.BomHeader.BomDetails.Count > 0)
             {
-                string detailMsg = producibleNowQty > 0
-                    ? $"Kho chưa đủ vật tư cho toàn bộ {remainingQty} SP còn lại (hiện chỉ đủ nguyên liệu cho tối đa {producibleNowQty}/{remainingQty} SP). Vui lòng đợi đủ 100% vật tư hoặc chọn chế độ Chạy trước (Overdrive) để phát hành trước {producibleNowQty} SP."
-                    : $"Kho chưa có đủ nguyên vật liệu cho sản phẩm '{product.ProductName}' (0/{remainingQty} SP). Vui lòng đợi nhập và giữ chỗ đủ 100% vật tư trước khi phát hành lệnh sản xuất.";
-                throw new DomainException(detailMsg, "INSUFFICIENT_MATERIAL_WAIT_FULL");
+                if (producibleNowQty < remainingQty)
+                {
+                    string detailMsg = producibleNowQty > 0
+                        ? $"Kho chưa đủ vật tư cho toàn bộ {remainingQty} SP còn lại (hiện chỉ đủ nguyên liệu cho tối đa {producibleNowQty}/{remainingQty} SP). Vui lòng đợi đủ 100% vật tư hoặc chọn chế độ Chạy trước (Overdrive) để phát hành trước {producibleNowQty} SP."
+                        : $"Kho chưa có đủ nguyên vật liệu cho sản phẩm '{product.ProductName}' (0/{remainingQty} SP). Vui lòng đợi nhập và giữ chỗ đủ 100% vật tư trước khi phát hành lệnh sản xuất.";
+                    throw new DomainException(detailMsg, "INSUFFICIENT_MATERIAL_WAIT_FULL");
+                }
+
+                if (!hasFullGrossMaterials)
+                {
+                    throw new DomainException(
+                        $"Kho đã đủ nguyên liệu để làm đủ {remainingQty}/{remainingQty} SP nhưng chưa bổ sung đủ quỹ hao hụt dự phòng BOM ({orderItem.BomHeader.ScrapRatePercent:0.##}%). Vui lòng bổ sung đủ hao hụt hoặc chọn chế độ Chạy trước (Overdrive) để sản xuất đủ {remainingQty} SP.",
+                        "INSUFFICIENT_MATERIAL_WAIT_FULL");
+                }
             }
             maxReleasableNowQty = remainingQty;
         }
 
-        // [SC-19 CORE]: Bước 4 - Thuật toán tách lô thông minh theo công suất trạm máy (BR-005, UC-62)
-        // - Trường hợp 1: Phân bổ tùy chỉnh (CustomBatchSplits): kiểm tra tổng số lượng các lô con không vượt quá maxReleasableNowQty.
-        // - Trường hợp 2: Tự động chia theo công suất trạm (StationCapacity, mặc định 100 SP/lô) trên maxReleasableNowQty.
+        // [SC-19 CORE]: Bước 4 - Xác định sản lượng phát hành (mặc định gộp 1 lô duy nhất, không chia lô tự động)
         List<int> splits;
-        int stationCapacity = request.MaxBatchSize.GetValueOrDefault(100);
-        if (stationCapacity <= 0) stationCapacity = 100;
+        int stationCapacity = request.MaxBatchSize.GetValueOrDefault(maxReleasableNowQty);
+        if (stationCapacity <= 0) stationCapacity = maxReleasableNowQty;
 
         if (request.CustomBatchSplits != null && request.CustomBatchSplits.Count > 0)
         {
@@ -243,9 +251,7 @@ public class ProductionOrderService : IProductionOrderService
         }
         else
         {
-            // [2. PHƯƠNG THỨC PHÂN BỔ KÍCH THƯỚC LÔ (BATCH SIZE STRATEGY)]:
-            // • Phương thức 1 ("Gộp 1 lô duy nhất"): MaxBatchSize >= maxReleasableNowQty -> tạo 1 lô duy nhất.
-            // • Phương thức 2 ("BatchSize chung"): MaxBatchSize = công suất trạm -> tự động chia đều các lô N = ceil(Q / C).
+            // Mặc định phát hành 1 lô duy nhất cho toàn bộ số lượng phát hành của sản phẩm
             splits = new List<int>();
             int temp = maxReleasableNowQty;
             while (temp > 0)
@@ -264,9 +270,8 @@ public class ProductionOrderService : IProductionOrderService
 
         int? holdPointSeq = null;
 
-        // [SC-19 CORE & BR-008]: Bước 6 - Xác định trạng thái kích hoạt của các lô vừa phát hành
-        // Lưu ý: Thủ kho xuất kho theo định mức Net (IssuedQty) và giữ lại phần quỹ hao hụt BOM (ReservedQty),
-        // nên điều kiện đã xuất đủ là AllocationStatus == ISSUED_TO_SHOP, IssuedNowQty >= tổng phát hành và (IssuedQty + ReservedQty >= RequiredQty).
+        // [SC-19 CORE & BR-008]: Bước 6 - Xác định trạng thái kích hoạt của lô vừa phát hành
+        // Thủ kho xuất đủ 100% vật tư theo định mức BOM (Gross có hao hụt) -> AllocationStatus == ISSUED_TO_SHOP và IssuedNowQty >= tổng phát hành.
         bool isIssuedToShop = activeAllocations.Any() &&
                               issuedNowQty >= splits.Sum() &&
                               activeAllocations.All(a =>
@@ -2235,10 +2240,17 @@ public class ProductionOrderService : IProductionOrderService
                 batchCode = $"{baseRepCode}-{counter:D2}";
             }
 
+            var primaryMainBatch = existingOrderBatches
+                .Where(b => b.BatchType == BatchTypeEnum.MAIN_CARD)
+                .OrderBy(b => b.BatchStatus == BatchStatusEnum.DONE ? 1 : 0)
+                .ThenBy(b => b.BatchId)
+                .FirstOrDefault();
+
             var replenishBatch = new ProductionBatch
             {
                 BatchCode = batchCode,
                 OrderItemId = orderItem.OrderItemId,
+                ParentBatchId = primaryMainBatch?.BatchId,
                 BatchType = BatchTypeEnum.REPLENISH_LOT,
                 BatchQty = request.ReplenishQty,
                 CurrentStageSeq = 1,
@@ -2911,12 +2923,28 @@ public class ProductionOrderService : IProductionOrderService
             throw new DomainException("Lô phụ không còn số lượng đạt chuẩn để gộp lô.", "EMPTY_SUB_BATCH_QTY");
         }
 
-        if (!subBatch.ParentBatchId.HasValue)
+        ProductionBatch? mainBatch = null;
+        if (subBatch.ParentBatchId.HasValue)
         {
-            throw new DomainException("Lô phụ không có thông tin liên kết với lô sản xuất chính.", "MISSING_PARENT_BATCH");
+            mainBatch = await _batchRepository.GetByIdAsync(subBatch.ParentBatchId.Value, cancellationToken);
+        }
+        else if (subBatch.BatchType == BatchTypeEnum.REPLENISH_LOT)
+        {
+            // Hỗ trợ gộp các lô sản xuất bù cũ chưa gán ParentBatchId vào lô chính đang hoạt động ở cùng công đoạn của cùng OrderItem
+            var siblingBatches = await _batchRepository.GetByOrderItemIdAsync(subBatch.OrderItemId, cancellationToken);
+            var targetMain = siblingBatches
+                .Where(b => b.BatchType == BatchTypeEnum.MAIN_CARD && b.BatchStatus != BatchStatusEnum.DONE)
+                .OrderByDescending(b => b.CurrentStageSeq == subBatch.CurrentStageSeq ? 1 : 0)
+                .ThenBy(b => b.BatchId)
+                .FirstOrDefault();
+
+            if (targetMain != null)
+            {
+                mainBatch = await _batchRepository.GetByIdAsync(targetMain.BatchId, cancellationToken);
+                subBatch.ParentBatchId = targetMain.BatchId;
+            }
         }
 
-        var mainBatch = await _batchRepository.GetByIdAsync(subBatch.ParentBatchId.Value, cancellationToken);
         if (mainBatch == null)
         {
             throw new NotFoundException("Không tìm thấy lô sản xuất chính tương ứng để gộp lô.");
@@ -3124,10 +3152,11 @@ public class ProductionOrderService : IProductionOrderService
     }
 
     /// <summary>
-    /// Đối chiếu vật tư đã giữ chỗ / xuất kho cho một <see cref="OrderItem"/> theo định mức BOM
-    /// để tính số lượng sản phẩm tối đa có thể sản xuất lũy kế và số lượng có thể phát hành ngay lúc này (Partial Overdrive).
+    /// Đối chiếu vật tư đã giữ chỗ / xuất kho cho một <see cref="OrderItem"/> theo **Định mức Tịnh (NetQtyPerUnit)**
+    /// để tính số lượng sản phẩm tối đa có thể sản xuất lũy kế (<c>MaxCumulativeProducibleQty</c>), số lượng phát hành ngay (<c>ProducibleNowQty</c>),
+    /// số lượng đã xuất kho (<c>IssuedNowQty</c>) và cờ đã đủ 100% cả quỹ hao hụt dự phòng BOM (<c>HasFullGrossMaterials</c>).
     /// </summary>
-    private static (int MaxCumulativeProducibleQty, int ProducibleNowQty, int IssuedNowQty) CalculateProducibleQuantities(
+    private static (int MaxCumulativeProducibleQty, int ProducibleNowQty, int IssuedNowQty, bool HasFullGrossMaterials) CalculateProducibleQuantities(
         OrderItem orderItem,
         List<MaterialAllocation> activeAllocations,
         int alreadyReleasedQty,
@@ -3136,40 +3165,51 @@ public class ProductionOrderService : IProductionOrderService
         var bom = orderItem.BomHeader;
         if (bom == null || bom.BomDetails == null || bom.BomDetails.Count == 0)
         {
-            return (orderItem.OrderedQty, remainingQty, remainingQty);
+            return (orderItem.OrderedQty, remainingQty, remainingQty, true);
         }
 
         int maxCumulative = orderItem.OrderedQty;
         int maxCumulativeIssued = orderItem.OrderedQty;
+        bool hasFullGrossMaterials = true;
         var groupedDetails = bom.BomDetails.GroupBy(d => d.MaterialId).ToList();
 
         foreach (var group in groupedDetails)
         {
-            decimal perUnitGross = group.Sum(d =>
-                d.GrossTotalDemand > 0m && orderItem.OrderedQty > 0
-                    ? d.GrossTotalDemand / orderItem.OrderedQty
-                    : d.NetQtyPerUnit * (1m + bom.ScrapRatePercent / 100m));
-
-            if (perUnitGross <= 0m) continue;
             decimal perUnitNet = group.Sum(d => d.NetQtyPerUnit);
+            decimal totalGrossRequired = group.Sum(d =>
+                d.GrossTotalDemand > 0m
+                    ? d.GrossTotalDemand
+                    : (d.NetQtyPerUnit * orderItem.OrderedQty) * (1m + bom.ScrapRatePercent / 100m));
 
-            decimal coveredQty = activeAllocations
+            if (perUnitNet <= 0m) continue;
+
+            var matAllocs = activeAllocations
                 .Where(a => a.MaterialId == group.Key)
-                .Sum(a => a.ReservedQty + a.IssuedQty);
+                .ToList();
 
-            decimal issuedQty = activeAllocations
-                .Where(a => a.MaterialId == group.Key)
-                .Sum(a => a.IssuedQty);
+            decimal coveredQty = matAllocs.Sum(a => a.ReservedQty + a.IssuedQty);
+            decimal issuedQty = matAllocs.Sum(a => a.IssuedQty);
 
-            int producibleByMaterial = (int)Math.Floor((coveredQty + 0.0001m) / perUnitGross);
+            // Tương thích ngược cho các đơn cũ đã được Thủ kho xuất đủ theo định mức Tịnh (ISSUED_TO_SHOP) trước bản vá xuất Gross
+            bool isLegacyFullNetIssued = matAllocs.Count > 0
+                && matAllocs.All(a => a.AllocationStatus == AllocationStatusEnum.ISSUED_TO_SHOP)
+                && issuedQty + 0.0001m >= perUnitNet * orderItem.OrderedQty;
+
+            // Kiểm tra đã đủ 100% BOM (gồm cả quỹ hao hụt dự phòng) hay chưa
+            bool hasFullGrossForMat = isLegacyFullNetIssued || coveredQty + 0.0001m >= totalGrossRequired;
+            if (!hasFullGrossForMat)
+            {
+                hasFullGrossMaterials = false;
+            }
+
+            // Số sản phẩm làm được luôn chia theo Định mức Tịnh 1 SP (perUnitNet)
+            int producibleByMaterial = (int)Math.Floor((coveredQty + 0.0001m) / perUnitNet);
             if (producibleByMaterial < maxCumulative)
             {
                 maxCumulative = producibleByMaterial;
             }
 
-            int issuedByMaterial = perUnitNet > 0m
-                ? (int)Math.Floor((issuedQty + 0.0001m) / perUnitNet)
-                : maxCumulativeIssued;
+            int issuedByMaterial = (int)Math.Floor((issuedQty + 0.0001m) / perUnitNet);
             if (issuedByMaterial < maxCumulativeIssued)
             {
                 maxCumulativeIssued = issuedByMaterial;
@@ -3180,13 +3220,12 @@ public class ProductionOrderService : IProductionOrderService
         maxCumulativeIssued = Math.Clamp(maxCumulativeIssued, 0, orderItem.OrderedQty);
         int producibleNow = Math.Min(remainingQty, Math.Max(0, maxCumulative - alreadyReleasedQty));
         int issuedNow = Math.Min(remainingQty, Math.Max(0, maxCumulativeIssued - alreadyReleasedQty));
-        return (maxCumulative, producibleNow, issuedNow);
+        return (maxCumulative, producibleNow, issuedNow, hasFullGrossMaterials);
     }
 
     /// <summary>
-    /// Đối chiếu lượng nguyên liệu còn lại trong kho/phân bổ dành cho một lô đang tạm khóa (<paramref name="targetBatch"/>),
-    /// có tính đến phần nguyên liệu hao hụt thừa ra (<c>ScrapRatePercent</c>) của các sản phẩm đã bị hủy phế phẩm,
-    /// và đồng thời cộng tỷ lệ hao hụt BOM (<c>1 + ScrapRatePercent / 100</c>) cho số sản phẩm sản xuất mới/bù.
+    /// Đối chiếu lượng nguyên liệu còn lại trong kho/phân bổ dành cho một lô đang tạm khóa (<paramref name="targetBatch"/>)
+    /// theo đúng **Định mức Tịnh (NetQtyPerUnit)** để xác định số sản phẩm tối đa có thể sản xuất từ nguyên liệu hiện có.
     /// </summary>
     private static int CalculateProducibleForLockedBatch(
         OrderItem orderItem,
@@ -3221,28 +3260,16 @@ public class ProductionOrderService : IProductionOrderService
         foreach (var group in groupedDetails)
         {
             decimal perUnitNet = group.Sum(d => d.NetQtyPerUnit);
-            decimal perUnitGross = group.Sum(d =>
-                d.GrossTotalDemand > 0m && orderItem.OrderedQty > 0
-                    ? d.GrossTotalDemand / orderItem.OrderedQty
-                    : d.NetQtyPerUnit * (1m + bom.ScrapRatePercent / 100m));
-
-            if (perUnitGross <= 0m) continue;
+            if (perUnitNet <= 0m) continue;
 
             decimal coveredQty = activeAllocations
                 .Where(a => a.MaterialId == group.Key)
                 .Sum(a => a.ReservedQty + a.IssuedQty);
 
-            // Các SP còn sống/đang chạy của lô chính giữ nguyên định mức gộp (có hao hụt); các SP đã hủy phế phẩm và lô bù tiêu hao phần định mức Tịnh (Net)
-            // -> phần hao hụt thừa ra từ các SP hỏng được giữ lại để bù sản phẩm mới theo đúng định mức Tịnh (không cộng thêm % hao hụt).
-            decimal unitDemandForTarget = targetBatch.BatchType == BatchTypeEnum.REPLENISH_LOT
-                ? perUnitNet
-                : perUnitGross;
-            if (unitDemandForTarget <= 0m) continue;
-
-            decimal consumedQty = (otherActiveOrDoneGoodUnits * perUnitGross) + (otherScrappedUnits * perUnitNet);
+            decimal consumedQty = (otherActiveOrDoneGoodUnits + otherScrappedUnits) * perUnitNet;
             decimal remainingMaterial = Math.Max(0m, coveredQty - consumedQty);
 
-            int producibleByMaterial = (int)Math.Floor((remainingMaterial + 0.0001m) / unitDemandForTarget);
+            int producibleByMaterial = (int)Math.Floor((remainingMaterial + 0.0001m) / perUnitNet);
             if (producibleByMaterial < maxProducible)
             {
                 maxProducible = producibleByMaterial;

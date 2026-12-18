@@ -26,7 +26,15 @@ public interface IRoutingRepository
     /// <summary>
     /// Kiểm tra xem sản phẩm đã đi vào sản xuất hay chưa (có dòng đơn hàng ở trạng thái <c>IN_PROD</c>/<c>DONE</c>
     /// hoặc đã phát hành ít nhất một thẻ lô sản xuất <c>ProductionBatch</c>).
-    /// Dùng để khóa chỉnh sửa quy trình sản xuất sau khi sản phẩm đã bắt đầu sản xuất.
+    /// Dùng để khóa chỉnh sửa quy trình sản xuất trên màn danh mục chung.
     /// </summary>
     Task<bool> IsProductInProductionAsync(long productId);
+
+    /// <summary>
+    /// Kiểm tra xem quy trình sản xuất của một dòng đơn hàng cụ thể (<paramref name="orderItemId"/>) đã bị khóa chưa.
+    /// Khóa sau khi BOM của dòng hàng đó đã được phê duyệt (<c>READY_FOR_PRODUCTION</c>, <c>APPROVED</c>, <c>WAITING_FOR_MATERIALS</c>)
+    /// hoặc dòng hàng đã đi vào sản xuất (<c>IN_PROD</c>, <c>DONE</c>, đã phát hành lô sản xuất).
+    /// Khi dòng hàng chưa tạo BOM hoặc BOM đang ở trạng thái Bản nháp (<c>DRAFT</c>), trả về <c>false</c> để cho phép chỉnh sửa.
+    /// </summary>
+    Task<bool> IsOrderItemRoutingLockedAsync(long orderItemId);
 }

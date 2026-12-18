@@ -681,6 +681,51 @@ public class NotificationHubService : INotificationHubService
     }
 
     /// <inheritdoc />
+    public async Task NotifyUnusedScrapReturnedToWarehouseAsync(
+        long orderItemId,
+        string poNumber,
+        string? spaceKey,
+        string productSku,
+        string productName,
+        string materialsSummary,
+        int materialsCount,
+        long? actorUserId = null,
+        CancellationToken cancellationToken = default)
+    {
+        var (itemSpaceKey, resolvedPo) = await TryResolveOrderContextByItemIdAsync(orderItemId, cancellationToken);
+        var effectiveSpaceKey = !string.IsNullOrWhiteSpace(spaceKey) ? spaceKey : itemSpaceKey;
+        var effectivePo = !string.IsNullOrWhiteSpace(poNumber) ? poNumber : (resolvedPo ?? $"ITEM-{orderItemId}");
+        var skuLabel = !string.IsNullOrWhiteSpace(productSku) ? productSku : productName;
+
+        var title = $"Trả nguyên liệu hao hụt dư về kho ({skuLabel})";
+        var message = $"Sản phẩm {skuLabel} (đơn {effectivePo}) đã hoàn thành 100% sản lượng. Hệ thống đã tự động cộng trả {materialsCount} loại nguyên liệu hao hụt dư về kho (lưu lịch sử Trả nguyên liệu): {materialsSummary}.";
+
+        await SaveAndPushAsync(new CreateSystemNotificationRequest
+        {
+            TargetRole = RoleConstants.Warehouse,
+            EventType = "UNUSED_SCRAP_RETURNED",
+            Title = title,
+            Message = message,
+            ReferenceCode = effectivePo,
+            SpaceKey = effectiveSpaceKey,
+            ActionUrl = "/warehouse/history?tab=daily&txType=IN_RETURN",
+            CreatedBy = actorUserId
+        }, cancellationToken);
+
+        await SaveAndPushAsync(new CreateSystemNotificationRequest
+        {
+            TargetRole = RoleConstants.Owner,
+            EventType = "UNUSED_SCRAP_RETURNED",
+            Title = title,
+            Message = message,
+            ReferenceCode = effectivePo,
+            SpaceKey = effectiveSpaceKey,
+            ActionUrl = "/warehouse/history?tab=daily&txType=IN_RETURN",
+            CreatedBy = actorUserId
+        }, cancellationToken);
+    }
+
+    /// <inheritdoc />
     public async Task BroadcastRealtimeSyncAsync(
         string eventType,
         string? spaceKey = null,

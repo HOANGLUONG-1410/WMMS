@@ -542,21 +542,6 @@ public class MrpAllocationService : IMrpAllocationService
             }
         }
 
-        // Tính định mức Net (không tính hao hụt) cho từng cặp (OrderItemId, MaterialId) để lần xuất kho ban đầu
-        // chỉ xuất đúng lượng thực cần xuống xưởng; phần hao hụt giữ lại ở kho và chỉ xuất thêm khi xưởng gặp lỗi/cấp bù.
-        var bomNetQtyMap = new Dictionary<(long OrderItemId, long MaterialId), decimal>();
-        foreach (var oi in orderItemsWithBom)
-        {
-            if (oi.BomHeader?.BomDetails == null || oi.BomHeader.BomDetails.Count == 0) continue;
-            foreach (var g in oi.BomHeader.BomDetails.GroupBy(d => d.MaterialId))
-            {
-                var rawNet = g.Sum(d => d.NetQtyPerUnit * oi.OrderedQty);
-                var uom = g.First().Material?.UnitOfMeasure;
-                var netQty = UomConversionHelper.RoundQuantityByUom(rawNet, uom);
-                bomNetQtyMap[(oi.OrderItemId, g.Key)] = netQty;
-            }
-        }
-
         var now = DateTime.UtcNow;
         var issuedDtos = new List<MaterialOrderAllocationDto>();
         var transactions = new List<InventoryTransaction>();
@@ -567,23 +552,9 @@ public class MrpAllocationService : IMrpAllocationService
         {
             foreach (var alloc in activeReserved)
             {
-                decimal qtyToIssue;
-                decimal wastageToRelease = 0m;
-
-                if (bomNetQtyMap.TryGetValue((alloc.OrderItemId, alloc.MaterialId), out var bomNetQty)
-                    && bomNetQty > 0m
-                    && alloc.IssuedQty < bomNetQty)
-                {
-                    // Xuất kho ban đầu: chỉ xuất tối đa bằng định mức thực Net (không xuất trước phần hao hụt)
-                    var remainingNetNeed = Math.Max(0m, Math.Round(bomNetQty - alloc.IssuedQty, 4));
-                    qtyToIssue = Math.Min(alloc.ReservedQty, remainingNetNeed);
-                    wastageToRelease = Math.Max(0m, Math.Round(alloc.ReservedQty - qtyToIssue, 4));
-                }
-                else
-                {
-                    // Trường hợp xuất cấp bù phế phẩm (đã xuất đủ Net trước đó) hoặc không có BOM: xuất toàn bộ phần đang giữ chỗ
-                    qtyToIssue = alloc.ReservedQty;
-                }
+                // Xuất đủ 100% số lượng đã giữ chỗ theo đúng định mức BOM (Gross có hao hụt)
+                // để đồng nhất tuyệt đối giữa BOM, Đối chiếu tồn kho (MRP), Xuất kho và Sản xuất.
+                var qtyToIssue = alloc.ReservedQty;
 
                 if (stockMap.TryGetValue(alloc.MaterialId, out var stock))
                 {
@@ -591,33 +562,17 @@ public class MrpAllocationService : IMrpAllocationService
                     {
                         stock.IssueAllocatedStock(qtyToIssue);
                     }
-                    if (wastageToRelease > 0m)
-                    {
-                        // Giải phóng phần dự phòng hao hụt chưa dùng về lại tồn kho khả dụng (vẫn nằm nguyên trong kho)
-                        stock.ReleaseAllocation(wastageToRelease);
-                    }
                     await _materialStockRepository.UpdateAsync(stock);
                 }
 
                 alloc.IssuedQty = Math.Round(alloc.IssuedQty + qtyToIssue, 4);
                 alloc.ReservedQty = 0m;
 
-                if (bomNetQtyMap.TryGetValue((alloc.OrderItemId, alloc.MaterialId), out var netTarget)
-                    && netTarget > 0m
-                    && alloc.IssuedQty >= netTarget
-                    && wastageToRelease > 0m)
-                {
-                    // Đã xuất đủ 100% định mức thực (không hao hụt) -> đồng bộ RequiredQty = IssuedQty để không báo thiếu giả
-                    alloc.RequiredQty = alloc.IssuedQty;
-                    alloc.AllocationStatus = AllocationStatusEnum.ISSUED_TO_SHOP;
-                }
-                else
-                {
-                    // Chỉ đánh dấu ISSUED_TO_SHOP khi đã xuất đủ RequiredQty; nếu xuất dở dang giữ RESERVED để GRN tiếp tục phân bổ phần thiếu
-                    alloc.AllocationStatus = alloc.IssuedQty >= alloc.RequiredQty
-                        ? AllocationStatusEnum.ISSUED_TO_SHOP
-                        : AllocationStatusEnum.RESERVED;
-                }
+                // Chỉ đánh dấu ISSUED_TO_SHOP khi đã xuất đủ RequiredQty (dung sai làm tròn 0.0001);
+                // nếu xuất một phần (Overdrive) giữ RESERVED để GRN tiếp tục phân bổ phần còn thiếu.
+                alloc.AllocationStatus = alloc.IssuedQty + 0.0001m >= alloc.RequiredQty
+                    ? AllocationStatusEnum.ISSUED_TO_SHOP
+                    : AllocationStatusEnum.RESERVED;
                 await _materialAllocationRepository.UpdateAsync(alloc);
 
                 if (qtyToIssue > 0m)
@@ -641,17 +596,17 @@ public class MrpAllocationService : IMrpAllocationService
                 await _materialStockRepository.AddTransactionsRangeAsync(transactions, cancellationToken);
             }
 
-            // Chỉ mở khóa lô LOCKED và chốt chặn Hold Point cho các OrderItem đã xuất kho ĐỦ 100% vật tư (UC-59, BR-PRD-01)
+            // Chỉ mở khóa lô LOCKED và chốt chặn Hold Point cho các OrderItem đã xuất kho ĐỦ 100% vật tư theo định mức BOM (UC-59, BR-PRD-01)
             var fullyIssuedOrderItemIds = allocations
                 .Where(a => a.AllocationStatus != AllocationStatusEnum.RELEASED)
                 .GroupBy(a => a.OrderItemId)
-                .Where(g => g.All(a => a.AllocationStatus == AllocationStatusEnum.ISSUED_TO_SHOP && a.IssuedQty >= a.RequiredQty))
+                .Where(g => g.All(a => a.AllocationStatus == AllocationStatusEnum.ISSUED_TO_SHOP && a.IssuedQty + 0.0001m >= a.RequiredQty))
                 .Select(g => g.Key)
                 .ToHashSet();
 
             var batches = await _unitOfWork.ProductionBatches.GetByOrderIdAsync(orderId, cancellationToken);
-            // [OVERDRIVE - XUẤT KHO MỘT PHẦN]: Với các OrderItem chưa xuất đủ 100% vật tư, tính số SP đã được xuất đủ nguyên liệu (theo định mức tịnh)
-            // và chỉ mở khóa các lô Overdrive (theo thứ tự phát hành) mà tổng số lượng được phủ bởi lượng nguyên liệu đã xuất.
+            // [OVERDRIVE - XUẤT KHO MỘT PHẦN]: Với các OrderItem chưa xuất đủ 100% BOM (gồm hao hụt), tính số SP đã được xuất đủ nguyên liệu
+            // theo Định mức Tịnh (perUnitNet) và chỉ mở khóa các lô Overdrive mà tổng số lượng được phủ bởi lượng nguyên liệu Tịnh đã xuất.
             var partialEligibleBatchIds = new HashSet<long>();
             foreach (var oi in orderItemsWithBom)
             {
@@ -1238,6 +1193,7 @@ public class MrpAllocationService : IMrpAllocationService
     public async Task<ScrapReplenishmentPreviewDto> GetScrapReplenishmentPreviewAsync(
         long orderItemId,
         int? overrideScrappedQty = null,
+        int? overridePriorReplenishedQty = null,
         CancellationToken cancellationToken = default)
     {
         var orderItem = await _orderItemRepository.GetByIdWithFullMrpGraphAsync(orderItemId, cancellationToken);
@@ -1297,19 +1253,25 @@ public class MrpAllocationService : IMrpAllocationService
         var (isFullMainReleasedPreview, replenishAfterFullPreview, overdriveReplenishBeforeFullPreview) =
             GetMainReleaseState(batches, orderItem.OrderedQty);
 
+        // Nếu caller truyền priorReplenishedQty (VD: Chủ xưởng xem lại từng đợt cấp bù lịch sử Đợt 1 / Đợt 2 / Đợt 3),
+        // tính quỹ hao hụt còn lại đúng tại thời điểm trước đợt đó.
+        // Lưu ý: Không truyền existingAllocationRequiredQty vào Preview để tránh việc QC vừa gửi đơn (cộng sẵn extra vào RequiredQty)
+        // làm mất phần hao hụt còn dư khi Chủ xưởng mở Modal phê duyệt cùng đợt đó.
+        var effectivePriorReplenishQty = overridePriorReplenishedQty.HasValue && overridePriorReplenishedQty.Value >= 0
+            ? overridePriorReplenishedQty.Value
+            : replenishAfterFullPreview;
+
         var groupedBomDetails = bom.BomDetails
             .GroupBy(d => d.MaterialId)
             .Select(g =>
             {
-                var existingAllocForMat = orderItem.MaterialAllocations
-                    .FirstOrDefault(ma => ma.MaterialId == g.Key && ma.AllocationStatus != AllocationStatusEnum.RELEASED);
                 var calc = ComputeScrapReplenishmentDemandWithInitialAllowance(
                     g,
                     orderItem.OrderedQty,
                     bom.ScrapRatePercent,
-                    replenishAfterFullPreview,
+                    effectivePriorReplenishQty,
                     scrappedQty,
-                    existingAllocForMat?.RequiredQty,
+                    null,
                     isFullMainReleasedPreview,
                     overdriveReplenishBeforeFullPreview);
                 return new
@@ -1583,15 +1545,13 @@ public class MrpAllocationService : IMrpAllocationService
                     .GroupBy(d => d.MaterialId)
                     .Select(g =>
                     {
-                        var existingAlloc = item.MaterialAllocations
-                            .FirstOrDefault(ma => ma.MaterialId == g.Key && ma.AllocationStatus != AllocationStatusEnum.RELEASED);
                         var calc = ComputeScrapReplenishmentDemandWithInitialAllowance(
                             g,
                             item.OrderedQty,
                             item.BomHeader.ScrapRatePercent,
                             repAfterFullList,
                             missingQty,
-                            existingAlloc?.RequiredQty,
+                            null,
                             isFullMainRelList,
                             ovrRepBeforeFullList);
                         return new
@@ -2266,12 +2226,14 @@ public class MrpAllocationService : IMrpAllocationService
                 var alloc = item.MaterialAllocations
                     .FirstOrDefault(ma => ma.MaterialId == line.MaterialId && ma.AllocationStatus != AllocationStatusEnum.RELEASED);
 
-                var effectiveGrossDemand = alloc != null
-                    ? Math.Max(line.GrossDemand, alloc.RequiredQty)
-                    : line.GrossDemand;
+                var effectiveGrossDemand = item.Status == OrderItemStatusEnum.DONE && alloc != null
+                    ? alloc.RequiredQty
+                    : (alloc != null ? Math.Max(line.GrossDemand, alloc.RequiredQty) : line.GrossDemand);
                 var reservedQty = alloc?.ReservedQty ?? 0m;
                 var issuedQty = alloc?.IssuedQty ?? 0m;
-                var unfulfilled = Math.Max(0m, Math.Round(effectiveGrossDemand - (reservedQty + issuedQty), 4));
+                var unfulfilled = item.Status == OrderItemStatusEnum.DONE
+                    ? 0m
+                    : Math.Max(0m, Math.Round(effectiveGrossDemand - (reservedQty + issuedQty), 4));
 
                 if (unfulfilled > 0m)
                 {
@@ -2656,11 +2618,13 @@ public class MrpAllocationService : IMrpAllocationService
         var factor = 1m + (scrapRatePercent / 100m);
         var netQtyPerUnit = Math.Round(list.Sum(d => d.NetQtyPerUnit), 4);
 
-        // Giữ nguyên số thực chính xác ở các bước tính toán trung gian để phép nhân (SL × ĐM × (1 + %)) hoàn toàn khớp toán học
-        var baseNet = Math.Round(list.Sum(d => d.NetQtyPerUnit * orderedQty), 4);
-        var baseGrossExact = Math.Round(baseNet * factor, 4);
-        var initialScrapAllowance = Math.Round(Math.Max(0m, baseGrossExact - baseNet), 4);
+        // Giữ nguyên số thực chính xác ở các bước tính toán trung gian; riêng ĐVT rời rạc (PCS, cái, bộ...) dùng số nguyên thực xuất theo BOM
+        var isDiscrete = UomConversionHelper.IsDiscreteUnit(uom);
+        var rawBaseNet = Math.Round(list.Sum(d => d.NetQtyPerUnit * orderedQty), 4);
+        var baseNet = isDiscrete ? UomConversionHelper.RoundQuantityByUom(rawBaseNet, uom) : rawBaseNet;
         var baseGrossForAllocationCheck = list.Sum(d => CalculateDemandForQuantity(d, orderedQty, scrapRatePercent));
+        var baseGrossExact = isDiscrete ? baseGrossForAllocationCheck : Math.Round(baseNet * factor, 4);
+        var initialScrapAllowance = Math.Round(Math.Max(0m, baseGrossExact - baseNet), 4);
 
         decimal remainingInitialScrap;
         if (!isFullMainOrderReleased)

@@ -123,6 +123,7 @@ public interface IMrpAllocationService
     Task<ScrapReplenishmentPreviewDto> GetScrapReplenishmentPreviewAsync(
         long orderItemId,
         int? overrideScrappedQty = null,
+        int? overridePriorReplenishedQty = null,
         CancellationToken cancellationToken = default);
 
     /// <summary>

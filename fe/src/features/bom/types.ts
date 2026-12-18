@@ -142,22 +142,57 @@ export interface BomStagingRowDto {
   subAssemblyName?: string | null;
   componentPartName?: string | null;
   componentDimensionSpec?: string | null;
+  dimensionSpec?: string | null;
   rawPiecesPerUnit?: number | null;
   availableStock?: number;
   notes?: string | null;
   resolvedMaterialId?: number | null;
+  isNewMaterial?: boolean;
   isValid: boolean;
   errors: string[];
+}
+
+export interface ExcelDetectedColumnDto {
+  colIndex: number;
+  columnLetter: string;
+  headerText: string;
+  sampleValue: string;
+}
+
+export interface BomExcelColumnMappingDto {
+  sheetName?: string | null;
+  parseMode?: "AUTO" | "STANDARD" | "WORKSHOP_DIMENSIONS" | string | null;
+  headerRowIndex?: number | null;
+  dimensionUnit?: "cm" | "mm" | string | null;
+  colMaterialCode?: number | null;
+  colMaterialName?: number | null;
+  colMaterialGroup?: number | null;
+  colUnitOfMeasure?: number | null;
+  colNetQtyPerUnit?: number | null;
+  colNotes?: number | null;
+  colStt?: number | null;
+  colPartName?: number | null;
+  colLength?: number | null;
+  colWidth?: number | null;
+  colThickness?: number | null;
+  colPiecesPerUnit?: number | null;
 }
 
 export interface BomStagingPreviewDto {
   fileName: string;
   sheetName: string;
+  availableSheets?: string[];
+  detectedParseMode?: "STANDARD" | "WORKSHOP_DIMENSIONS" | string;
+  detectedHeaderRowIndex?: number;
+  detectedColumns?: ExcelDetectedColumnDto[];
+  appliedMapping?: BomExcelColumnMappingDto;
+  rawPreviewRows?: string[][];
   detectedProductSku?: string | null;
   detectedProductDimensions?: string | null;
   totalRows: number;
   validRows: number;
   errorRows: number;
+  newMaterialsCount?: number;
   hasErrors: boolean;
   rows: BomStagingRowDto[];
 }
@@ -186,4 +221,7 @@ export interface OrderSpaceLineItemForBom {
   scrapRatePct?: number | null;
   itemStatus: string;
   bomLifecycleBadge: string;
+  producibleNowQty?: number;
+  hasFullGrossMaterials?: boolean;
+  isMaterialIssuedToShop?: boolean;
 }

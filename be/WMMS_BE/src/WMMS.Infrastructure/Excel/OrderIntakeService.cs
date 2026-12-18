@@ -804,9 +804,13 @@ public class OrderIntakeService : IOrderIntakeService
             .Include(s => s.CustomerOrder)
                 .ThenInclude(o => o.OrderItems)
                     .ThenInclude(oi => oi.BomHeader)
+                        .ThenInclude(bh => bh!.BomDetails)
             .Include(s => s.CustomerOrder)
                 .ThenInclude(o => o.OrderItems)
                     .ThenInclude(oi => oi.MaterialAllocations)
+            .Include(s => s.CustomerOrder)
+                .ThenInclude(o => o.OrderItems)
+                    .ThenInclude(oi => oi.ProductionBatches)
             .AsQueryable();
 
         OrderSpace? space = null;
@@ -855,6 +859,58 @@ public class OrderIntakeService : IOrderIntakeService
                     _ => "PENDING_BOM"
                 };
 
+            var activeItemAllocs = oi.MaterialAllocations
+                .Where(a => a.AllocationStatus != AllocationStatusEnum.RELEASED)
+                .ToList();
+            var isMaterialIssuedToShop = activeItemAllocs.Count > 0 &&
+                activeItemAllocs.All(a => a.AllocationStatus == AllocationStatusEnum.ISSUED_TO_SHOP);
+
+            var alreadyReleasedQty = oi.ProductionBatches
+                .Where(b => b.BatchType is BatchTypeEnum.MAIN_CARD or BatchTypeEnum.REWORK_SUB_CARD or BatchTypeEnum.REPLENISH_LOT)
+                .Sum(b => b.BatchQty);
+            var remainingQty = Math.Max(0, oi.OrderedQty - alreadyReleasedQty);
+
+            int producibleNowQty = 0;
+            bool hasFullGrossMaterials = false;
+
+            if (remainingQty > 0 && oi.BomHeader != null && oi.BomHeader.BomDetails.Count > 0)
+            {
+                var scrapFactor = 1m + (oi.BomHeader.ScrapRatePercent / 100m);
+                var bomByMaterial = oi.BomHeader.BomDetails
+                    .GroupBy(d => d.MaterialId)
+                    .Select(g => new { MaterialId = g.Key, NetQtyPerUnit = g.Sum(x => x.NetQtyPerUnit) })
+                    .Where(x => x.NetQtyPerUnit > 0m)
+                    .ToList();
+
+                if (bomByMaterial.Count > 0 && activeItemAllocs.Count > 0)
+                {
+                    int minProducibleTotal = oi.OrderedQty;
+                    bool allGrossMet = true;
+
+                    foreach (var bomLine in bomByMaterial)
+                    {
+                        var availableForMat = activeItemAllocs
+                            .Where(a => a.MaterialId == bomLine.MaterialId)
+                            .Sum(a => a.ReservedQty + a.IssuedQty);
+
+                        var totalUnitsForMat = (int)Math.Floor((availableForMat + 0.000001m) / bomLine.NetQtyPerUnit);
+                        if (totalUnitsForMat < minProducibleTotal)
+                        {
+                            minProducibleTotal = totalUnitsForMat;
+                        }
+
+                        var requiredGrossForOrder = bomLine.NetQtyPerUnit * scrapFactor * oi.OrderedQty;
+                        if (availableForMat + 0.00005m < requiredGrossForOrder)
+                        {
+                            allGrossMet = false;
+                        }
+                    }
+
+                    producibleNowQty = Math.Clamp(minProducibleTotal - alreadyReleasedQty, 0, remainingQty);
+                    hasFullGrossMaterials = allGrossMet && producibleNowQty >= remainingQty;
+                }
+            }
+
             return new OrderSpaceLineItemDto
             {
                 OrderItemId = oi.OrderItemId,
@@ -872,7 +928,10 @@ public class OrderIntakeService : IOrderIntakeService
                 BomId = oi.BomHeader?.BomId,
                 ScrapRatePct = oi.BomHeader?.ScrapRatePercent,
                 ItemStatus = oi.Status.ToString(),
-                BomLifecycleBadge = bomBadge
+                BomLifecycleBadge = bomBadge,
+                ProducibleNowQty = producibleNowQty,
+                HasFullGrossMaterials = hasFullGrossMaterials,
+                IsMaterialIssuedToShop = isMaterialIssuedToShop
             };
         }).ToList();
 

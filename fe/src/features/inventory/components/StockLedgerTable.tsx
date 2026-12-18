@@ -59,6 +59,14 @@ export default function StockLedgerTable({
         label: "Nhập kho GRN",
       };
     }
+    if (upper === "IN_RETURN") {
+      return {
+        badgeClass: "bg-teal-100 text-teal-800 border-teal-300",
+        qtyClass: "text-teal-700",
+        prefix: "+",
+        label: "Trả nguyên liệu",
+      };
+    }
     if (upper === "OUT_ISSUE") {
       return {
         badgeClass: "bg-amber-100 text-amber-800 border-amber-300",
@@ -211,6 +219,7 @@ export default function StockLedgerTable({
               <option value="ALL">Tất cả loại giao dịch</option>
               <option value="INITIAL_IMPORT">Nhập tồn đầu kỳ</option>
               <option value="IN_RECEIPT">Nhập kho mua hàng</option>
+              <option value="IN_RETURN">Trả nguyên liệu</option>
               <option value="OUT_ISSUE">Xuất kho sản xuất</option>
               <option value="ADJUST">Điều chỉnh kiểm kê</option>
             </select>

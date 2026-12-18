@@ -243,6 +243,22 @@ public interface INotificationHubService
         => Task.CompletedTask;
 
     /// <summary>
+    /// Bước 9C (Finished Goods -> Warehouse / Owner): Phát thông báo khi hạng mục sản phẩm hoàn tất 100% và tự động hoàn trả
+    /// phần nguyên vật liệu hao hụt dư chưa sử dụng về kho (kèm ghi nhận lịch sử loại Trả nguyên liệu - <c>IN_RETURN</c>).
+    /// </summary>
+    Task NotifyUnusedScrapReturnedToWarehouseAsync(
+        long orderItemId,
+        string poNumber,
+        string? spaceKey,
+        string productSku,
+        string productName,
+        string materialsSummary,
+        int materialsCount,
+        long? actorUserId = null,
+        CancellationToken cancellationToken = default)
+        => Task.CompletedTask;
+
+    /// <summary>
     /// Phát sự kiện đồng bộ thời gian thực (<c>RealtimeDataChanged</c>) qua SignalR tới toàn bộ các màn hình đang mở
     /// (ví dụ sau khi khóa BOM, nhập/xuất kho, cập nhật lịch sử kho) để giao diện tự làm mới không cần F5.
     /// </summary>

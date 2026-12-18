@@ -112,22 +112,30 @@ export default function BomBuilderPage() {
       ? spaceLineItems.find((x) => x.orderItemId === orderItemIdParam) || null
       : null;
 
-  const handleOpenRoutingModal = async (item: OrderSpaceLineItemForBom) => {
+  const handleOpenRoutingModal = async (
+    item: OrderSpaceLineItemForBom,
+    isBomLockedFromModal?: boolean,
+  ) => {
     setIsLoadingRouting(true);
     setToastBanner(null);
     try {
       let stages: RoutingStageDto[] = [];
-      let locked = item.itemStatus === "IN_PROD" || item.itemStatus === "DONE";
+      const bomBadgeUpper = String(item.bomLifecycleBadge || "").toUpperCase();
+      let locked =
+        Boolean(isBomLockedFromModal) ||
+        item.itemStatus === "IN_PROD" ||
+        item.itemStatus === "DONE" ||
+        bomBadgeUpper === "READY_FOR_PRODUCTION" ||
+        bomBadgeUpper === "APPROVED" ||
+        bomBadgeUpper === "WAITING_FOR_MATERIALS" ||
+        bomBadgeUpper === "WAITING_MAT" ||
+        bomBadgeUpper === "LOCKED";
       try {
-        const res = await bomApi.getProductRouting(item.productId);
-        const raw = res?.data as
-          | RoutingStageDto[]
-          | { stages?: RoutingStageDto[]; isLockedForProduction?: boolean }
-          | undefined;
-        if (!Array.isArray(raw) && raw?.isLockedForProduction) {
+        const res = await bomApi.getProductRouting(item.productId, item.orderItemId);
+        if (res?.isLockedForProduction) {
           locked = true;
         }
-        const resolved = Array.isArray(raw) ? raw : Array.isArray(raw?.stages) ? raw.stages : [];
+        const resolved = Array.isArray(res?.data) ? res.data : [];
         if (resolved.length > 0) {
           stages = resolved;
         }
@@ -159,7 +167,11 @@ export default function BomBuilderPage() {
   const handleSaveProductRouting = async (updatedStages: RoutingStageDto[]) => {
     if (!routingModalItem) return;
     try {
-      const res = await bomApi.saveProductRouting(routingModalItem.productId, updatedStages);
+      const res = await bomApi.saveProductRouting(
+        routingModalItem.productId,
+        updatedStages,
+        routingModalItem.orderItemId,
+      );
       setRoutingStages(res?.data || updatedStages);
       setToastBanner({
         type: "success",
@@ -321,7 +333,9 @@ export default function BomBuilderPage() {
                 loadOrderSpaceLineItems(activeSpaceKey);
               }
             }}
-            onOpenRouting={() => handleOpenRoutingModal(selectedItem)}
+            onOpenRouting={(isBomLocked?: boolean) =>
+              handleOpenRoutingModal(selectedItem, isBomLocked)
+            }
             isLoadingRouting={isLoadingRouting}
           />
         )}

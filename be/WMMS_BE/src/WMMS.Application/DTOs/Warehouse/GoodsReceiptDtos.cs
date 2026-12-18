@@ -160,7 +160,7 @@ public class GoodsReceiptHistoryDto
 /// <summary>Bộ lọc lịch sử nhập &amp; xuất vật liệu kho theo từng ngày (SC-17, UC-56, UC-59).</summary>
 public class WarehouseHistoryFilterDto
 {
-    /// <summary>Lọc theo loại giao dịch: IN_RECEIPT (nhập kho) hoặc OUT_ISSUE (xuất kho). Để trống để lấy cả hai.</summary>
+    /// <summary>Lọc theo loại giao dịch: IN_RECEIPT (nhập kho), OUT_ISSUE (xuất kho) hoặc IN_RETURN (trả nguyên liệu). Để trống để lấy tất cả.</summary>
     public string? TxType { get; set; }
 
     /// <summary>Từ khóa tìm theo mã phiếu GRN, mã đơn PO/khách, mã hoặc tên vật tư.</summary>
@@ -195,5 +195,6 @@ public class WarehouseDailyHistoryGroupDto
     public DateTime Date { get; set; }
     public int TotalReceiptsCount { get; set; }
     public int TotalIssuesCount { get; set; }
+    public int TotalReturnsCount { get; set; }
     public List<WarehouseHistoryEntryDto> Items { get; set; } = new();
 }

@@ -4,9 +4,15 @@ import { ApiError } from "../../../lib/api/apiError";
 import { catalogApi } from "../../catalog/api/catalogApi";
 import { DEFAULT_MASTER_MATERIALS } from "../../catalog/data/defaultMaterials";
 import type { MaterialCatalogDto } from "../../catalog/types";
-import { bomApi } from "../api/bomApi";
 import { useConfirmBomStaging, usePreviewBomStaging } from "../hooks/useBom";
-import type { BomDto, BomStagingRowDto } from "../types";
+import type {
+  BomDto,
+  BomExcelColumnMappingDto,
+  BomStagingPreviewDto,
+  BomStagingRowDto,
+} from "../types";
+import BomExcelMappingPanel from "./BomExcelMappingPanel";
+import { revalidateAndRecomputeStagingRow } from "../utils/stagingRecompute";
 
 interface BomStagingModalProps {
   isOpen: boolean;
@@ -20,18 +26,25 @@ interface BomStagingModalProps {
   onConfirmedBom: (bom: BomDto, message: string) => void;
 }
 
+const MATERIAL_GROUP_OPTIONS = [
+  { value: "LUMBER", label: "Gỗ nguyên liệu" },
+  { value: "HARDWARE", label: "Phụ kiện & Chi tiết" },
+  { value: "FINISH_PAINT", label: "Sơn & Keo phủ" },
+  { value: "PACKAGING", label: "Bao bì & Giấy dán" },
+];
+
 export default function BomStagingModal({
   isOpen,
   orderItemId,
   productId,
   productSku,
   productName,
-  existingBomId,
   initialScrapRate,
   onClose,
   onConfirmedBom,
 }: BomStagingModalProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const selectedFileRef = useRef<File | null>(null);
   const previewMutation = usePreviewBomStaging();
   const confirmMutation = useConfirmBomStaging();
 
@@ -39,13 +52,10 @@ export default function BomStagingModal({
     DEFAULT_MASTER_MATERIALS,
   );
   const [selectedFileName, setSelectedFileName] = useState<string>("");
-  const [sheetMeta, setSheetMeta] = useState<{
-    sheetName?: string;
-    detectedProductSku?: string | null;
-    detectedProductDimensions?: string | null;
-  } | null>(null);
+  const [previewMeta, setPreviewMeta] = useState<BomStagingPreviewDto | null>(null);
   const [scrapRate, setScrapRate] = useState<number>(initialScrapRate || 3.5);
   const [rows, setRows] = useState<BomStagingRowDto[]>([]);
+  const [savingMasterRowIdx, setSavingMasterRowIdx] = useState<number | null>(null);
   const [serverBanner, setServerBanner] = useState<{
     type: "info" | "success" | "error";
     text: string;
@@ -70,62 +80,28 @@ export default function BomStagingModal({
 
   if (!isOpen) return null;
 
-  // Kiểm tra tính hợp lệ của 1 dòng theo đúng logic của BomRoutingService.PreviewBomExcelStagingAsync
-  const revalidateRowLocally = (row: BomStagingRowDto): BomStagingRowDto => {
-    const errors: string[] = [];
-    const codeUpper = (row.materialCode || "").trim().toUpperCase();
-    const matchedMat = masterMaterials.find(
-      (m) => m.materialCode.toUpperCase() === codeUpper,
-    );
+  // Kiểm tra tính hợp lệ & tự động tính lại Định mức / Cụm BTP / Quy cách khi đổi Mã NVL hoặc ĐVT
+  const revalidateRowLocally = (
+    row: BomStagingRowDto,
+    materialsPool: MaterialCatalogDto[] = masterMaterials,
+    changedField?: keyof BomStagingRowDto,
+    previousRow?: BomStagingRowDto,
+  ): BomStagingRowDto =>
+    revalidateAndRecomputeStagingRow(row, materialsPool, changedField, previousRow);
 
-    let resolvedMaterialId = row.resolvedMaterialId ?? null;
-    let materialName = row.materialName;
-    let materialGroup = row.materialGroup;
-    let unitOfMeasure = row.unitOfMeasure;
-    let availableStock = row.availableStock ?? 0;
-
-    if (!codeUpper) {
-      errors.push("Mã nguyên vật liệu (MaterialCode) không được để trống.");
-      resolvedMaterialId = null;
-    } else if (matchedMat) {
-      resolvedMaterialId = matchedMat.materialId;
-      materialName = matchedMat.materialName;
-      materialGroup = matchedMat.materialGroup;
-      unitOfMeasure = matchedMat.unitOfMeasure;
-      availableStock = matchedMat.currentStockQty ?? availableStock;
-    } else if (!resolvedMaterialId) {
-      errors.push(`Mã nguyên vật liệu '${row.materialCode}' không tồn tại trong danh mục Master Data.`);
-    }
-
-    if (Number.isNaN(Number(row.netQtyPerUnit)) || Number(row.netQtyPerUnit) <= 0) {
-      errors.push("Định mức 1 sản phẩm (NetQtyPerUnit) phải lớn hơn 0.");
-    }
-
-    return {
-      ...row,
-      materialCode: codeUpper,
-      materialName,
-      materialGroup,
-      unitOfMeasure,
-      availableStock,
-      resolvedMaterialId,
-      isValid: errors.length === 0,
-      errors,
-    };
-  };
-
-  // Upload file Excel lên POST /api/v1/bom/staging/preview
-  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setSelectedFileName(file.name);
+  // Hàm dùng chung để chạy preview trên file đang giữ (upload mới, đổi Sheet hoặc đổi ánh xạ cột)
+  const runPreviewWithFile = async (
+    file: File,
+    columnMapping?: BomExcelColumnMappingDto | null,
+  ) => {
     setServerBanner(null);
-
     try {
       const res = await previewMutation.mutateAsync({
         file,
         orderItemId,
         productId,
+        columnMapping: columnMapping ?? null,
+        targetProductSku: productSku || null,
       });
 
       if (res?.data) {
@@ -134,17 +110,14 @@ export default function BomStagingModal({
           rowIndex: r.rowIndex ?? r.rowNumber ?? idx + 1,
         }));
         setRows(incomingRows);
-        setSheetMeta({
-          sheetName: res.data.sheetName,
-          detectedProductSku: res.data.detectedProductSku,
-          detectedProductDimensions: res.data.detectedProductDimensions,
-        });
+        setPreviewMeta(res.data);
 
         const errCount = res.data.errorRows ?? incomingRows.filter((r) => !r.isValid).length;
+        const newCount = res.data.newMaterialsCount ?? incomingRows.filter((r) => r.isNewMaterial).length;
         const isReady = !res.data.hasErrors && errCount === 0 && incomingRows.length > 0;
 
         setServerBanner({
-          type: isReady ? "success" : "error",
+          type: isReady ? (newCount > 0 ? "info" : "success") : "error",
           text:
             res.message ||
             `Đã đọc ${res.data.totalRows} dòng từ sheet "${res.data.sheetName || "Sheet1"}": ${res.data.validRows} hợp lệ, ${errCount} dòng lỗi.`,
@@ -158,10 +131,75 @@ export default function BomStagingModal({
         msg = err.response?.data?.message || err.message || msg;
       }
       setServerBanner({ type: "error", text: msg });
-    } finally {
-      if (fileInputRef.current) {
-        fileInputRef.current.value = "";
+    }
+  };
+
+  // Upload file Excel lên POST /api/v1/bom/staging-preview
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    selectedFileRef.current = file;
+    setSelectedFileName(file.name);
+    await runPreviewWithFile(file, null);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = "";
+    }
+  };
+
+  const handleResetAutoDetect = async (sheetName?: string) => {
+    if (!selectedFileRef.current) return;
+    await runPreviewWithFile(
+      selectedFileRef.current,
+      sheetName ? { sheetName, parseMode: "AUTO" } : null,
+    );
+  };
+
+  // Lưu ngay 1 vật tư lạ vào Master Data từ nút trên dòng Staging
+  const handleSaveSingleNewMaterialToMaster = async (rowIndexInList: number) => {
+    const row = rows[rowIndexInList];
+    if (!row || !row.materialCode.trim() || !row.materialName.trim()) {
+      setServerBanner({
+        type: "error",
+        text: "Vui lòng nhập đầy đủ Mã vật tư và Tên vật tư trước khi lưu vào Master Data.",
+      });
+      return;
+    }
+
+    setSavingMasterRowIdx(rowIndexInList);
+    setServerBanner(null);
+    try {
+      const created = await catalogApi.createMaterial({
+        materialCode: row.materialCode.trim().toUpperCase(),
+        materialName: row.materialName.trim(),
+        materialGroup: row.materialGroup || "HARDWARE",
+        unitOfMeasure: row.unitOfMeasure || "Cái",
+        dimensionSpec: row.dimensionSpec || row.componentDimensionSpec || null,
+        fscCertified: false,
+        safetyStockQty: 0,
+      });
+
+      const nextPool = [
+        created,
+        ...masterMaterials.filter(
+          (m) => m.materialCode.toUpperCase() !== created.materialCode.toUpperCase(),
+        ),
+      ];
+      setMasterMaterials(nextPool);
+      setRows((prev) => prev.map((r) => revalidateRowLocally(r, nextPool)));
+      setServerBanner({
+        type: "success",
+        text: `Đã lưu vật tư mới "${created.materialCode} — ${created.materialName}" (${created.unitOfMeasure}) vào danh mục Master Data thành công!`,
+      });
+    } catch (err) {
+      let msg = "Không thể lưu vật tư mới vào Master Data.";
+      if (err instanceof ApiError) {
+        msg = err.message || msg;
+      } else if (isAxiosError(err)) {
+        msg = err.response?.data?.message || err.message || msg;
       }
+      setServerBanner({ type: "error", text: msg });
+    } finally {
+      setSavingMasterRowIdx(null);
     }
   };
 
@@ -185,6 +223,7 @@ export default function BomStagingModal({
       availableStock: defaultMat.currentStockQty ?? 0,
       notes: "",
       resolvedMaterialId: defaultMat.materialId,
+      isNewMaterial: false,
       isValid: true,
       errors: [],
     });
@@ -201,9 +240,14 @@ export default function BomStagingModal({
         if (idx !== index) return r;
         const updated = { ...r, [field]: value };
         if (field === "materialCode") {
-          return revalidateRowLocally({ ...updated, resolvedMaterialId: null });
+          return revalidateRowLocally(
+            { ...updated, resolvedMaterialId: null },
+            masterMaterials,
+            "materialCode",
+            r,
+          );
         }
-        return revalidateRowLocally(updated);
+        return revalidateRowLocally(updated, masterMaterials, field, r);
       }),
     );
   };
@@ -213,8 +257,9 @@ export default function BomStagingModal({
   };
 
   const handleClearAllRows = () => {
+    selectedFileRef.current = null;
     setRows([]);
-    setSheetMeta(null);
+    setPreviewMeta(null);
     setSelectedFileName("");
     setServerBanner(null);
   };
@@ -222,9 +267,10 @@ export default function BomStagingModal({
   const totalRows = rows.length;
   const validRows = rows.filter((r) => r.isValid).length;
   const errorRows = totalRows - validRows;
+  const newMaterialsCount = rows.filter((r) => r.isNewMaterial).length;
   const isReadyToConfirm = totalRows > 0 && errorRows === 0;
 
-  // Xác nhận lưu BOM từ bảng Staging (POST /api/v1/bom/staging/confirm)
+  // Xác nhận lưu BOM từ bảng Staging (POST /api/v1/bom/staging-confirm) — Backend tự động tạo mới mọi vật tư lạ vào Master Data
   const handleConfirmStaging = async () => {
     if (rows.length === 0) {
       setServerBanner({
@@ -255,47 +301,15 @@ export default function BomStagingModal({
       if (res?.data) {
         onConfirmedBom(
           res.data,
-          res.message || "Xác nhận dữ liệu BOM Staging và khởi tạo BOM thành công!",
+          res.message ||
+            (newMaterialsCount > 0
+              ? `Đã lưu BOM và bổ sung ${newMaterialsCount} vật tư mới vào danh mục Master Data thành công!`
+              : "Xác nhận dữ liệu BOM Staging và khởi tạo BOM thành công!"),
         );
         onClose();
         return;
       }
     } catch (err) {
-      // Nếu OrderItem đã có sẵn bản nháp BOM (Backend trả 409 Conflict theo BR-001),
-      // tự động gọi PUT /api/v1/bom/{existingBomId} để cập nhật các dòng Staging (kèm SubAssembly & ComponentDimensionSpec) vào BOM đó
-      if (isAxiosError(err) && err.response?.status === 409 && existingBomId && existingBomId > 0) {
-        try {
-          const updateRes = await bomApi.updateBom(existingBomId, {
-            scrapRatePercent: scrapRate,
-            details: rows.map((r) => ({
-              materialId: r.resolvedMaterialId || 1,
-              netQtyPerUnit: Number(r.netQtyPerUnit),
-              subAssemblyName: r.subAssemblyName || null,
-              componentDimensionSpec: r.componentDimensionSpec || null,
-              notes: r.notes || null,
-            })),
-          });
-          if (updateRes?.data) {
-            onConfirmedBom(
-              updateRes.data,
-              updateRes.message ||
-                "Đã cập nhật dữ liệu từ BOM Staging vào BOM hiện tại thành công!",
-            );
-            onClose();
-            return;
-          }
-        } catch (updateErr) {
-          let updateMsg = "Lỗi khi cập nhật BOM từ dữ liệu Staging.";
-          if (updateErr instanceof ApiError) {
-            updateMsg = updateErr.message || updateMsg;
-          } else if (isAxiosError(updateErr)) {
-            updateMsg = updateErr.response?.data?.message || updateErr.message || updateMsg;
-          }
-          setServerBanner({ type: "error", text: updateMsg });
-          return;
-        }
-      }
-
       let msg = "Xác nhận BOM Staging thất bại.";
       if (err instanceof ApiError) {
         msg = err.message || msg;
@@ -314,10 +328,10 @@ export default function BomStagingModal({
           <div>
             <div className="flex items-center gap-2.5">
               <span className="px-2.5 py-0.5 text-xs font-bold uppercase rounded bg-blue-50 text-blue-700 border border-blue-200">
-                STAGING BOM
+                STAGING BOM DYNAMIC
               </span>
               <h2 className="text-base font-bold text-slate-900">
-                Nhập &amp; kiểm tra dữ liệu BOM Excel (.xlsx / .xls)
+                Nhập &amp; ánh xạ động dữ liệu BOM Excel (.xlsx / .xls)
               </h2>
             </div>
             <p className="text-xs text-slate-500 mt-1">
@@ -336,33 +350,18 @@ export default function BomStagingModal({
 
         {/* Body */}
         <div className="p-6 space-y-4 overflow-y-auto flex-1">
-          {/* Hướng dẫn cấu trúc cột Excel */}
+          {/* Thanh chọn file linh hoạt */}
           <div className="bg-blue-50/60 border border-blue-200 rounded-xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-            <div className="space-y-1.5">
+            <div className="space-y-1">
               <div className="text-sm font-bold text-blue-900">
-                Hỗ trợ 2 định dạng Excel BOM:
+                Hỗ trợ mọi cấu trúc file Excel BOM theo thói quen xưởng
               </div>
-              <div className="text-xs text-blue-800 space-y-1">
+              <div className="text-xs text-blue-800 space-y-0.5">
                 <div>
-                  1. <strong>Sổ bóc tách phôi xưởng (.xls / .xlsx)</strong>: Tự động tách cụm BTP, tên chi tiết và quy đổi <code className="font-mono">Dài x Bản x Dầy</code> sang ĐVT tồn kho.
+                  • Tự động khớp <strong>Sheet</strong> theo mã SKU sản phẩm (hoặc đổi Sheet ngay trên giao diện), cho phép tùy chỉnh dòng tiêu đề &amp; ánh xạ cột bất kỳ.
                 </div>
                 <div>
-                  2. <strong>Bảng BOM tiêu chuẩn</strong>:{" "}
-                  <code className="font-mono bg-white px-1.5 py-0.5 rounded border border-blue-200">
-                    Mã NVL / Material Code
-                  </code>{" "}
-                  •{" "}
-                  <code className="font-mono bg-white px-1.5 py-0.5 rounded border border-blue-200">
-                    Tên NVL / Material Name
-                  </code>{" "}
-                  •{" "}
-                  <code className="font-mono bg-white px-1.5 py-0.5 rounded border border-blue-200">
-                    ĐVT / Unit
-                  </code>{" "}
-                  •{" "}
-                  <code className="font-mono bg-white px-1.5 py-0.5 rounded border border-blue-200">
-                    Định mức / NetQtyPerUnit
-                  </code>
+                  • Vật tư lạ chưa có trong danh mục (như <strong>Gương</strong>, <strong>Giấy Dán</strong>, khung sắt...) tự nhận ĐVT <strong>Tấm / Cái</strong> và cho phép <strong>lưu thêm vào Master Data</strong>.
                 </div>
               </div>
             </div>
@@ -404,6 +403,17 @@ export default function BomStagingModal({
             </div>
           </div>
 
+          {/* Thanh chọn Sheet nhanh (hiện ngay sau khi chọn file) */}
+          {previewMeta && selectedFileRef.current && (
+            <BomExcelMappingPanel
+              availableSheets={previewMeta.availableSheets || [previewMeta.sheetName]}
+              currentSheetName={previewMeta.sheetName}
+              appliedMapping={previewMeta.appliedMapping}
+              isLoading={previewMutation.isPending}
+              onResetAutoDetect={handleResetAutoDetect}
+            />
+          )}
+
           {/* Thông báo từ Server */}
           {serverBanner && (
             <div
@@ -412,7 +422,7 @@ export default function BomStagingModal({
                   ? "bg-emerald-50 border-emerald-200 text-emerald-800"
                   : serverBanner.type === "error"
                     ? "bg-rose-50 border-rose-200 text-rose-700"
-                    : "bg-blue-50 border-blue-200 text-blue-800"
+                    : "bg-indigo-50 border-indigo-200 text-indigo-800"
               }`}
             >
               <span>{serverBanner.text}</span>
@@ -434,16 +444,16 @@ export default function BomStagingModal({
                   Tệp: <code className="font-mono text-blue-700">{selectedFileName}</code>
                 </span>
               )}
-              {sheetMeta?.sheetName && (
+              {previewMeta?.sheetName && (
                 <span className="text-slate-600">
-                  Trang tính: <strong className="text-slate-800">{sheetMeta.sheetName}</strong>
+                  Sheet: <strong className="text-slate-800">{previewMeta.sheetName}</strong>
                 </span>
               )}
-              {sheetMeta?.detectedProductSku && (
+              {previewMeta?.detectedProductSku && (
                 <span className="px-2.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 font-mono text-xs font-bold">
-                  Mã SP phát hiện: {sheetMeta.detectedProductSku}
-                  {sheetMeta.detectedProductDimensions
-                    ? ` (${sheetMeta.detectedProductDimensions})`
+                  Mã SP: {previewMeta.detectedProductSku}
+                  {previewMeta.detectedProductDimensions
+                    ? ` (${previewMeta.detectedProductDimensions})`
                     : ""}
                 </span>
               )}
@@ -453,6 +463,11 @@ export default function BomStagingModal({
               <span className="text-emerald-700">
                 Hợp lệ: <strong>{validRows}</strong>
               </span>
+              {newMaterialsCount > 0 && (
+                <span className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 text-xs font-bold">
+                  + {newMaterialsCount} vật tư mới (Master Data)
+                </span>
+              )}
               <span className="text-rose-600">
                 Lỗi: <strong>{errorRows}</strong>
               </span>
@@ -490,13 +505,13 @@ export default function BomStagingModal({
               <thead>
                 <tr className="bg-[#F8FAFC] border-b border-slate-200 text-xs uppercase tracking-wider font-bold text-slate-500">
                   <th className="py-3 px-3 w-12">Dòng</th>
-                  <th className="py-3 px-3 w-48">Cụm BTP / Chi tiết phôi</th>
+                  <th className="py-3 px-3 w-48">Cụm BTP / Quy cách</th>
                   <th className="py-3 px-3 w-52">Mã NVL</th>
-                  <th className="py-3 px-3">Tên nguyên vật liệu</th>
-                  <th className="py-3 px-2.5 w-28">Nhóm</th>
-                  <th className="py-3 px-2.5 w-20 text-center">ĐVT</th>
+                  <th className="py-3 px-3 min-w-[180px]">Tên nguyên vật liệu</th>
+                  <th className="py-3 px-2.5 w-36">Nhóm</th>
+                  <th className="py-3 px-2.5 w-24 text-center">ĐVT</th>
                   <th className="py-3 px-3 w-28 text-right">Định mức / SP</th>
-                  <th className="py-3 px-3 w-52">Đối chiếu DB &amp; Tồn kho</th>
+                  <th className="py-3 px-3 w-56">Đối chiếu Master Data</th>
                   <th className="py-3 px-2.5 w-14 text-right">Xóa</th>
                 </tr>
               </thead>
@@ -515,7 +530,13 @@ export default function BomStagingModal({
                     return (
                       <tr
                         key={`${displayRowNum}-${idx}`}
-                        className={row.isValid ? "bg-white hover:bg-slate-50" : "bg-rose-50/60"}
+                        className={
+                          !row.isValid
+                            ? "bg-rose-50/60"
+                            : row.isNewMaterial
+                              ? "bg-indigo-50/30 hover:bg-indigo-50/50"
+                              : "bg-white hover:bg-slate-50"
+                        }
                       >
                         <td className="py-3 px-3 font-mono text-slate-500 font-semibold">
                           #{displayRowNum}
@@ -529,7 +550,7 @@ export default function BomStagingModal({
                               onChange={(e) =>
                                 handleUpdateRowField(idx, "subAssemblyName", e.target.value)
                               }
-                              placeholder="Cụm BTP (VD: phụ kiện sồi)"
+                              placeholder="Cụm BTP (VD: Phụ kiện sồi)"
                               className="w-full px-2.5 py-1 text-xs font-semibold border border-slate-300 rounded-md bg-white text-slate-800"
                             />
                             <input
@@ -538,7 +559,7 @@ export default function BomStagingModal({
                               onChange={(e) =>
                                 handleUpdateRowField(idx, "componentDimensionSpec", e.target.value)
                               }
-                              placeholder="Quy cách phôi (Dài x Bản x Dầy)"
+                              placeholder="Quy cách phôi (Dài x Bản x Dày)"
                               className="w-full px-2.5 py-1 text-xs font-mono border border-slate-200 rounded-md bg-slate-50 text-slate-600"
                             />
                           </div>
@@ -554,18 +575,22 @@ export default function BomStagingModal({
                               }
                               className={`w-full px-2.5 py-1 text-sm font-mono font-bold rounded-md border ${
                                 row.isValid
-                                  ? "border-slate-300 bg-white text-slate-900"
+                                  ? row.isNewMaterial
+                                    ? "border-indigo-300 bg-white text-indigo-900"
+                                    : "border-slate-300 bg-white text-slate-900"
                                   : "border-rose-400 bg-white text-rose-800"
                               }`}
                             />
                             <select
-                              value={row.materialCode.toUpperCase()}
-                              onChange={(e) =>
-                                handleUpdateRowField(idx, "materialCode", e.target.value)
-                              }
+                              value={row.resolvedMaterialId ? row.materialCode.toUpperCase() : ""}
+                              onChange={(e) => {
+                                if (e.target.value) {
+                                  handleUpdateRowField(idx, "materialCode", e.target.value);
+                                }
+                              }}
                               className="w-full px-2 py-1 text-xs bg-slate-50 border border-slate-200 rounded-md text-slate-600"
                             >
-                              <option value="">-- Đổi mã vật tư chuẩn DB --</option>
+                              <option value="">-- Hoặc chọn vật tư sẵn có --</option>
                               {masterMaterials.map((m) => (
                                 <option key={m.materialId} value={m.materialCode}>
                                   {m.materialCode} ({m.materialName})
@@ -587,24 +612,30 @@ export default function BomStagingModal({
                         </td>
 
                         <td className="py-3 px-2.5">
-                          <input
-                            type="text"
-                            value={row.materialGroup}
+                          <select
+                            value={row.materialGroup || "HARDWARE"}
                             onChange={(e) =>
                               handleUpdateRowField(idx, "materialGroup", e.target.value)
                             }
-                            className="w-full px-2 py-1 text-xs font-bold border border-slate-300 rounded-md bg-white text-slate-700"
-                          />
+                            className="w-full px-2 py-1 text-xs font-semibold border border-slate-300 rounded-md bg-white text-slate-700"
+                          >
+                            {MATERIAL_GROUP_OPTIONS.map((opt) => (
+                              <option key={opt.value} value={opt.value}>
+                                {opt.label}
+                              </option>
+                            ))}
+                          </select>
                         </td>
 
                         <td className="py-3 px-2.5">
                           <input
                             type="text"
+                            list="wmms-bom-uom-options"
                             value={row.unitOfMeasure}
                             onChange={(e) =>
                               handleUpdateRowField(idx, "unitOfMeasure", e.target.value)
                             }
-                            className="w-full px-2 py-1 text-xs border border-slate-300 rounded-md bg-white text-slate-700 text-center"
+                            className="w-full px-2 py-1 text-xs font-semibold border border-slate-300 rounded-md bg-white text-slate-700 text-center"
                           />
                         </td>
 
@@ -627,17 +658,43 @@ export default function BomStagingModal({
                             }`}
                           />
                           {row.rawPiecesPerUnit !== undefined && row.rawPiecesPerUnit !== null && (
-                            <div className="text-xs text-slate-500 text-right mt-0.5">
-                              ({row.rawPiecesPerUnit} thanh/tấm)
+                            <div className="text-[11px] text-slate-500 text-right mt-0.5">
+                              (Tỷ lệ: {row.rawPiecesPerUnit})
                             </div>
                           )}
                         </td>
 
                         <td className="py-3 px-3">
-                          {row.isValid ? (
+                          {!row.isValid ? (
+                            <div className="space-y-0.5">
+                              {row.errors.map((errText, i) => (
+                                <div key={i} className="text-xs font-semibold text-rose-700">
+                                  • {errText}
+                                </div>
+                              ))}
+                            </div>
+                          ) : row.isNewMaterial ? (
+                            <div className="space-y-1.5">
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 text-xs font-bold">
+                                + Vật tư mới (Master Data)
+                              </span>
+                              <div>
+                                <button
+                                  type="button"
+                                  disabled={savingMasterRowIdx === idx}
+                                  onClick={() => handleSaveSingleNewMaterialToMaster(idx)}
+                                  className="px-2 py-0.5 text-[11px] font-semibold text-indigo-700 bg-white hover:bg-indigo-100 border border-indigo-300 rounded cursor-pointer disabled:opacity-50"
+                                >
+                                  {savingMasterRowIdx === idx
+                                    ? "Đang lưu..."
+                                    : "+ Lưu ngay vào Master Data"}
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
                             <div className="space-y-1">
                               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-bold">
-                                ✓ Khớp DB (#{row.resolvedMaterialId})
+                                ✓ Khớp danh mục
                               </span>
                               {row.availableStock !== undefined && (
                                 <div className="text-xs text-slate-600 font-medium">
@@ -647,14 +704,6 @@ export default function BomStagingModal({
                                   </strong>
                                 </div>
                               )}
-                            </div>
-                          ) : (
-                            <div className="space-y-0.5">
-                              {row.errors.map((errText, i) => (
-                                <div key={i} className="text-xs font-semibold text-rose-700">
-                                  • {errText}
-                                </div>
-                              ))}
                             </div>
                           )}
                         </td>
@@ -675,12 +724,32 @@ export default function BomStagingModal({
                 )}
               </tbody>
             </table>
+            <datalist id="wmms-bom-uom-options">
+              <option value="Cái" />
+              <option value="Tấm" />
+              <option value="PCS" />
+              <option value="M3" />
+              <option value="M2" />
+              <option value="LITER" />
+              <option value="Bộ" />
+              <option value="Cặp" />
+              <option value="Cuộn" />
+            </datalist>
           </div>
         </div>
 
         {/* Footer */}
         <div className="px-6 py-4 border-t border-slate-200 bg-[#F8FAFC] flex flex-wrap items-center justify-between gap-3">
-          <div />
+          <div className="text-xs text-slate-600">
+            {newMaterialsCount > 0 ? (
+              <span>
+                Hệ thống sẽ tự động thêm{" "}
+                <strong className="text-indigo-700">{newMaterialsCount} vật tư mới</strong> vào danh mục Master Data (tồn kho ban đầu = 0) khi bạn xác nhận lưu BOM.
+              </span>
+            ) : (
+              <span>Tất cả vật tư đã đối chiếu với danh mục Master Data.</span>
+            )}
+          </div>
           <div className="flex items-center gap-2.5">
             <button
               type="button"
@@ -697,7 +766,9 @@ export default function BomStagingModal({
             >
               {confirmMutation.isPending
                 ? "Đang lưu BOM..."
-                : `Xác nhận & Lưu BOM (${validRows} dòng)`}
+                : newMaterialsCount > 0
+                  ? `Xác nhận & Lưu BOM + ${newMaterialsCount} VT mới`
+                  : `Xác nhận & Lưu BOM (${validRows} dòng)`}
             </button>
           </div>
         </div>

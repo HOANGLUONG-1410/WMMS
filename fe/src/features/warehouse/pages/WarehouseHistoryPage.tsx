@@ -1,5 +1,5 @@
-import { useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useEffect, useMemo, useState } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { poStatusLabel } from "../../../lib/statusLabels";
 import { useGoodsReceiptHistory, useWarehouseDailyHistory } from "../hooks/useWarehouse";
@@ -45,12 +45,21 @@ const fmtDateTime = (v?: string | null) => {
 
 export default function WarehouseHistoryPage() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const queryClient = useQueryClient();
-  const [activeTab, setActiveTab] = useState<"receipts" | "daily">("receipts");
+  const initialTab = searchParams.get("tab") === "daily" ? "daily" : "receipts";
+  const initialTxParam = searchParams.get("txType");
+  const initialTxType: "" | "IN_RECEIPT" | "OUT_ISSUE" | "IN_RETURN" =
+    initialTxParam === "IN_RECEIPT" ||
+    initialTxParam === "OUT_ISSUE" ||
+    initialTxParam === "IN_RETURN"
+      ? initialTxParam
+      : "";
+  const [activeTab, setActiveTab] = useState<"receipts" | "daily">(initialTab);
 
-  // Đồng bộ real-time qua SignalR khi Thủ kho xác nhận nhập kho (GRN), xuất kho vật tư hoặc có cập nhật PO/kho
+  // Đồng bộ real-time qua SignalR khi Thủ kho xác nhận nhập kho (GRN), xuất kho vật tư, trả nguyên liệu hoặc có cập nhật PO/kho
   useWmmsRealtime(
-    ["GRN", "GOODS_ISSUED", "PO_", "INVENTORY", "READY_FOR_GOODS_ISSUE", "PRODUCTION"],
+    ["GRN", "GOODS_ISSUED", "PO_", "INVENTORY", "READY_FOR_GOODS_ISSUE", "PRODUCTION", "UNUSED_SCRAP_RETURNED"],
     () => {
       void queryClient.invalidateQueries({ queryKey: ["warehouse", "goods-receipts-history"] });
       void queryClient.invalidateQueries({ queryKey: ["warehouse", "daily-history"] });
@@ -62,12 +71,24 @@ export default function WarehouseHistoryPage() {
   const [receiptSearch, setReceiptSearch] = useState("");
   const [selectedPoId, setSelectedPoId] = useState<number | null>(null);
 
-  // Bộ lọc Tab 2: Nhật ký nhập/xuất vật liệu theo ngày (mặc định thu gọn, bấm vào ngày mới xổ xuống)
+  // Bộ lọc Tab 2: Nhật ký nhập/xuất/trả vật liệu theo ngày (mặc định thu gọn, bấm vào ngày mới xổ xuống)
   const [expandedDates, setExpandedDates] = useState<Record<string, boolean>>({});
   const toggleDateGroup = (dateKey: string) => {
     setExpandedDates((prev) => ({ ...prev, [dateKey]: !prev[dateKey] }));
   };
-  const [dailyTxType, setDailyTxType] = useState<"" | "IN_RECEIPT" | "OUT_ISSUE">("");
+  const [dailyTxType, setDailyTxType] = useState<"" | "IN_RECEIPT" | "OUT_ISSUE" | "IN_RETURN">(initialTxType);
+
+  useEffect(() => {
+    const tabParam = searchParams.get("tab");
+    const txParam = searchParams.get("txType");
+    if (tabParam === "daily") {
+      setActiveTab("daily");
+    }
+    if (txParam === "IN_RECEIPT" || txParam === "OUT_ISSUE" || txParam === "IN_RETURN") {
+      setDailyTxType(txParam);
+      setDailyPage(1);
+    }
+  }, [searchParams]);
   const [dailySearchInput, setDailySearchInput] = useState("");
   const [dailySearch, setDailySearch] = useState("");
   const [dailyFromDate, setDailyFromDate] = useState("");
@@ -375,13 +396,14 @@ export default function WarehouseHistoryPage() {
                 value={dailyTxType}
                 onChange={(e) => {
                   setDailyPage(1);
-                  setDailyTxType(e.target.value as "" | "IN_RECEIPT" | "OUT_ISSUE");
+                  setDailyTxType(e.target.value as "" | "IN_RECEIPT" | "OUT_ISSUE" | "IN_RETURN");
                 }}
                 className="px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg"
               >
-                <option value="">Tất cả (Nhập &amp; Xuất)</option>
+                <option value="">Tất cả (Nhập, Xuất &amp; Trả)</option>
                 <option value="IN_RECEIPT">Nhập vật liệu (GRN)</option>
                 <option value="OUT_ISSUE">Xuất vật liệu sản xuất</option>
+                <option value="IN_RETURN">Trả nguyên liệu</option>
               </select>
             </div>
 
@@ -460,6 +482,11 @@ export default function WarehouseHistoryPage() {
                       <span className="px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 border border-amber-200">
                         −{group.totalIssuesCount} lượt xuất
                       </span>
+                      {(group.totalReturnsCount ?? 0) > 0 && (
+                        <span className="px-2.5 py-1 rounded-full bg-teal-100 text-teal-800 border border-teal-200">
+                          +{group.totalReturnsCount} lượt trả nguyên liệu
+                        </span>
+                      )}
                     </div>
                   </button>
 
@@ -479,6 +506,8 @@ export default function WarehouseHistoryPage() {
                         <tbody className="divide-y divide-slate-200">
                           {group.items.map((item) => {
                             const isReceipt = item.txType === "IN_RECEIPT";
+                            const isReturn = item.txType === "IN_RETURN";
+                            const isInbound = isReceipt || isReturn;
                             return (
                               <tr key={item.transactionId} className="hover:bg-slate-50">
                                 <td className="py-2.5 px-4 text-slate-600 whitespace-nowrap">
@@ -487,9 +516,11 @@ export default function WarehouseHistoryPage() {
                                 <td className="py-2.5 px-4 whitespace-nowrap">
                                   <span
                                     className={`inline-block px-2 py-0.5 text-xs font-bold rounded-full border ${
-                                      isReceipt
-                                        ? "bg-blue-100 text-blue-800 border-blue-200"
-                                        : "bg-amber-100 text-amber-800 border-amber-200"
+                                      isReturn
+                                        ? "bg-teal-100 text-teal-800 border-teal-200"
+                                        : isReceipt
+                                          ? "bg-blue-100 text-blue-800 border-blue-200"
+                                          : "bg-amber-100 text-amber-800 border-amber-200"
                                     }`}
                                   >
                                     {item.txTypeLabel}
@@ -512,10 +543,10 @@ export default function WarehouseHistoryPage() {
                                 </td>
                                 <td
                                   className={`py-2.5 px-4 text-right font-bold whitespace-nowrap ${
-                                    isReceipt ? "text-emerald-700" : "text-rose-600"
+                                    isInbound ? "text-emerald-700" : "text-rose-600"
                                   }`}
                                 >
-                                  {isReceipt ? "+" : "−"}
+                                  {isInbound ? "+" : "−"}
                                   {fmtNum(item.quantity)} {item.unitOfMeasure}
                                 </td>
                               </tr>

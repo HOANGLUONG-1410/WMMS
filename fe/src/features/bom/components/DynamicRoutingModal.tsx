@@ -305,7 +305,7 @@ export default function DynamicRoutingModal({
         <div className="p-6 space-y-4 max-h-[75vh] overflow-y-auto overflow-x-hidden">
           {readOnly ? (
             <div className="px-3.5 py-2.5 rounded-lg border border-amber-300 bg-amber-50 text-amber-900 text-xs font-semibold">
-              Sản phẩm đã đi vào sản xuất — Quy trình sản xuất đã bị khóa, chỉ được phép xem và không thể chỉnh sửa.
+              Định mức BOM đã được phê duyệt hoặc sản phẩm đã đi vào sản xuất — Quy trình sản xuất đã khóa, chỉ được phép xem và không thể chỉnh sửa.
             </div>
           ) : (
             <div className="flex items-center justify-between gap-3">

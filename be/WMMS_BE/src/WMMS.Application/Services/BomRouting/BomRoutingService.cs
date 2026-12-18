@@ -164,7 +164,7 @@ public class BomRoutingService : IBomRoutingService
         return GetStandardWoodworkingStages();
     }
 
-    public async Task<RoutingDto?> GetProductRoutingAsync(long productId)
+    public async Task<RoutingDto?> GetProductRoutingAsync(long productId, long? orderItemId = null)
     {
         var product = await _productRepository.GetByIdAsync(productId);
         if (product == null)
@@ -172,7 +172,10 @@ public class BomRoutingService : IBomRoutingService
             return null;
         }
 
-        var isLockedForProduction = await _routingRepository.IsProductInProductionAsync(productId);
+        // Nếu mở từ màn hình BOM của một dòng đơn hàng cụ thể -> chỉ khóa khi BOM của chính dòng hàng đó đã duyệt hoặc đã vào sản xuất
+        var isLockedForProduction = orderItemId is > 0
+            ? await _routingRepository.IsOrderItemRoutingLockedAsync(orderItemId.Value)
+            : await _routingRepository.IsProductInProductionAsync(productId);
         var routing = await _routingRepository.GetActiveRoutingByProductIdAsync(productId);
         if (routing != null)
         {
@@ -198,7 +201,7 @@ public class BomRoutingService : IBomRoutingService
         };
     }
 
-    public async Task<RoutingDto> SaveDynamicRoutingAsync(long productId, RoutingConfigDto request, long currentUserId)
+    public async Task<RoutingDto> SaveDynamicRoutingAsync(long productId, RoutingConfigDto request, long currentUserId, long? orderItemId = null)
     {
         var product = await _productRepository.GetByIdAsync(productId);
         if (product == null)
@@ -206,8 +209,18 @@ public class BomRoutingService : IBomRoutingService
             throw new NotFoundException($"Không tìm thấy sản phẩm với ID {productId}.");
         }
 
-        // Khóa cứng quy trình sản xuất ngay sau khi sản phẩm đã đi vào sản xuất (không cho sửa đổi)
-        if (await _routingRepository.IsProductInProductionAsync(productId))
+        // Khóa chỉnh sửa quy trình theo đúng trạng thái BOM của dòng hàng hiện tại (nếu có orderItemId);
+        // khi BOM chưa tạo hoặc đang Bản nháp (DRAFT) cho phép chỉnh sửa & lưu bình thường.
+        if (orderItemId is > 0)
+        {
+            if (await _routingRepository.IsOrderItemRoutingLockedAsync(orderItemId.Value))
+            {
+                throw new DomainException(
+                    $"Định mức BOM của sản phẩm '{product.ProductName}' ({product.ProductSku}) đã được phê duyệt hoặc đã vào sản xuất, quy trình sản xuất đã bị khóa và không được phép chỉnh sửa.",
+                    "ROUTING_LOCKED_IN_PRODUCTION");
+            }
+        }
+        else if (await _routingRepository.IsProductInProductionAsync(productId))
         {
             throw new DomainException(
                 $"Sản phẩm '{product.ProductName}' ({product.ProductSku}) đã đi vào sản xuất, quy trình sản xuất đã bị khóa và không được phép chỉnh sửa.",
@@ -708,15 +721,35 @@ public class BomRoutingService : IBomRoutingService
         }
     }
 
-    public async Task<BomStagingPreviewDto> PreviewBomExcelStagingAsync(Stream fileStream, string fileName, long orderItemId, long productId)
+    /// <summary>
+    /// Phân tích file Excel BOM lên lưới tạm (Staging Grid) với hỗ trợ chọn Sheet, tự khớp mã SKU, ánh xạ cột động
+    /// và phát hiện vật tư lạ sẽ được lưu thêm vào Master Data (SC-11, BR-011).
+    /// </summary>
+    public async Task<BomStagingPreviewDto> PreviewBomExcelStagingAsync(
+        Stream fileStream,
+        string fileName,
+        long orderItemId,
+        long productId,
+        BomExcelColumnMappingDto? columnMapping = null,
+        string? targetProductSku = null)
     {
-        var preview = await _excelBomParser.ParseBomExcelAsync(fileStream, fileName);
+        // Tự động tra cứu SKU sản phẩm từ DB nếu Frontend chưa truyền targetProductSku, giúp tự khớp đúng Sheet trong file nhiều sản phẩm
+        if (string.IsNullOrWhiteSpace(targetProductSku) && productId > 0)
+        {
+            var product = await _productRepository.GetByIdAsync(productId);
+            if (product != null && !string.IsNullOrWhiteSpace(product.ProductSku))
+            {
+                targetProductSku = product.ProductSku;
+            }
+        }
+
+        var preview = await _excelBomParser.ParseBomExcelAsync(fileStream, fileName, columnMapping, targetProductSku);
 
         // Resolve Material Codes against DB to validate existence and populate AvailableStock
         var codes = preview.Rows
             .Where(r => !string.IsNullOrWhiteSpace(r.MaterialCode))
             .Select(r => r.MaterialCode.Trim())
-            .Distinct()
+            .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
 
         var materialsMap = await _materialRepository.GetByCodesAsync(codes);
@@ -730,9 +763,9 @@ public class BomRoutingService : IBomRoutingService
             {
                 resolvedMaterial = exactMat;
             }
-            else if (!string.IsNullOrWhiteSpace(row.MaterialCode) || !string.IsNullOrWhiteSpace(row.MaterialName))
+            else if (!row.IsNewMaterial && (!string.IsNullOrWhiteSpace(row.MaterialCode) || !string.IsNullOrWhiteSpace(row.MaterialName)))
             {
-                // Fallback đối chiếu thông minh nếu file sổ xưởng dùng mã/tên gần đúng (VD: WOOD_OAK_40 vs WOOD_OAK_01 trong DB test)
+                // Chỉ fallback đối chiếu thông minh cho vật tư nguyên liệu quen thuộc; KHÔNG ép vật tư lạ (Gương, Giấy Dán, Sắt...) về WOOD_OAK_01
                 allCatalogMaterials ??= await _materialRepository.GetAllAsync();
                 resolvedMaterial = MatchFallbackCatalogMaterial(row, allCatalogMaterials);
             }
@@ -744,9 +777,11 @@ public class BomRoutingService : IBomRoutingService
             }
             else if (resolvedMaterial == null)
             {
-                // [P0 Master Data Auto-Creation]: Khi mã NVL chưa có trong Master Data, tự động chấp nhận và đánh dấu sẽ tạo mới khi xác nhận BOM
+                // [Master Data Auto-Creation]: Vật tư lạ chưa có trong Master Data -> giữ hợp lệ và gắn cờ IsNewMaterial để tự động lưu thêm khi xác nhận BOM
                 var inferredGroup = InferMaterialGroup(row.MaterialCode, row.MaterialGroup);
-                row.IsValid = true;
+                row.IsNewMaterial = true;
+                row.ResolvedMaterialId = null;
+                row.IsValid = row.NetQtyPerUnit > 0;
                 row.MaterialGroup = inferredGroup.ToString();
                 if (string.IsNullOrWhiteSpace(row.MaterialName))
                 {
@@ -754,17 +789,14 @@ public class BomRoutingService : IBomRoutingService
                 }
                 if (string.IsNullOrWhiteSpace(row.UnitOfMeasure))
                 {
-                    row.UnitOfMeasure = inferredGroup == MaterialGroupEnum.PACKAGING ? "Cuộn" 
-                        : (inferredGroup == MaterialGroupEnum.LUMBER ? "m3" : "Cái");
+                    row.UnitOfMeasure = inferredGroup == MaterialGroupEnum.LUMBER ? "M3" : "Cái";
                 }
                 row.AvailableStock = 0m;
-                row.Notes = string.IsNullOrWhiteSpace(row.Notes)
-                    ? "Vật tư mới (sẽ tự động thêm vào Master Data)"
-                    : $"{row.Notes} - Vật tư mới (sẽ tự động thêm vào Master Data)";
             }
             else
             {
                 // Luôn chuẩn hóa tên, đơn vị tính và nhóm theo Master Data trong DB để không bị đơn vị/tên hardcode từ parser đè lên
+                row.IsNewMaterial = false;
                 row.ResolvedMaterialId = resolvedMaterial.MaterialId;
                 row.MaterialCode = resolvedMaterial.MaterialCode;
                 row.MaterialName = resolvedMaterial.MaterialName;
@@ -782,6 +814,7 @@ public class BomRoutingService : IBomRoutingService
 
         preview.ValidRows = preview.Rows.Count(r => r.IsValid);
         preview.ErrorRows = preview.Rows.Count(r => !r.IsValid);
+        preview.NewMaterialsCount = preview.Rows.Count(r => r.IsNewMaterial);
 
         return preview;
     }
@@ -795,40 +828,52 @@ public class BomRoutingService : IBomRoutingService
                 $"Không thể xác nhận nhập BOM. Còn {invalidRows.Count} dòng không hợp lệ trong lưới tạm. Vui lòng sửa tất cả lỗi trước khi xác nhận.");
         }
 
-        // Convert staging rows to CreateBomRequestDto (Gộp các dòng chi tiết cùng MaterialId hoặc giữ kèm ghi chú cấu kiện)
+        // Convert staging rows to CreateBomRequestDto (Tự động lưu vật tư lạ vào Master Data & tránh tạo trùng nếu nhiều dòng cùng 1 mã mới)
         var detailDtos = new List<BomDetailItemDto>();
+        var createdMaterialsCache = new Dictionary<string, Material>(StringComparer.OrdinalIgnoreCase);
+
         foreach (var row in request.Rows)
         {
             long materialId = row.ResolvedMaterialId ?? 0;
             if (materialId == 0)
             {
-                var mat = await _materialRepository.GetByCodeAsync(row.MaterialCode.Trim());
-                if (mat == null)
+                var normalizedCode = row.MaterialCode.Trim().ToUpperInvariant();
+                if (!createdMaterialsCache.TryGetValue(normalizedCode, out var mat))
                 {
-                    // [P0 Master Data Auto-Creation]: Tự động thêm vật tư mới vào Master Data & khởi tạo tồn kho ban đầu = 0
-                    var group = InferMaterialGroup(row.MaterialCode, row.MaterialGroup);
-                    mat = new Material
+                    mat = await _materialRepository.GetByCodeAsync(normalizedCode);
+                    if (mat == null)
                     {
-                        MaterialCode = row.MaterialCode.Trim().ToUpperInvariant(),
-                        MaterialName = string.IsNullOrWhiteSpace(row.MaterialName) ? $"Vật tư {row.MaterialCode.Trim()}" : row.MaterialName.Trim(),
-                        MaterialGroup = group,
-                        UnitOfMeasure = string.IsNullOrWhiteSpace(row.UnitOfMeasure) ? "Cái" : row.UnitOfMeasure.Trim(),
-                        SafetyStockQty = 0m,
-                        Status = "ACTIVE",
-                        CreatedAt = DateTime.UtcNow
-                    };
-                    mat.MaterialStock = new MaterialStock
-                    {
-                        Material = mat,
-                        PhysicalQty = 0m,
-                        AllocatedQty = 0m,
-                        AvailableQty = 0m,
-                        UpdatedAt = DateTime.UtcNow
-                    };
+                        // [Master Data Auto-Creation]: Tự động thêm vật tư lạ vào Master Data kèm quy cách DimensionSpec & khởi tạo tồn kho = 0
+                        var group = InferMaterialGroup(normalizedCode, row.MaterialGroup);
+                        mat = new Material
+                        {
+                            MaterialCode = normalizedCode,
+                            MaterialName = string.IsNullOrWhiteSpace(row.MaterialName) ? $"Vật tư {normalizedCode}" : row.MaterialName.Trim(),
+                            MaterialGroup = group,
+                            UnitOfMeasure = string.IsNullOrWhiteSpace(row.UnitOfMeasure) ? "Cái" : row.UnitOfMeasure.Trim(),
+                            DimensionSpec = string.IsNullOrWhiteSpace(row.DimensionSpec)
+                                ? (string.IsNullOrWhiteSpace(row.ComponentDimensionSpec) ? null : row.ComponentDimensionSpec.Trim())
+                                : row.DimensionSpec.Trim(),
+                            SafetyStockQty = 0m,
+                            Status = "ACTIVE",
+                            CreatedAt = DateTime.UtcNow
+                        };
+                        mat.MaterialStock = new MaterialStock
+                        {
+                            Material = mat,
+                            PhysicalQty = 0m,
+                            AllocatedQty = 0m,
+                            AvailableQty = 0m,
+                            UpdatedAt = DateTime.UtcNow
+                        };
 
-                    await _materialRepository.AddAsync(mat);
-                    await _unitOfWork.SaveChangesAsync();
+                        await _materialRepository.AddAsync(mat);
+                        await _unitOfWork.SaveChangesAsync();
+                    }
+
+                    createdMaterialsCache[normalizedCode] = mat;
                 }
+
                 materialId = mat.MaterialId;
             }
 
