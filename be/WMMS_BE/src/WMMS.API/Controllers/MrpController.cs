@@ -273,4 +273,21 @@ public class MrpController : MasterDataControllerBase
         var result = await _mrpAllocationService.ApproveScrapReplenishmentAsync(orderItemId, request, userId, cancellationToken);
         return Ok(ApiResponse<ScrapReplenishmentResultDto>.Ok(result, result.Message));
     }
+
+    /// <summary>
+    /// [UC-75, GBR-05]: Lấy lịch sử các đợt phê duyệt cấp bù phế phẩm kèm bảng đối chiếu vật tư đã lưu cố định (snapshot) của Chủ xưởng.
+    /// </summary>
+    /// <param name="orderItemId">ID dòng sản phẩm đơn hàng cần tra cứu lịch sử đối chiếu đã duyệt.</param>
+    /// <param name="cancellationToken">Token hủy tác vụ.</param>
+    [HttpGet("scrap-replenishment-history/{orderItemId:long}")]
+    [Authorize(Roles = $"{RoleConstants.Owner},{RoleConstants.Planner},{RoleConstants.Leader},{RoleConstants.Warehouse},{RoleConstants.Qc},{RoleConstants.Admin}")]
+    [ProducesResponseType(typeof(ApiResponse<List<ScrapReplenishmentHistoryItemDto>>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetScrapReplenishmentHistoryAsync(
+        [FromRoute] long orderItemId,
+        CancellationToken cancellationToken)
+    {
+        var result = await _mrpAllocationService.GetScrapReplenishmentHistoryAsync(orderItemId, cancellationToken);
+        return Ok(ApiResponse<List<ScrapReplenishmentHistoryItemDto>>.Ok(result, "Lấy lịch sử đối chiếu cấp bù phế phẩm đã duyệt thành công."));
+    }
 }

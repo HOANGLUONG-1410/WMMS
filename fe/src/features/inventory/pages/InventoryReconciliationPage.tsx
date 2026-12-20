@@ -1022,7 +1022,7 @@ export default function InventoryReconciliationPage() {
               <thead>
                 <tr className="border-b border-slate-200 text-xs font-bold uppercase tracking-wider text-slate-500 bg-[#F8FAFC]">
                   <th className="py-3.5 px-4 min-w-[190px]">Nguyên vật liệu</th>
-                  <th className="py-3.5 px-3 text-right min-w-[105px]">Định mức tinh</th>
+                  <th className="py-3.5 px-3 text-right min-w-[105px]">Định mức ban đầu</th>
                   <th className="py-3.5 px-3 text-right min-w-[115px]">Nhu cầu có hao hụt</th>
                   <th className="py-3.5 px-3 text-right min-w-[100px]">Tồn thực tế</th>
                   <th className="py-3.5 px-3 text-right min-w-[105px]">Đã giữ đơn khác</th>
@@ -1099,7 +1099,7 @@ export default function InventoryReconciliationPage() {
                             </div>
                           </td>
 
-                          {/* Định mức tinh (Net BOM) */}
+                          {/* Định mức ban đầu (Net BOM) */}
                           <td className="py-3.5 px-3 text-right font-mono text-slate-700">
                             {fmtNum(m.totalNetBomQty)} {m.unitOfMeasure}
                           </td>

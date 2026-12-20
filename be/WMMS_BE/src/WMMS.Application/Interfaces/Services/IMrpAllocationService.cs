@@ -106,9 +106,8 @@ public interface IMrpAllocationService
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// SC-14b: Xử lý Yêu cầu Cấp bù Nguyên vật liệu do Phế phẩm KCS (Scrap Replenishment Request).
-    /// Tự động tính toán định mức phát sinh cho ScrappedQty, kiểm tra tồn khả dụng trong kho để giữ chỗ (RESERVED)
-    /// và tự động sinh Phiếu yêu cầu mua hàng (PR) nếu kho thiếu hụt (BR-002, BR-PUR-01).
+    /// SC-14b: Ghi nhận Đề xuất Cấp bù Nguyên vật liệu do Phế phẩm KCS (Scrap Replenishment Request) gửi lên Chủ xưởng.
+    /// Chỉ đối chiếu tạm thời và lưu snapshot đề xuất (chưa trừ tồn kho khả dụng và chưa tạo PR cho tới khi Chủ xưởng phê duyệt).
     /// </summary>
     Task<ScrapReplenishmentResultDto> RequestScrapReplenishmentAsync(
         ScrapReplenishmentRequestDto request,
@@ -135,11 +134,18 @@ public interface IMrpAllocationService
 
     /// <summary>
     /// [UC-75]: Chủ xưởng phê duyệt yêu cầu cấp bù nguyên vật liệu cho dòng sản phẩm đơn hàng.
-    /// Khóa giữ chỗ kho (soft-allocation) và tạo PR nếu thiếu hụt phôi gỗ.
+    /// Thực hiện khóa giữ chỗ kho (soft-allocation), tự động tạo/gom PR nếu thiếu hụt và lưu snapshot bảng đối chiếu.
     /// </summary>
     Task<ScrapReplenishmentResultDto> ApproveScrapReplenishmentAsync(
         long orderItemId,
         ApproveScrapReplenishmentRequestDto? request,
         long currentUserId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// [UC-75, GBR-05]: Lấy lịch sử các đợt phê duyệt cấp bù phế phẩm kèm bảng đối chiếu vật tư đã lưu cố định (snapshot) của Chủ xưởng.
+    /// </summary>
+    Task<List<ScrapReplenishmentHistoryItemDto>> GetScrapReplenishmentHistoryAsync(
+        long orderItemId,
         CancellationToken cancellationToken = default);
 }

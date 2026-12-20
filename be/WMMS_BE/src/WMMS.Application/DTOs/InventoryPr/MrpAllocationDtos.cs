@@ -376,10 +376,65 @@ public class ScrapReplenishmentSummaryDto
 /// </summary>
 public class ApproveScrapReplenishmentRequestDto
 {
+    /// <summary>Số lượng sản phẩm phế phẩm được Chủ xưởng phê duyệt cấp bù trong đợt này (tùy chọn; mặc định theo sản lượng thiếu thực tế).</summary>
+    public int? ScrappedQty { get; set; }
+
     /// <summary>Ghi chú hoặc phê duyệt từ Chủ xưởng.</summary>
     public string? ApprovalNote { get; set; }
 
     /// <summary>Tự động tạo hoặc gom phần thiếu hụt kho vào Phiếu PR tổng hợp trong ngày (mặc định: true).</summary>
     public bool AutoCreatePrIfShortage { get; set; } = true;
+}
+
+/// <summary>
+/// DTO Lịch sử một đợt phê duyệt cấp bù phế phẩm đã được Chủ xưởng xác nhận (UC-75, GBR-05).
+/// Lưu cứng bảng đối chiếu vật tư tại thời điểm duyệt (snapshot) để Chủ xưởng xem lại chính xác bất kỳ lúc nào.
+/// </summary>
+public class ScrapReplenishmentHistoryItemDto
+{
+    /// <summary>Số thứ tự đợt sản xuất bù (1, 2, 3...).</summary>
+    public int RoundNumber { get; set; }
+
+    /// <summary>Mã lô sản xuất bù gắn với đợt duyệt (nếu đã phát hành).</summary>
+    public string BatchCode { get; set; } = string.Empty;
+
+    /// <summary>Số lượng sản phẩm cấp bù của đợt này.</summary>
+    public int ScrappedQty { get; set; }
+
+    /// <summary>Tỷ lệ hao hụt định mức BOM ban đầu (%).</summary>
+    public decimal ScrapRatePercent { get; set; }
+
+    /// <summary>Thời điểm Chủ xưởng phê duyệt (UTC).</summary>
+    public DateTime ApprovedAt { get; set; }
+
+    /// <summary>Ghi chú phê duyệt của Chủ xưởng.</summary>
+    public string? ApprovalNote { get; set; }
+
+    /// <summary>True nếu đợt duyệt này đủ vật tư từ kho/hao hụt (không phải lập PR).</summary>
+    public bool IsFullyCoveredByStock { get; set; }
+
+    /// <summary>True nếu toàn bộ đợt này được bù từ định mức hao hụt BOM ban đầu.</summary>
+    public bool IsCoveredByInitialScrapAllowance { get; set; }
+
+    /// <summary>Tổng lượng nguyên liệu được bù từ quỹ hao hụt ban đầu.</summary>
+    public decimal TotalCoveredByInitialScrap { get; set; }
+
+    /// <summary>Tổng lượng nguyên liệu đã khóa giữ chỗ lấy từ kho.</summary>
+    public decimal TotalAllocatedFromStock { get; set; }
+
+    /// <summary>Tổng lượng nguyên liệu thiếu cần lập PR mua thêm.</summary>
+    public decimal TotalShortageQty { get; set; }
+
+    /// <summary>ID Phiếu yêu cầu mua hàng (PR) được tạo/gom cho đợt này (nếu có).</summary>
+    public long? CreatedPurchaseRequestId { get; set; }
+
+    /// <summary>Mã Phiếu yêu cầu mua hàng (PR) được tạo/gom cho đợt này (nếu có).</summary>
+    public string? PurchaseRequestCode { get; set; }
+
+    /// <summary>True nếu đợt duyệt có lưu sẵn bảng đối chiếu snapshot cố định tại thời điểm duyệt.</summary>
+    public bool HasSavedSnapshot { get; set; }
+
+    /// <summary>Chi tiết bảng đối chiếu vật tư đã lưu tại thời điểm Chủ xưởng phê duyệt.</summary>
+    public List<ScrapMaterialAllocationDetailDto> Allocations { get; set; } = new();
 }
 

@@ -91,6 +91,24 @@ export interface ScrapReplenishmentPreviewDataDto {
   materialRequirements: ScrapMaterialReconciliationLineDto[];
 }
 
+export interface ScrapReplenishmentHistoryItemDto {
+  roundNumber: number;
+  batchCode: string;
+  scrappedQty: number;
+  scrapRatePercent: number;
+  approvedAt: string;
+  approvalNote?: string | null;
+  isFullyCoveredByStock: boolean;
+  isCoveredByInitialScrapAllowance: boolean;
+  totalCoveredByInitialScrap: number;
+  totalAllocatedFromStock: number;
+  totalShortageQty: number;
+  createdPurchaseRequestId?: number | null;
+  purchaseRequestCode?: string | null;
+  hasSavedSnapshot: boolean;
+  allocations: ScrapMaterialReconciliationLineDto[];
+}
+
 export const dashboardApi_scrapHelpers = {
   /** Gửi đơn đối chiếu cấp bù phế phẩm từ QC/Quản đốc tới Chủ xưởng duyệt */
   requestScrapReplenishment: async (payload: {
@@ -222,7 +240,11 @@ export const dashboardApi = {
   /** Chủ xưởng phê duyệt cấp bù vật tư phế phẩm (giữ chỗ kho nếu còn hoặc tự động gom PR mua bù nếu thiếu) */
   approveScrapReplenishment: async (
     orderItemId: number,
-    payload: { approvalNote?: string; autoCreatePrIfShortage?: boolean },
+    payload: {
+      scrappedQty?: number;
+      approvalNote?: string;
+      autoCreatePrIfShortage?: boolean;
+    },
   ): Promise<
     ApiResponse<{
       orderItemId: number;
@@ -240,6 +262,16 @@ export const dashboardApi = {
     const res = await apiClient.post(
       `/mrp/scrap-replenishment-requests/${orderItemId}/approve`,
       payload,
+    );
+    return res.data;
+  },
+
+  /** Lấy lịch sử các đợt phê duyệt cấp bù phế phẩm kèm bảng đối chiếu vật tư đã lưu cố định (snapshot) */
+  getScrapReplenishmentHistory: async (
+    orderItemId: number,
+  ): Promise<ApiResponse<ScrapReplenishmentHistoryItemDto[]>> => {
+    const res = await apiClient.get(
+      `/mrp/scrap-replenishment-history/${orderItemId}`,
     );
     return res.data;
   },

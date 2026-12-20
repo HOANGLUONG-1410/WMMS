@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { isAxiosError } from "axios";
 import {
   dashboardApi,
+  type ScrapReplenishmentHistoryItemDto,
   type ScrapReplenishmentPreviewDataDto,
 } from "../../dashboard/api/dashboardApi";
 import { productionApi } from "../api/productionApi";
@@ -15,23 +16,6 @@ import type {
   ScrapVarianceReportDto,
 } from "../../dashboard/types";
 import type { BatchStepDefectDetailDto, ProductionBatchDto } from "../types";
-
-const getBatchStatusLabelVi = (status?: string | null) => {
-  switch ((status || "").toUpperCase()) {
-    case "IN_PROGRESS":
-      return "Đang sửa chữa";
-    case "QC_PENDING":
-      return "Chờ kiểm tra SP";
-    case "DONE":
-      return "Đã hoàn tất";
-    case "LOCKED":
-      return "Tạm khóa chờ xuất kho";
-    case "HOLD_POINT_BLOCKED":
-      return "Tạm khóa chờ vật tư";
-    default:
-      return status || "Không xác định";
-  }
-};
 
 const fmtDateTime = (v?: string | null) => {
   if (!v) return "—";
@@ -70,33 +54,74 @@ export default function DefectOrdersHistoryPage() {
       qty: number;
       batchStatus: string;
       createdAt?: string;
+      purchaseRequestCode?: string | null;
+      hasSavedSnapshot?: boolean;
       preview: ScrapReplenishmentPreviewDataDto | null;
     }>
   >([]);
-  const [reworkBatches, setReworkBatches] = useState<ProductionBatchDto[]>([]);
+  const [expandedRoundNumbers, setExpandedRoundNumbers] = useState<number[]>([]);
+  const [expandedDefectKeys, setExpandedDefectKeys] = useState<string[]>([]);
   const [recordedDefects, setRecordedDefects] = useState<
     Array<BatchStepDefectDetailDto & { stageName?: string; batchCode?: string }>
   >([]);
   const [pendingPreview, setPendingPreview] =
     useState<ScrapReplenishmentPreviewDataDto | null>(null);
 
+  const toggleRoundDetail = (roundNumber: number) => {
+    setExpandedRoundNumbers((prev) =>
+      prev.includes(roundNumber)
+        ? prev.filter((n) => n !== roundNumber)
+        : [...prev, roundNumber],
+    );
+  };
+
+  const toggleDefectDetail = (defectKey: string) => {
+    setExpandedDefectKeys((prev) =>
+      prev.includes(defectKey)
+        ? prev.filter((k) => k !== defectKey)
+        : [...prev, defectKey],
+    );
+  };
+
   const handleOpenHistoryDetail = (item: OrderItemScrapVarianceDto) => {
     setViewingItem(item);
     setApprovedRounds([]);
-    setReworkBatches([]);
+    setExpandedRoundNumbers([]);
+    setExpandedDefectKeys([]);
     setRecordedDefects([]);
     setPendingPreview(null);
     setIsLoadingHistoryDetail(true);
 
-    productionApi
-      .getBatchesByOrderItem(item.orderItemId)
-      .then(async (allBatches) => {
-        const list = Array.isArray(allBatches) ? allBatches : [];
+    const buildPreviewFromHistory = (
+      h: ScrapReplenishmentHistoryItemDto,
+    ): ScrapReplenishmentPreviewDataDto => ({
+      orderItemId: item.orderItemId,
+      poNumber: item.poNumber,
+      productSku: item.productCode,
+      productName: item.productName,
+      scrapRatePercent: h.scrapRatePercent,
+      scrappedQty: h.scrappedQty,
+      isFullyCoveredByStock: h.isFullyCoveredByStock,
+      isCoveredByInitialScrapAllowance: h.isCoveredByInitialScrapAllowance,
+      totalCoveredByInitialScrap: h.totalCoveredByInitialScrap,
+      totalAllocatedFromStock: h.totalAllocatedFromStock,
+      totalShortageQty: h.totalShortageQty,
+      recommendation: "",
+      materialRequirements: h.allocations || [],
+    });
+
+    Promise.all([
+      productionApi
+        .getBatchesByOrderItem(item.orderItemId)
+        .then((res) => (Array.isArray(res) ? res : []))
+        .catch(() => [] as ProductionBatchDto[]),
+      dashboardApi
+        .getScrapReplenishmentHistory(item.orderItemId)
+        .then((res) => (Array.isArray(res?.data) ? res.data : []))
+        .catch(() => [] as ScrapReplenishmentHistoryItemDto[]),
+    ])
+      .then(async ([list, historyItems]) => {
         const repBatches = list.filter((b) => b.batchType === "REPLENISH_LOT");
-        const rwkBatches = list
-          .filter((b) => b.batchType === "REWORK_SUB_CARD")
-          .sort((a, b) => a.batchId - b.batchId);
-        setReworkBatches(rwkBatches);
 
         // Gom toàn bộ chi tiết lỗi Kiểm tra SP đã ghi nhận trên các công đoạn (cả Rework và Scrap)
         const allDefects: Array<
@@ -124,34 +149,69 @@ export default function DefectOrdersHistoryPage() {
           return t && t > b.batchQty ? t : b.batchQty;
         };
 
-        // Mỗi lô REPLENISH_LOT gốc (parentBatchId == null) là 1 đợt đã được Chủ xưởng duyệt
+        // Nhận diện đúng lô REPLENISH_LOT gốc của từng đợt duyệt:
+        // ParentBatchId trỏ về Lô chính (KHÔNG phải một REPLENISH_LOT khác)
+        const repBatchIds = new Set(repBatches.map((b) => b.batchId));
         const rootReps = repBatches
-          .filter((b) => !b.parentBatchId)
+          .filter((b) => !b.parentBatchId || !repBatchIds.has(b.parentBatchId))
           .sort((a, b) => a.batchId - b.batchId);
 
-        const roundsBase = rootReps.map((root, idx) => {
-          const childOvrQty = repBatches
-            .filter((c) => c.parentBatchId === root.batchId)
-            .reduce((sum, c) => sum + getInitialQty(c), 0);
-          return {
-            roundNumber: idx + 1,
-            batchCode: root.batchCode,
-            qty: getInitialQty(root) + childOvrQty,
-            batchStatus: root.batchStatus,
-            createdAt: root.createdAt,
-          };
-        });
+        const batchByCode = new Map(rootReps.map((b) => [b.batchCode, b]));
+        const totalRounds = Math.max(rootReps.length, historyItems.length);
 
+        let cumulativePriorQty = 0;
         const enriched = await Promise.all(
-          roundsBase.map(async (r) => {
+          Array.from({ length: totalRounds }, async (_, idx) => {
+            const hist = idx < historyItems.length ? historyItems[idx] : undefined;
+            const root =
+              (hist?.batchCode ? batchByCode.get(hist.batchCode) : undefined) ??
+              (idx < rootReps.length ? rootReps[idx] : undefined);
+
+            const childOvrQty = root
+              ? repBatches
+                  .filter((c) => c.parentBatchId === root.batchId)
+                  .reduce((sum, c) => sum + getInitialQty(c), 0)
+              : 0;
+            const roundQty = root
+              ? getInitialQty(root) + childOvrQty
+              : hist?.scrappedQty || 0;
+            const priorQty = cumulativePriorQty;
+            cumulativePriorQty += roundQty;
+
+            const baseInfo = {
+              roundNumber: hist?.roundNumber ?? idx + 1,
+              batchCode: root?.batchCode || hist?.batchCode || `Đợt #${idx + 1}`,
+              qty: roundQty,
+              batchStatus: root?.batchStatus || "DONE",
+              createdAt: root?.createdAt || hist?.approvedAt,
+              purchaseRequestCode: hist?.purchaseRequestCode ?? null,
+            };
+
+            if (hist?.hasSavedSnapshot && hist.allocations && hist.allocations.length > 0) {
+              return {
+                ...baseInfo,
+                hasSavedSnapshot: true,
+                preview: buildPreviewFromHistory(hist),
+              };
+            }
+
             try {
               const prevRes = await dashboardApi.getScrapReplenishmentPreview(
                 item.orderItemId,
-                r.qty,
+                roundQty,
+                priorQty,
               );
-              return { ...r, preview: prevRes?.data ?? null };
+              return {
+                ...baseInfo,
+                hasSavedSnapshot: false,
+                preview: prevRes?.data ?? null,
+              };
             } catch {
-              return { ...r, preview: null };
+              return {
+                ...baseInfo,
+                hasSavedSnapshot: false,
+                preview: null,
+              };
             }
           }),
         );
@@ -173,7 +233,6 @@ export default function DefectOrdersHistoryPage() {
       })
       .catch(() => {
         setApprovedRounds([]);
-        setReworkBatches([]);
       })
       .finally(() => setIsLoadingHistoryDetail(false));
   };
@@ -488,7 +547,7 @@ export default function DefectOrdersHistoryPage() {
       {/* Modal xem lại Đơn Đối chiếu Hao hụt & Cấp bù Phế phẩm đã lưu theo từng đợt duyệt + Lô sửa lại 3% */}
       {viewingItem && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-3xl w-full max-h-[90vh] flex flex-col p-6 shadow-2xl overflow-hidden">
+          <div className="bg-white rounded-2xl max-w-4xl w-full max-h-[90vh] flex flex-col p-6 shadow-2xl overflow-hidden">
             <div className="flex items-center justify-between border-b border-slate-200 pb-3 shrink-0">
               <div>
                 <h3 className="text-base font-bold text-slate-900">
@@ -521,38 +580,108 @@ export default function DefectOrdersHistoryPage() {
                 </div>
               ) : (
                 <>
-                  {/* 1. Các đơn đối chiếu đã được Chủ xưởng duyệt phát hành lô bù */}
+                  {/* 1. Lịch sử thẻ hỏng hẳn / cấp bù (REPLENISH_LOT) kèm nút Hiển thị chi tiết mở đơn đối chiếu như Ảnh 2 */}
                   {approvedRounds.length > 0 && (
-                    <div className="space-y-3">
+                    <div className="space-y-2.5">
                       <div className="text-xs font-extrabold uppercase tracking-wider text-emerald-800">
-                        Đơn đối chiếu đã duyệt ({approvedRounds.length} đợt)
+                        Lịch sử thẻ hỏng hẳn / cấp bù (Scrap Replenish — {approvedRounds.length} thẻ)
                       </div>
-                      {approvedRounds.map((round) => (
-                        <div
-                          key={round.batchCode}
-                          className="border border-emerald-200 rounded-xl p-4 space-y-3 bg-emerald-50/20"
-                        >
-                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold">
-                                Đợt {round.roundNumber} • Đã duyệt
-                              </span>
-                              <span className="font-mono font-bold text-blue-700">
-                                {round.batchCode}
-                              </span>
-                              <span className="text-slate-500">
-                                ({fmtDateTime(round.createdAt)})
+                      <div className="border border-emerald-200 rounded-xl overflow-hidden">
+                        <table className="w-full text-left text-xs">
+                          <thead className="bg-emerald-50/70 text-emerald-900 uppercase text-[11px] font-bold border-b border-emerald-200">
+                            <tr>
+                              <th className="py-2 px-3">Mã thẻ lô bù</th>
+                              <th className="py-2 px-3 text-right">SL hỏng bù</th>
+                              <th className="py-2 px-3 text-right">Thời điểm tạo</th>
+                              <th className="py-2 px-3 text-right">Chi tiết</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-emerald-100">
+                            {approvedRounds.map((round) => {
+                              const isExpanded = expandedRoundNumbers.includes(
+                                round.roundNumber,
+                              );
+                              return (
+                                <tr
+                                  key={`row-${round.roundNumber}-${round.batchCode}`}
+                                  className="hover:bg-emerald-50/30"
+                                >
+                                  <td className="py-2.5 px-3">
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-bold">
+                                        Đợt {round.roundNumber}
+                                      </span>
+                                      <span className="font-mono font-bold text-blue-700">
+                                        {round.batchCode}
+                                      </span>
+                                      {round.purchaseRequestCode && (
+                                        <span className="px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-mono font-semibold">
+                                          PR: {round.purchaseRequestCode}
+                                        </span>
+                                      )}
+                                    </div>
+                                  </td>
+                                  <td className="py-2.5 px-3 text-right font-bold text-rose-600 whitespace-nowrap">
+                                    {round.qty} SP
+                                  </td>
+                                  <td className="py-2.5 px-3 text-right text-slate-500 font-mono whitespace-nowrap">
+                                    {fmtDateTime(round.createdAt)}
+                                  </td>
+                                  <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                                    <button
+                                      type="button"
+                                      onClick={() => toggleRoundDetail(round.roundNumber)}
+                                      className={`px-2.5 py-1 rounded-md text-[11px] font-bold border transition cursor-pointer ${
+                                        isExpanded
+                                          ? "bg-emerald-700 text-white border-emerald-700 hover:bg-emerald-800"
+                                          : "bg-white text-emerald-700 border-emerald-300 hover:bg-emerald-50"
+                                      }`}
+                                    >
+                                      {isExpanded ? "Ẩn chi tiết ▲" : "Hiển thị chi tiết ▼"}
+                                    </button>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+
+                      {/* Các thẻ đơn đối chiếu chi tiết được mở khi bấm "Hiển thị chi tiết" */}
+                      {approvedRounds
+                        .filter((round) =>
+                          expandedRoundNumbers.includes(round.roundNumber),
+                        )
+                        .map((round) => (
+                          <div
+                            key={`detail-${round.roundNumber}-${round.batchCode}`}
+                            className="border border-emerald-200 rounded-xl p-4 space-y-3 bg-emerald-50/20"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold">
+                                  Đợt {round.roundNumber} • Đã duyệt
+                                </span>
+                                <span className="font-mono font-bold text-blue-700">
+                                  {round.batchCode}
+                                </span>
+                                <span className="text-slate-500">
+                                  ({fmtDateTime(round.createdAt)})
+                                </span>
+                              </div>
+                              <span className="px-2.5 py-0.5 rounded-full bg-rose-50 border border-rose-200 text-rose-700 font-bold">
+                                Phế phẩm bù: {round.qty} SP
                               </span>
                             </div>
-                            <span className="px-2.5 py-0.5 rounded-full bg-rose-50 border border-rose-200 text-rose-700 font-bold">
-                              Phế phẩm bù: {round.qty} SP
-                            </span>
+                            {round.preview ? (
+                              <ScrapReconciliationTable preview={round.preview} />
+                            ) : (
+                              <div className="text-xs text-slate-500 bg-white border border-slate-200 rounded-lg p-3">
+                                Không có dữ liệu bảng đối chiếu vật tư cho đợt cấp bù này.
+                              </div>
+                            )}
                           </div>
-                          {round.preview && (
-                            <ScrapReconciliationTable preview={round.preview} />
-                          )}
-                        </div>
-                      ))}
+                        ))}
                     </div>
                   )}
 
@@ -568,124 +697,90 @@ export default function DefectOrdersHistoryPage() {
                     </div>
                   )}
 
-                  {/* 3. Danh sách chi tiết lỗi Kiểm tra SP đã ghi nhận (hiển thị chuẩn theo từng lỗi giống Ảnh 8, có khung cuộn cố định) */}
+                  {/* 3. Danh sách chi tiết lỗi Kiểm tra SP đã ghi nhận (mặc định thu gọn từng lỗi, bấm Hiển thị chi tiết để xem tránh tràn dữ liệu) */}
                   {recordedDefects.length > 0 && (
                     <div className="space-y-2">
                       <div className="text-xs font-extrabold uppercase tracking-wider text-rose-800">
                         Chi tiết lỗi Kiểm tra SP đã ghi nhận ({recordedDefects.length} lỗi)
                       </div>
-                      <div className="p-3 rounded-xl bg-rose-50/70 border border-rose-200 max-h-64 overflow-y-auto overscroll-contain pr-1.5 space-y-2">
-                        {recordedDefects.map((dl, idx) => (
-                          <div
-                            key={`${dl.defectLogId}-${idx}`}
-                            className="bg-white px-3.5 py-2.5 rounded-lg border border-rose-200 text-slate-800 space-y-1 min-w-0 overflow-hidden"
-                          >
-                            <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
-                              <div className="text-xs font-extrabold text-slate-900 break-words [overflow-wrap:anywhere] min-w-0">
-                                Lỗi {String(idx + 1).padStart(2, "0")} – {dl.defectName}
-                              </div>
-                              <div className="flex flex-wrap items-center gap-2 text-[11px] shrink-0">
-                                <span
-                                  className={`px-2 py-0.5 rounded font-bold ${
-                                    dl.disposition === "SCRAP_REPLENISH"
-                                      ? "bg-rose-100 text-rose-700"
-                                      : "bg-amber-100 text-amber-800"
-                                  }`}
-                                >
-                                  {dl.disposition === "SCRAP_REPLENISH"
-                                    ? "Hỏng hẳn / Cấp bù"
-                                    : "Tách sửa lại Rework"}
-                                </span>
-                                {dl.spawnedSubBatchCode && (
-                                  <span className="font-mono font-bold text-amber-800">
-                                    [{dl.spawnedSubBatchCode}]
+                      <div className="p-3 rounded-xl bg-rose-50/70 border border-rose-200 max-h-72 overflow-y-auto overscroll-contain pr-1.5 space-y-2">
+                        {recordedDefects.map((dl, idx) => {
+                          const defectKey = `${dl.defectLogId}-${idx}`;
+                          const isExpanded = expandedDefectKeys.includes(defectKey);
+                          return (
+                            <div
+                              key={defectKey}
+                              className="bg-white px-3.5 py-2.5 rounded-lg border border-rose-200 text-slate-800 space-y-1.5 min-w-0 overflow-hidden"
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+                                <div className="text-xs font-extrabold text-slate-900 break-words [overflow-wrap:anywhere] min-w-0">
+                                  Lỗi {String(idx + 1).padStart(2, "0")} – {dl.defectName}
+                                </div>
+                                <div className="flex flex-wrap items-center gap-2 text-[11px] shrink-0">
+                                  <span
+                                    className={`px-2 py-0.5 rounded font-bold ${
+                                      dl.disposition === "SCRAP_REPLENISH"
+                                        ? "bg-rose-100 text-rose-700"
+                                        : "bg-amber-100 text-amber-800"
+                                    }`}
+                                  >
+                                    {dl.disposition === "SCRAP_REPLENISH"
+                                      ? "Hỏng hẳn / Cấp bù"
+                                      : "Tách sửa lại Rework"}
                                   </span>
-                                )}
-                                <span className="font-mono text-slate-500">
-                                  Kiểm tra: {fmtDateTime(dl.inspectedAt)}
-                                </span>
+                                  <span className="font-mono text-slate-500">
+                                    Kiểm tra: {fmtDateTime(dl.inspectedAt)}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleDefectDetail(defectKey)}
+                                    className={`px-2 py-0.5 rounded-md text-[11px] font-bold border transition cursor-pointer ${
+                                      isExpanded
+                                        ? "bg-rose-700 text-white border-rose-700 hover:bg-rose-800"
+                                        : "bg-white text-rose-700 border-rose-300 hover:bg-rose-50"
+                                    }`}
+                                  >
+                                    {isExpanded ? "Ẩn chi tiết ▲" : "Hiển thị chi tiết ▼"}
+                                  </button>
+                                </div>
                               </div>
+                              {isExpanded && (
+                                <div className="pt-1.5 border-t border-rose-100 text-xs text-slate-600 space-y-0.5 leading-relaxed break-words [overflow-wrap:anywhere]">
+                                  <div>
+                                    Số lượng sản phẩm:{" "}
+                                    <strong className="text-slate-900">{dl.defectQty}</strong>
+                                  </div>
+                                  {dl.handlingMethod && (
+                                    <div>
+                                      Phương án xử lý:{" "}
+                                      <span className="text-slate-800 font-medium">
+                                        {dl.handlingMethod}
+                                      </span>
+                                    </div>
+                                  )}
+                                  {dl.defectLocation && (
+                                    <div>
+                                      Vị trí lỗi:{" "}
+                                      <span className="text-slate-800 font-medium">
+                                        {dl.defectLocation}
+                                      </span>
+                                    </div>
+                                  )}
+                                  {dl.stageName && (
+                                    <div className="text-[11px] text-slate-500">
+                                      Công đoạn: <strong className="text-slate-700">{dl.stageName}</strong>
+                                    </div>
+                                  )}
+                                </div>
+                              )}
                             </div>
-                            <div className="text-xs text-slate-600 space-y-0.5 leading-relaxed break-words [overflow-wrap:anywhere]">
-                              <div>
-                                Số lượng sản phẩm:{" "}
-                                <strong className="text-slate-900">{dl.defectQty}</strong>
-                              </div>
-                              {dl.handlingMethod && (
-                                <div>
-                                  Phương án xử lý:{" "}
-                                  <span className="text-slate-800 font-medium">
-                                    {dl.handlingMethod}
-                                  </span>
-                                </div>
-                              )}
-                              {dl.defectLocation && (
-                                <div>
-                                  Vị trí lỗi:{" "}
-                                  <span className="text-slate-800 font-medium">
-                                    {dl.defectLocation}
-                                  </span>
-                                </div>
-                              )}
-                              {dl.stageName && (
-                                <div className="text-[11px] text-slate-500">
-                                  Công đoạn: <strong className="text-slate-700">{dl.stageName}</strong>
-                                </div>
-                              )}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* 4. Các thẻ nhánh phụ lỗi 3% sửa lại (Rework) */}
-                  {reworkBatches.length > 0 && (
-                    <div className="space-y-2">
-                      <div className="text-xs font-extrabold uppercase tracking-wider text-amber-800">
-                        Thẻ nhánh phụ sửa lại (Lỗi 3% Rework — {reworkBatches.length} thẻ)
-                      </div>
-                      <div className="border border-slate-200 rounded-xl overflow-hidden max-h-56 overflow-y-auto overscroll-contain">
-                        <table className="w-full text-left text-xs">
-                          <thead className="bg-slate-50 text-slate-500 uppercase text-[11px] font-bold border-b border-slate-200 sticky top-0">
-                            <tr>
-                              <th className="py-2 px-3">Mã thẻ nhánh phụ</th>
-                              <th className="py-2 px-3 text-right">Số lượng sửa lại</th>
-                              <th className="py-2 px-3">Trạng thái</th>
-                              <th className="py-2 px-3 text-right">Thời điểm tạo</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-slate-100">
-                            {reworkBatches.map((rb) => {
-                              const initQty =
-                                rb.steps?.[0]?.targetQty && rb.steps[0].targetQty > rb.batchQty
-                                  ? rb.steps[0].targetQty
-                                  : rb.batchQty;
-                              return (
-                                <tr key={rb.batchId}>
-                                  <td className="py-2 px-3 font-mono font-bold text-amber-800">
-                                    {rb.batchCode}
-                                  </td>
-                                  <td className="py-2 px-3 text-right font-bold text-slate-900">
-                                    {initQty} SP
-                                  </td>
-                                  <td className="py-2 px-3 font-semibold text-slate-700">
-                                    {getBatchStatusLabelVi(rb.batchStatus)}
-                                  </td>
-                                  <td className="py-2 px-3 text-right text-slate-500 font-mono">
-                                    {fmtDateTime(rb.createdAt)}
-                                  </td>
-                                </tr>
-                              );
-                            })}
-                          </tbody>
-                        </table>
+                          );
+                        })}
                       </div>
                     </div>
                   )}
 
                   {approvedRounds.length === 0 &&
-                    reworkBatches.length === 0 &&
                     recordedDefects.length === 0 &&
                     !pendingPreview && (
                       <div className="p-4 text-center text-xs text-slate-500 bg-slate-50 border border-slate-200 rounded-xl">

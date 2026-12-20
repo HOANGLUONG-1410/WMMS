@@ -334,7 +334,7 @@ public class ProductionDashboardService : IProductionDashboardService
                     }
                     else if (plannedScrapPercent <= 0m)
                     {
-                        scrapDeductionPart = $"KHÔNG trừ hao hụt (BOM không cấu hình % hao hụt); cấp bù tính 100% nguyên liệu tịnh cho {irrecoverableScrapQty} SP hỏng.";
+                        scrapDeductionPart = $"KHÔNG trừ hao hụt (BOM không cấu hình % hao hụt); cấp bù tính 100% nguyên liệu theo định mức ban đầu cho {irrecoverableScrapQty} SP hỏng.";
                     }
                     else if (irrecoverableScrapQty <= scrapAllowanceUnits)
                     {
@@ -343,7 +343,7 @@ public class ProductionDashboardService : IProductionDashboardService
                     else
                     {
                         decimal excessUnits = Math.Round(irrecoverableScrapQty - scrapAllowanceUnits, 2);
-                        scrapDeductionPart = $"CÓ trừ quỹ hao hụt BOM ban đầu ({plannedScrapPercent:0.##}% ≈ {scrapAllowanceUnits:0.##} SP); vượt định mức +{scrapVariancePercent:0.##}% ({excessUnits:0.##} SP) phải lấy thêm từ kho / mua bù theo định mức tịnh (không cộng chồng % hao hụt).";
+                        scrapDeductionPart = $"CÓ trừ quỹ hao hụt BOM ban đầu ({plannedScrapPercent:0.##}% ≈ {scrapAllowanceUnits:0.##} SP); vượt định mức +{scrapVariancePercent:0.##}% ({excessUnits:0.##} SP) phải lấy thêm từ kho / mua bù theo định mức ban đầu (không cộng chồng % hao hụt).";
                     }
 
                     string replenishSuffix = totalReplenishScrapQty > 0

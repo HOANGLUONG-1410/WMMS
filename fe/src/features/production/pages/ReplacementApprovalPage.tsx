@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { isAxiosError } from "axios";
 import {
   dashboardApi,
+  type ScrapReplenishmentHistoryItemDto,
   type ScrapReplenishmentPreviewDataDto,
 } from "../../dashboard/api/dashboardApi";
 import { productionApi } from "../api/productionApi";
@@ -153,30 +154,132 @@ export default function ReplacementApprovalPage() {
       batchCode: string;
       qty: number;
       createdAt?: string;
+      approvalNote?: string | null;
+      purchaseRequestCode?: string | null;
+      hasSavedSnapshot?: boolean;
       preview: ScrapReplenishmentPreviewDataDto | null;
     }>
   >([]);
+  const [expandedRoundNumbers, setExpandedRoundNumbers] = useState<number[]>([]);
   const [isLoadingViewDetails, setIsLoadingViewDetails] = useState(false);
+
+  const toggleRoundReconciliation = (roundNumber: number) => {
+    setExpandedRoundNumbers((prev) =>
+      prev.includes(roundNumber)
+        ? prev.filter((n) => n !== roundNumber)
+        : [...prev, roundNumber],
+    );
+  };
+
+  const toggleAllRoundsReconciliation = () => {
+    if (expandedRoundNumbers.length >= viewingRounds.length && viewingRounds.length > 0) {
+      setExpandedRoundNumbers([]);
+    } else {
+      setExpandedRoundNumbers(viewingRounds.map((r) => r.roundNumber));
+    }
+  };
 
   const handleOpenViewModal = (item: OrderItemScrapVarianceDto) => {
     setViewingItem(item);
     setViewingRounds([]);
+    setExpandedRoundNumbers([]);
     setIsLoadingViewDetails(true);
-    productionApi
-      .getBatchesByOrderItem(item.orderItemId)
-      .then(async (allBatches) => {
-        const repBatches = (Array.isArray(allBatches) ? allBatches : []).filter(
+
+    const buildPreviewFromHistory = (
+      h: ScrapReplenishmentHistoryItemDto,
+    ): ScrapReplenishmentPreviewDataDto => ({
+      orderItemId: item.orderItemId,
+      poNumber: item.poNumber,
+      productSku: item.productCode,
+      productName: item.productName,
+      scrapRatePercent: h.scrapRatePercent,
+      scrappedQty: h.scrappedQty,
+      isFullyCoveredByStock: h.isFullyCoveredByStock,
+      isCoveredByInitialScrapAllowance: h.isCoveredByInitialScrapAllowance,
+      totalCoveredByInitialScrap: h.totalCoveredByInitialScrap,
+      totalAllocatedFromStock: h.totalAllocatedFromStock,
+      totalShortageQty: h.totalShortageQty,
+      recommendation: "",
+      materialRequirements: h.allocations || [],
+    });
+
+    Promise.all([
+      dashboardApi
+        .getScrapReplenishmentHistory(item.orderItemId)
+        .then((res) => (Array.isArray(res?.data) ? res.data : []))
+        .catch(() => [] as ScrapReplenishmentHistoryItemDto[]),
+      productionApi
+        .getBatchesByOrderItem(item.orderItemId)
+        .then((list) => (Array.isArray(list) ? list : []))
+        .catch(() => []),
+    ])
+      .then(async ([historyItems, allBatches]) => {
+        if (historyItems.length > 0) {
+          let cumulativePriorQty = 0;
+          const enriched = await Promise.all(
+            historyItems.map(async (h) => {
+              const priorQty = cumulativePriorQty;
+              cumulativePriorQty += h.scrappedQty || 0;
+              if (h.hasSavedSnapshot && h.allocations && h.allocations.length > 0) {
+                return {
+                  roundNumber: h.roundNumber,
+                  batchCode: h.batchCode || `Đợt #${h.roundNumber}`,
+                  qty: h.scrappedQty,
+                  createdAt: h.approvedAt,
+                  approvalNote: h.approvalNote,
+                  purchaseRequestCode: h.purchaseRequestCode,
+                  hasSavedSnapshot: true,
+                  preview: buildPreviewFromHistory(h),
+                };
+              }
+              try {
+                const prevRes = await dashboardApi.getScrapReplenishmentPreview(
+                  item.orderItemId,
+                  h.scrappedQty,
+                  priorQty,
+                );
+                return {
+                  roundNumber: h.roundNumber,
+                  batchCode: h.batchCode || `Đợt #${h.roundNumber}`,
+                  qty: h.scrappedQty,
+                  createdAt: h.approvedAt,
+                  approvalNote: h.approvalNote,
+                  purchaseRequestCode: h.purchaseRequestCode,
+                  hasSavedSnapshot: false,
+                  preview: prevRes?.data ?? null,
+                };
+              } catch {
+                return {
+                  roundNumber: h.roundNumber,
+                  batchCode: h.batchCode || `Đợt #${h.roundNumber}`,
+                  qty: h.scrappedQty,
+                  createdAt: h.approvedAt,
+                  approvalNote: h.approvalNote,
+                  purchaseRequestCode: h.purchaseRequestCode,
+                  hasSavedSnapshot: false,
+                  preview: null,
+                };
+              }
+            }),
+          );
+          setViewingRounds(enriched);
+          return;
+        }
+
+        // Fallback cho dữ liệu cũ chưa có bản ghi history: nhận diện đúng lô REPLENISH_LOT gốc
+        // (ParentBatchId trỏ về Lô chính, KHÔNG phải một REPLENISH_LOT khác)
+        const repBatches = allBatches.filter(
           (b) => b.batchType === "REPLENISH_LOT",
         );
+        const repBatchIds = new Set(repBatches.map((b) => b.batchId));
 
         const getInitialQty = (b: (typeof repBatches)[number]) => {
           const t = b.steps?.[0]?.targetQty;
           return t && t > b.batchQty ? t : b.batchQty;
         };
 
-        // Mỗi lô REPLENISH_LOT gốc (parentBatchId == null) là 1 đợt duyệt bù riêng lẻ; cộng các lô tách OVR của chính nó
         const rootReps = repBatches
-          .filter((b) => !b.parentBatchId)
+          .filter((b) => !b.parentBatchId || !repBatchIds.has(b.parentBatchId))
           .sort((a, b) => a.batchId - b.batchId);
 
         let cumulativePriorQty = 0;
@@ -196,7 +299,6 @@ export default function ReplacementApprovalPage() {
           };
         });
 
-        // Gọi song song preview vật tư riêng cho từng đợt (truyền đúng số lượng đã bù trước đợt đó để tính lũy kế hao hụt chính xác)
         const enriched = await Promise.all(
           roundsBase.map(async (r) => {
             try {
@@ -207,10 +309,11 @@ export default function ReplacementApprovalPage() {
               );
               return {
                 ...r,
+                hasSavedSnapshot: false,
                 preview: prevRes?.data ?? null,
               };
             } catch {
-              return { ...r, preview: null };
+              return { ...r, hasSavedSnapshot: false, preview: null };
             }
           }),
         );
@@ -338,6 +441,7 @@ export default function ReplacementApprovalPage() {
         const mrpRes = await dashboardApi.approveScrapReplenishment(
           selectedItem.orderItemId,
           {
+            scrappedQty: replenishQty,
             approvalNote: reason.trim() || undefined,
             autoCreatePrIfShortage: true,
           },
@@ -707,10 +811,10 @@ export default function ReplacementApprovalPage() {
         </div>
       )}
 
-      {/* Modal xem chi tiết từng đợt sản xuất bù đã duyệt (tính riêng từng đợt, không cộng dồn) */}
+      {/* Modal xem chi tiết từng đợt sản xuất bù đã duyệt (kèm bảng đối chiếu đã lưu cố định) */}
       {viewingItem && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
+          <div className="bg-white rounded-2xl max-w-3xl w-full p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-slate-200 pb-3">
               <h3 className="text-base font-bold text-slate-900">
                 Thông tin Lệnh sản xuất bù đã duyệt • {viewingItem.productCode}
@@ -748,30 +852,68 @@ export default function ReplacementApprovalPage() {
                   Đang tải thông tin từng đợt sản xuất bù...
                 </div>
               ) : viewingRounds.length > 0 ? (
-                viewingRounds.map((round) => (
-                  <div
-                    key={round.batchCode}
-                    className="border border-slate-200 rounded-xl p-3.5 space-y-2.5 bg-white"
-                  >
-                    <div className="flex items-center justify-between gap-2 text-xs">
-                      <div>
-                        <span className="font-bold text-slate-900">
-                          Đợt {round.roundNumber}:{" "}
-                        </span>
-                        <span className="font-mono font-semibold text-blue-700">
-                          {round.batchCode}
-                        </span>
+                viewingRounds.map((round) => {
+                  const isExpanded = expandedRoundNumbers.includes(
+                    round.roundNumber,
+                  );
+                  return (
+                    <div
+                      key={`${round.roundNumber}-${round.batchCode}`}
+                      className="border border-slate-200 rounded-xl p-3.5 space-y-2.5 bg-white"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <div className="space-y-0.5">
+                          <div>
+                            <span className="font-bold text-slate-900">
+                              Đợt {round.roundNumber}:{" "}
+                            </span>
+                            <span className="font-mono font-semibold text-blue-700">
+                              {round.batchCode}
+                            </span>
+                          </div>
+                          {round.createdAt && (
+                            <div className="text-[11px] text-slate-500">
+                              Duyệt lúc:{" "}
+                              {new Date(round.createdAt).toLocaleString("vi-VN")}
+                              {round.purchaseRequestCode ? (
+                                <span className="ml-2 px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-800 font-mono font-semibold">
+                                  PR: {round.purchaseRequestCode}
+                                </span>
+                              ) : null}
+                            </div>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <span className="px-2.5 py-0.5 rounded-full bg-rose-50 border border-rose-200 text-rose-700 font-bold">
+                            Bù riêng: {round.qty} SP
+                          </span>
+                          {round.preview && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                toggleRoundReconciliation(round.roundNumber)
+                              }
+                              className="px-2.5 py-1 rounded-lg border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-700 font-semibold text-[11px] cursor-pointer transition"
+                            >
+                              {isExpanded ? "Ẩn đối chiếu ▲" : "Xem đối chiếu ▼"}
+                            </button>
+                          )}
+                        </div>
                       </div>
-                      <span className="px-2.5 py-0.5 rounded-full bg-rose-50 border border-rose-200 text-rose-700 font-bold">
-                        Bù riêng: {round.qty} SP
-                      </span>
-                    </div>
 
-                    {round.preview && (
-                      <OwnerScrapSummaryCard preview={round.preview} />
-                    )}
-                  </div>
-                ))
+                      {isExpanded && round.preview && (
+                        <div className="pt-2 border-t border-slate-100 space-y-1.5">
+                          <div className="text-[11px] font-semibold text-slate-500">
+                            {round.hasSavedSnapshot
+                              ? "Bảng đối chiếu vật tư đã lưu tại thời điểm Chủ xưởng phê duyệt:"
+                              : "Bảng đối chiếu vật tư của đợt sản xuất bù:"}
+                          </div>
+                          <OwnerScrapSummaryCard preview={round.preview} />
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
               ) : (
                 <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-500">
                   Chưa có đợt sản xuất bù nào được phát hành.
@@ -779,7 +921,20 @@ export default function ReplacementApprovalPage() {
               )}
             </div>
 
-            <div className="flex items-center justify-end pt-2 border-t border-slate-200">
+            <div className="flex items-center justify-between pt-3 border-t border-slate-200">
+              {viewingRounds.length > 0 ? (
+                <button
+                  type="button"
+                  onClick={toggleAllRoundsReconciliation}
+                  className="text-xs font-bold text-blue-700 hover:text-blue-900 underline underline-offset-2 cursor-pointer"
+                >
+                  {expandedRoundNumbers.length >= viewingRounds.length
+                    ? "Thu gọn bảng đối chiếu vật tư"
+                    : "Xem đối chiếu vật tư đã lưu"}
+                </button>
+              ) : (
+                <span />
+              )}
               <button
                 type="button"
                 onClick={() => setViewingItem(null)}

@@ -4448,7 +4448,7 @@ export default function ProductionProcessPage() {
                             orderItemId: qcScrapModal.orderItemId,
                             scrappedQty: qcScrapModal.scrappedQty,
                             reason: qcScrapModal.reason.trim() || undefined,
-                            autoCreatePrIfShortage: true,
+                            autoCreatePrIfShortage: false,
                           });
                           setToastBanner({
                             type: "success",
