@@ -274,7 +274,9 @@ export default function PurchaseOrderManagementPage() {
                   <th className="py-3.5 px-3 min-w-[170px]">Ngày giao sớm nhất</th>
                   <th className="py-3.5 px-3 whitespace-nowrap">Ngày giao muộn nhất (Hạn chót)</th>
                   <th className="py-3.5 px-3 whitespace-nowrap">Trạng thái thực hiện</th>
-                  <th className="py-3.5 px-4 text-right whitespace-nowrap">Thao tác</th>
+                  <th className="py-3.5 px-4 text-right whitespace-nowrap sticky right-0 z-20 bg-[#F8FAFC] border-l border-slate-200">
+                    Thao tác
+                  </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 text-sm">
@@ -309,7 +311,6 @@ export default function PurchaseOrderManagementPage() {
                         upperStatus.includes("COMMITTED") ||
                         upperStatus.includes("FULFILLED") ||
                         upperStatus.includes("ĐÃ NHẬN ĐỦ"));
-                    const isConfirmed = upperStatus.includes("CONFIRMED");
                     const canCancel = isOwner && !isCompleted && !isCancelled && !isPartial;
 
                     return (
@@ -391,7 +392,7 @@ export default function PurchaseOrderManagementPage() {
                             {fulfillmentStatusLabel(po.fulfillmentStatus)}
                           </span>
                         </td>
-                        <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                        <td className="py-3.5 px-4 text-right whitespace-nowrap sticky right-0 bg-white border-l border-slate-200">
                           <div className="inline-flex items-center justify-end gap-2">
                             {isCancelled ? (
                               <span className="inline-block px-3.5 py-1.5 bg-rose-50 text-rose-500 border border-rose-200 text-xs font-semibold rounded-lg select-none">
@@ -411,7 +412,7 @@ export default function PurchaseOrderManagementPage() {
                                       setCancelReason("");
                                       setCancelError("");
                                     }}
-                                    className="px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-semibold rounded-lg shadow-2xs transition"
+                                    className="px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-semibold rounded-lg shadow-2xs transition cursor-pointer"
                                   >
                                     Hủy đơn
                                   </button>
@@ -420,9 +421,9 @@ export default function PurchaseOrderManagementPage() {
                                   <button
                                     type="button"
                                     onClick={() => setSelectedPoForEta(po)}
-                                    className="px-3.5 py-1.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs font-semibold rounded-lg shadow-2xs transition"
+                                    className="px-3.5 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-xs font-semibold rounded-lg shadow-2xs transition cursor-pointer"
                                   >
-                                    {isConfirmed ? "Cập nhật ngày giao" : "Theo dõi hàng về →"}
+                                    Cập nhật ngày giao
                                   </button>
                                 )}
                                 {!canCancel && !canManagePo && (

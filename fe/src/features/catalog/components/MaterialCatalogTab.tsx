@@ -108,15 +108,15 @@ export default function MaterialCatalogTab() {
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="border-b border-slate-200 text-xs font-bold text-slate-500 bg-[#F8FAFC] uppercase tracking-wider">
-                <th className="py-3.5 px-4 w-44">Mã vật tư</th>
-                <th className="py-3.5 px-4">Tên &amp; mô tả vật tư</th>
-                <th className="py-3.5 px-4 w-36">Nhóm</th>
-                <th className="py-3.5 px-4 w-48">Kích thước / Quy cách</th>
-                <th className="py-3.5 px-3 w-20 text-center">ĐVT</th>
-                <th className="py-3.5 px-4 w-36 text-center">Chứng nhận FSC</th>
-                <th className="py-3.5 px-4 w-28 text-right">Tồn an toàn</th>
-                <th className="py-3.5 px-4 w-28 text-right">Tồn vật lý</th>
-                <th className="py-3.5 px-4 w-36 text-center">Tình trạng tồn</th>
+                <th className="py-3.5 px-4 whitespace-nowrap">Mã vật tư</th>
+                <th className="py-3.5 px-4 min-w-[260px]">Tên &amp; mô tả vật tư</th>
+                <th className="py-3.5 px-3 whitespace-nowrap">Nhóm</th>
+                <th className="py-3.5 px-3 min-w-[165px]">Kích thước / Quy cách</th>
+                <th className="py-3.5 px-3 text-center whitespace-nowrap">ĐVT</th>
+                <th className="py-3.5 px-3 text-center whitespace-nowrap">Chứng nhận FSC</th>
+                <th className="py-3.5 px-3 text-right whitespace-nowrap">Tồn an toàn</th>
+                <th className="py-3.5 px-3 text-right whitespace-nowrap">Tồn vật lý</th>
+                <th className="py-3.5 px-4 text-center whitespace-nowrap">Tình trạng tồn</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200 text-sm">
