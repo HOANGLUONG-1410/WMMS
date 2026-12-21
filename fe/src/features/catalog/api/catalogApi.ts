@@ -1,5 +1,14 @@
 import { apiClient } from "../../../lib/axios";
-import type { VisualCatalogProductDto, RoutingStageDto, MaterialCatalogDto } from "../types";
+import type {
+  VisualCatalogProductDto,
+  RoutingStageDto,
+  MaterialCatalogDto,
+  SupplierDto,
+  CreateSupplierDto,
+  UpdateSupplierDto,
+  SupplierFilterParams,
+  PagedSupplierResult,
+} from "../types";
 import { DEFAULT_MASTER_MATERIALS } from "../data/defaultMaterials";
 
 export const catalogApi = {
@@ -131,5 +140,89 @@ export const catalogApi = {
       safetyStockQty: payload.safetyStockQty ?? 0,
     });
     return res.data.data;
+  },
+
+  /**
+   * UC-26: Lấy danh sách nhà cung cấp phân trang từ Database (GET /api/v1/suppliers)
+   */
+  getSuppliers: async (params: SupplierFilterParams = {}): Promise<PagedSupplierResult> => {
+    const query: Record<string, string | number> = {
+      page: params.page || 1,
+      pageSize: params.pageSize || 50,
+    };
+    if (params.search?.trim()) query.search = params.search.trim();
+    if (params.status && params.status !== "ALL") query.status = params.status;
+
+    const res = await apiClient.get<{
+      success: boolean;
+      data: PagedSupplierResult | SupplierDto[];
+    }>("/suppliers", { params: query });
+
+    const payload = res.data?.data;
+    if (Array.isArray(payload)) {
+      return {
+        items: payload,
+        totalCount: payload.length,
+        pageNumber: 1,
+        pageSize: payload.length || 50,
+        totalPages: 1,
+      };
+    }
+
+    return {
+      items: Array.isArray(payload?.items) ? payload.items : [],
+      totalCount: payload?.totalCount ?? 0,
+      pageNumber: payload?.pageNumber ?? 1,
+      pageSize: payload?.pageSize ?? 50,
+      totalPages: Math.max(1, payload?.totalPages ?? 1),
+    };
+  },
+
+  /**
+   * UC-27: Lấy chi tiết 1 nhà cung cấp từ Database (GET /api/v1/suppliers/{id})
+   */
+  getSupplierById: async (supplierId: number): Promise<SupplierDto> => {
+    const res = await apiClient.get<{ success: boolean; data: SupplierDto }>(
+      `/suppliers/${supplierId}`,
+    );
+    if (!res.data?.data) {
+      throw new Error(`Không tìm thấy thông tin nhà cung cấp #${supplierId}.`);
+    }
+    return res.data.data;
+  },
+
+  /**
+   * UC-28: Tạo mới nhà cung cấp (POST /api/v1/suppliers)
+   */
+  createSupplier: async (
+    payload: CreateSupplierDto,
+  ): Promise<{ message: string; data: SupplierDto }> => {
+    const res = await apiClient.post<{
+      success: boolean;
+      message?: string;
+      data: SupplierDto;
+    }>("/suppliers", payload);
+    return {
+      message: res.data?.message || "Đã thêm nhà cung cấp mới thành công.",
+      data: res.data.data,
+    };
+  },
+
+  /**
+   * UC-29: Cập nhật thông tin nhà cung cấp vào Database (PUT /api/v1/suppliers/{id})
+   */
+  updateSupplier: async (
+    supplierId: number,
+    payload: UpdateSupplierDto,
+  ): Promise<{ message: string; data: SupplierDto }> => {
+    const res = await apiClient.put<{
+      success: boolean;
+      message?: string;
+      data: SupplierDto;
+    }>(`/suppliers/${supplierId}`, payload);
+    return {
+      message: res.data?.message || "Đã cập nhật thông tin nhà cung cấp thành công.",
+      data: res.data.data,
+    };
   },
 };

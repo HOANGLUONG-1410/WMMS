@@ -64,3 +64,64 @@ export interface MaterialFilterParams {
   searchTerm?: string;
 }
 
+/**
+ * Cấu trúc DTO cho Nhà cung cấp vật tư (SC-06 / UC-26..UC-29)
+ */
+export interface SupplierDto {
+  supplierId: number;
+  supplierCode: string;
+  supplierName: string;
+  supplyCategory: MaterialGroupType | string;
+  supplyCategoryLabel?: string;
+  contactEmail?: string | null;
+  phone?: string | null;
+  leadTimeDays: number;
+  status: "ACTIVE" | "INACTIVE" | string;
+  statusLabel?: string;
+}
+
+/**
+ * Dữ liệu tạo mới nhà cung cấp (UC-28)
+ */
+export interface CreateSupplierDto {
+  supplierCode: string;
+  supplierName: string;
+  supplyCategory: string;
+  contactEmail?: string | null;
+  phone?: string | null;
+  leadTimeDays: number;
+}
+
+/**
+ * Dữ liệu cập nhật nhà cung cấp (UC-29)
+ */
+export interface UpdateSupplierDto {
+  supplierName: string;
+  supplyCategory: string;
+  contactEmail?: string | null;
+  phone?: string | null;
+  leadTimeDays: number;
+  status: "ACTIVE" | "INACTIVE" | string;
+}
+
+/**
+ * Tham số lọc danh sách nhà cung cấp
+ */
+export interface SupplierFilterParams {
+  search?: string;
+  status?: string;
+  page?: number;
+  pageSize?: number;
+}
+
+/**
+ * Kết quả phân trang nhà cung cấp
+ */
+export interface PagedSupplierResult {
+  items: SupplierDto[];
+  totalCount: number;
+  pageNumber: number;
+  pageSize: number;
+  totalPages: number;
+}
+
