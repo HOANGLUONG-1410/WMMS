@@ -86,6 +86,56 @@ public class BomDetailItemDto
     public string? Notes { get; set; }
 }
 
+/// <summary>
+/// Thông tin mã nguyên vật liệu mới được lưu vào danh mục Master Data từ luồng lập BOM (UC-19, SC-10, SC-11).
+/// </summary>
+public class CreatedMasterMaterialInfoDto
+{
+    public string MaterialCode { get; set; } = string.Empty;
+    public string MaterialName { get; set; } = string.Empty;
+    public string? MaterialGroup { get; set; }
+    public string? UnitOfMeasure { get; set; }
+    public string? DimensionSpec { get; set; }
+}
+
+/// <summary>
+/// Ngữ cảnh chi tiết thao tác chỉnh sửa BOM để ghi nhận vào Lịch sử thay đổi đơn hàng (<c>audit_logs</c>, GBR-05).
+/// </summary>
+public class BomChangeContextDto
+{
+    /// <summary>
+    /// Loại thao tác: <c>EXCEL_APPLIED</c>, <c>ITEM_ADDED</c>, <c>ITEM_UPDATED</c>, <c>ITEM_REMOVED</c>,
+    /// <c>MASTER_MATERIAL_SAVED</c>, <c>SCRAP_RATE_UPDATED</c>, <c>CATALOG_INHERITED</c>.
+    /// </summary>
+    public string? ChangeAction { get; set; }
+    public string? SourceFileName { get; set; }
+    public string? SourceSheetName { get; set; }
+    public string? SubAssemblyName { get; set; }
+    public string? PreviousMaterialCode { get; set; }
+    public string? PreviousMaterialName { get; set; }
+    public decimal? PreviousNetQtyPerUnit { get; set; }
+    public string? PreviousUnitOfMeasure { get; set; }
+    public string? TargetMaterialCode { get; set; }
+    public string? TargetMaterialName { get; set; }
+    public decimal? TargetNetQtyPerUnit { get; set; }
+    public string? TargetUnitOfMeasure { get; set; }
+    public decimal? PreviousScrapRatePercent { get; set; }
+    public decimal? TargetScrapRatePercent { get; set; }
+    public int? AppliedRowsCount { get; set; }
+    public List<CreatedMasterMaterialInfoDto>? CreatedMasterMaterials { get; set; }
+    public List<string>? PendingNewMaterialCodes { get; set; }
+}
+
+/// <summary>
+/// Yêu cầu ghi nhận một sự kiện thay đổi BOM trực tiếp vào Lịch sử thay đổi đơn hàng (dùng cho thao tác áp dụng Excel hoặc thêm/sửa/xóa nguyên liệu mới trước khi lưu bản nháp xuống DB).
+/// </summary>
+public class RecordBomChangeEventRequestDto
+{
+    public long OrderItemId { get; set; }
+    public long? BomId { get; set; }
+    public BomChangeContextDto ChangeContext { get; set; } = new();
+}
+
 public class CreateBomRequestDto
 {
     public long OrderItemId { get; set; }
@@ -93,6 +143,8 @@ public class CreateBomRequestDto
     public decimal ScrapRatePercent { get; set; } = 3.00m;
     public List<BomDetailItemDto> Details { get; set; } = new();
     public List<RoutingStageDto>? CustomRoutingStages { get; set; }
+    /// <summary>Ngữ cảnh thay đổi từ giao diện (áp dụng Excel, thêm vật tư, tạo mã mới...) phục vụ ghi Lịch sử thay đổi đơn hàng.</summary>
+    public BomChangeContextDto? ChangeContext { get; set; }
 }
 
 public class UpdateBomRequestDto
@@ -100,6 +152,8 @@ public class UpdateBomRequestDto
     public decimal ScrapRatePercent { get; set; } = 3.00m;
     public List<BomDetailItemDto> Details { get; set; } = new();
     public List<RoutingStageDto>? CustomRoutingStages { get; set; }
+    /// <summary>Ngữ cảnh thay đổi từ giao diện (đổi mã NVL cũ -> mới, sửa định mức, xóa dòng, lưu Master Data...) phục vụ ghi Lịch sử thay đổi đơn hàng.</summary>
+    public BomChangeContextDto? ChangeContext { get; set; }
 }
 
 public class CalculateDemandItemDto

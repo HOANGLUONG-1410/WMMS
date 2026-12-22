@@ -1392,7 +1392,15 @@ public class OrderIntakeService : IOrderIntakeService
             AuditActionConstants.OrderStagingConfirmed,
             AuditActionConstants.OrderItemAdded,
             AuditActionConstants.OrderItemUpdated,
-            AuditActionConstants.OrderItemRemoved
+            AuditActionConstants.OrderItemRemoved,
+            AuditActionConstants.BomExcelApplied,
+            AuditActionConstants.BomItemAdded,
+            AuditActionConstants.BomItemUpdated,
+            AuditActionConstants.BomItemRemoved,
+            AuditActionConstants.BomMasterMaterialSaved,
+            AuditActionConstants.BomCreated,
+            AuditActionConstants.BomUpdated,
+            AuditActionConstants.BomApproved
         };
 
         var query = _context.AuditLogs
@@ -1441,7 +1449,36 @@ public class OrderIntakeService : IOrderIntakeService
             .Take(pageSize)
             .ToListAsync(cancellationToken);
 
-        var mapped = rawLogs.Select(MapAuditLogToOrderChangeHistory).ToList();
+        var bomIdsToEnrich = rawLogs
+            .Where(a => a.EntityName == "BomHeader" && long.TryParse(a.EntityId, out _))
+            .Select(a => long.Parse(a.EntityId!))
+            .Distinct()
+            .ToList();
+
+        var bomMetaLookup = new Dictionary<long, (string PoNumber, string SpaceKey, long OrderItemId, string ProductSku, string ProductName)>();
+        if (bomIdsToEnrich.Count > 0)
+        {
+            var bomHeaders = await _context.BomHeaders
+                .AsNoTracking()
+                .Include(b => b.Product)
+                .Include(b => b.OrderItem)
+                    .ThenInclude(oi => oi.CustomerOrder)
+                        .ThenInclude(co => co.OrderSpace)
+                .Where(b => bomIdsToEnrich.Contains(b.BomId))
+                .ToListAsync(cancellationToken);
+
+            foreach (var b in bomHeaders)
+            {
+                bomMetaLookup[b.BomId] = (
+                    b.OrderItem?.CustomerOrder?.PoNumber ?? string.Empty,
+                    b.OrderItem?.CustomerOrder?.OrderSpace?.SpaceKey ?? string.Empty,
+                    b.OrderItemId,
+                    b.Product?.ProductSku ?? string.Empty,
+                    b.Product?.ProductName ?? string.Empty);
+            }
+        }
+
+        var mapped = rawLogs.Select(log => MapAuditLogToOrderChangeHistory(log, bomMetaLookup)).ToList();
 
         return new PagedResult<OrderChangeHistoryItemDto>
         {
@@ -1713,21 +1750,70 @@ public class OrderIntakeService : IOrderIntakeService
             FscRequired = fscRequired
         };
 
-    private static OrderChangeHistoryItemDto MapAuditLogToOrderChangeHistory(AuditLog log)
+    private static readonly HashSet<string> BomHistoryActions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        AuditActionConstants.BomExcelApplied,
+        AuditActionConstants.BomItemAdded,
+        AuditActionConstants.BomItemUpdated,
+        AuditActionConstants.BomItemRemoved,
+        AuditActionConstants.BomMasterMaterialSaved,
+        AuditActionConstants.BomCreated,
+        AuditActionConstants.BomUpdated,
+        AuditActionConstants.BomApproved
+    };
+
+    private static readonly (string Key, string Label)[] TrackedBomFields =
+    {
+        ("SourceFile", "Nguồn / File Excel"),
+        ("SubAssemblyName", "Cụm / Chi tiết"),
+        ("MaterialCode", "Mã nguyên liệu"),
+        ("MaterialName", "Tên nguyên liệu"),
+        ("NetQtyPerUnit", "Định mức / SP"),
+        ("CreatedMasterMaterials", "Lưu mới Master Data"),
+        ("PendingNewMaterials", "Nguyên liệu mới chưa lưu"),
+        ("ScrapRatePercent", "Tỷ lệ hao hụt"),
+        ("MaterialLinesCount", "Số dòng vật tư"),
+        ("BomStatus", "Trạng thái BOM")
+    };
+
+    private static OrderChangeHistoryItemDto MapAuditLogToOrderChangeHistory(
+        AuditLog log,
+        Dictionary<long, (string PoNumber, string SpaceKey, long OrderItemId, string ProductSku, string ProductName)> bomMetaLookup)
     {
         var beforeDict = TryExtractJsonProps(log.BeforeState);
         var afterDict = TryExtractJsonProps(log.AfterState);
 
+        var isBomAction = BomHistoryActions.Contains(log.ActionType) ||
+                          string.Equals(log.EntityName, "BomHeader", StringComparison.OrdinalIgnoreCase);
+
         var poNumber = afterDict.GetValueOrDefault("PoNumber") ?? beforeDict.GetValueOrDefault("PoNumber") ?? string.Empty;
-        var spaceKey = afterDict.GetValueOrDefault("SpaceKey") ?? beforeDict.GetValueOrDefault("SpaceKey") ?? log.EntityId ?? string.Empty;
+        var spaceKey = afterDict.GetValueOrDefault("SpaceKey") ?? beforeDict.GetValueOrDefault("SpaceKey") ?? (isBomAction ? string.Empty : log.EntityId ?? string.Empty);
         var sku = afterDict.GetValueOrDefault("ProductSku") ?? beforeDict.GetValueOrDefault("ProductSku");
         var productName = afterDict.GetValueOrDefault("ProductName") ?? beforeDict.GetValueOrDefault("ProductName");
+        long? orderItemId = long.TryParse(afterDict.GetValueOrDefault("OrderItemId") ?? beforeDict.GetValueOrDefault("OrderItemId"), out var parsedOrderItemId)
+            ? parsedOrderItemId
+            : null;
+
+        if (isBomAction && long.TryParse(log.EntityId, out var bomIdKey) && bomMetaLookup.TryGetValue(bomIdKey, out var meta))
+        {
+            if (string.IsNullOrWhiteSpace(poNumber)) poNumber = meta.PoNumber;
+            if (string.IsNullOrWhiteSpace(spaceKey)) spaceKey = meta.SpaceKey;
+            if (!orderItemId.HasValue || orderItemId.Value <= 0) orderItemId = meta.OrderItemId;
+            if (string.IsNullOrWhiteSpace(sku)) sku = meta.ProductSku;
+            if (string.IsNullOrWhiteSpace(productName)) productName = meta.ProductName;
+        }
 
         var fieldChanges = log.ActionType switch
         {
             AuditActionConstants.OrderItemUpdated => ComputeSnapshotFieldDiffs(log.BeforeState, log.AfterState),
             AuditActionConstants.OrderItemAdded => BuildSingleSideFieldList(afterDict, isBefore: false),
             AuditActionConstants.OrderItemRemoved => BuildSingleSideFieldList(beforeDict, isBefore: true),
+            AuditActionConstants.BomItemUpdated or AuditActionConstants.BomUpdated or AuditActionConstants.BomApproved
+                => ComputeFieldDiffsBySchema(beforeDict, afterDict, TrackedBomFields),
+            AuditActionConstants.BomExcelApplied or AuditActionConstants.BomItemAdded or AuditActionConstants.BomMasterMaterialSaved or AuditActionConstants.BomCreated
+                => BuildSingleSideFieldListBySchema(afterDict, TrackedBomFields, isBefore: false),
+            AuditActionConstants.BomItemRemoved
+                => BuildSingleSideFieldListBySchema(beforeDict, TrackedBomFields, isBefore: true),
             _ => new List<OrderChangeFieldDiffDto>()
         };
 
@@ -1737,6 +1823,14 @@ public class OrderIntakeService : IOrderIntakeService
             AuditActionConstants.OrderItemAdded => "Thêm sản phẩm",
             AuditActionConstants.OrderItemUpdated => "Sửa sản phẩm",
             AuditActionConstants.OrderItemRemoved => "Xóa sản phẩm",
+            AuditActionConstants.BomExcelApplied => "Áp dụng BOM Excel",
+            AuditActionConstants.BomItemAdded => "Thêm NVL BOM",
+            AuditActionConstants.BomItemUpdated => "Sửa / Đổi mã NVL BOM",
+            AuditActionConstants.BomItemRemoved => "Xóa NVL BOM",
+            AuditActionConstants.BomMasterMaterialSaved => "Lưu mã mới Master Data",
+            AuditActionConstants.BomCreated => "Khởi tạo BOM",
+            AuditActionConstants.BomUpdated => "Cập nhật BOM",
+            AuditActionConstants.BomApproved => "Duyệt BOM",
             _ => log.ActionType
         };
 
@@ -1751,8 +1845,10 @@ public class OrderIntakeService : IOrderIntakeService
             CreatedAt = log.CreatedAt,
             ActionType = log.ActionType,
             ActionLabel = actionLabel,
+            RecordCategory = isBomAction ? "BOM" : "ORDER",
             PoNumber = poNumber,
             SpaceKey = spaceKey,
+            OrderItemId = orderItemId,
             ActorName = log.User?.FullName ?? log.User?.Username ?? "Hệ thống",
             ActorRole = primaryRole,
             ProductSku = sku,
@@ -1762,6 +1858,51 @@ public class OrderIntakeService : IOrderIntakeService
             BeforeStateRaw = log.BeforeState,
             AfterStateRaw = log.AfterState
         };
+    }
+
+    private static List<OrderChangeFieldDiffDto> ComputeFieldDiffsBySchema(
+        Dictionary<string, string?> before,
+        Dictionary<string, string?> after,
+        (string Key, string Label)[] schema)
+    {
+        var diffs = new List<OrderChangeFieldDiffDto>();
+        foreach (var (key, label) in schema)
+        {
+            var oldVal = before.GetValueOrDefault(key);
+            var newVal = after.GetValueOrDefault(key);
+            if (string.IsNullOrWhiteSpace(oldVal) && string.IsNullOrWhiteSpace(newVal)) continue;
+            if (!string.Equals(oldVal, newVal, StringComparison.OrdinalIgnoreCase))
+            {
+                diffs.Add(new OrderChangeFieldDiffDto
+                {
+                    FieldName = key,
+                    FieldLabel = label,
+                    OldValue = string.IsNullOrWhiteSpace(oldVal) ? null : oldVal,
+                    NewValue = string.IsNullOrWhiteSpace(newVal) ? null : newVal
+                });
+            }
+        }
+        return diffs;
+    }
+
+    private static List<OrderChangeFieldDiffDto> BuildSingleSideFieldListBySchema(
+        Dictionary<string, string?> dict,
+        (string Key, string Label)[] schema,
+        bool isBefore)
+    {
+        var list = new List<OrderChangeFieldDiffDto>();
+        foreach (var (key, label) in schema)
+        {
+            if (!dict.TryGetValue(key, out var raw) || string.IsNullOrWhiteSpace(raw)) continue;
+            list.Add(new OrderChangeFieldDiffDto
+            {
+                FieldName = key,
+                FieldLabel = label,
+                OldValue = isBefore ? raw : null,
+                NewValue = isBefore ? null : raw
+            });
+        }
+        return list;
     }
 
     private static readonly (string Key, string Label)[] TrackedItemFields =

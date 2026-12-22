@@ -26,6 +26,8 @@ export interface BomDetailDto {
   subAssemblyName?: string | null;
   componentDimensionSpec?: string | null;
   notes?: string | null;
+  /** Cờ nhận diện nguyên liệu mới áp dụng từ file Excel nhưng chưa lưu vào danh mục Master Data */
+  isNewMaterial?: boolean;
 }
 
 export interface BomDto {
@@ -115,6 +117,49 @@ export interface BomDetailItemInputDto {
   subAssemblyName?: string | null;
   componentDimensionSpec?: string | null;
   notes?: string | null;
+  /** Cờ nhận diện nguyên liệu mới áp dụng từ file Excel nhưng chưa lưu vào danh mục Master Data */
+  isNewMaterial?: boolean;
+}
+
+export interface CreatedMasterMaterialInfoDto {
+  materialCode: string;
+  materialName: string;
+  materialGroup?: string | null;
+  unitOfMeasure?: string | null;
+  dimensionSpec?: string | null;
+}
+
+export interface BomChangeContextDto {
+  changeAction?:
+    | "EXCEL_APPLIED"
+    | "ITEM_ADDED"
+    | "ITEM_UPDATED"
+    | "ITEM_REMOVED"
+    | "MASTER_MATERIAL_SAVED"
+    | "SCRAP_RATE_UPDATED"
+    | "CATALOG_INHERITED";
+  sourceFileName?: string | null;
+  sourceSheetName?: string | null;
+  subAssemblyName?: string | null;
+  previousMaterialCode?: string | null;
+  previousMaterialName?: string | null;
+  previousNetQtyPerUnit?: number | null;
+  previousUnitOfMeasure?: string | null;
+  targetMaterialCode?: string | null;
+  targetMaterialName?: string | null;
+  targetNetQtyPerUnit?: number | null;
+  targetUnitOfMeasure?: string | null;
+  previousScrapRatePercent?: number | null;
+  targetScrapRatePercent?: number | null;
+  appliedRowsCount?: number | null;
+  createdMasterMaterials?: CreatedMasterMaterialInfoDto[];
+  pendingNewMaterialCodes?: string[];
+}
+
+export interface RecordBomChangeEventRequestDto {
+  orderItemId: number;
+  bomId?: number | null;
+  changeContext: BomChangeContextDto;
 }
 
 export interface CreateBomRequestDto {
@@ -123,12 +168,14 @@ export interface CreateBomRequestDto {
   scrapRatePercent: number;
   details: BomDetailItemInputDto[];
   customRoutingStages?: RoutingStageDto[];
+  changeContext?: BomChangeContextDto;
 }
 
 export interface UpdateBomRequestDto {
   scrapRatePercent: number;
   details: BomDetailItemInputDto[];
   customRoutingStages?: RoutingStageDto[];
+  changeContext?: BomChangeContextDto;
 }
 
 export interface BomStagingRowDto {
@@ -194,13 +241,6 @@ export interface BomStagingPreviewDto {
   errorRows: number;
   newMaterialsCount?: number;
   hasErrors: boolean;
-  rows: BomStagingRowDto[];
-}
-
-export interface ConfirmBomStagingRequestDto {
-  orderItemId: number;
-  productId: number;
-  scrapRatePercent: number;
   rows: BomStagingRowDto[];
 }
 

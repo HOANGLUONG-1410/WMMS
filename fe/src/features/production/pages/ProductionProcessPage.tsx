@@ -324,8 +324,6 @@ export default function ProductionProcessPage() {
     useState<boolean>(false);
   const [allowOverdriveInput, setAllowOverdriveInput] =
     useState<boolean>(false);
-  const [overdriveJustificationInput, setOverdriveJustificationInput] =
-    useState<string>("");
 
   // Modal 2: Kiểm tra SP Lô chính (QC Inspect)
   const [qcModalStep, setQcModalStep] = useState<BatchRoutingStepDto | null>(
@@ -1159,7 +1157,6 @@ export default function ProductionProcessPage() {
     const prodNow = prerequisiteState.producibleNowQty;
     const defaultOverdrive = !prerequisiteState.hasFullMaterialsForRemaining && prodNow > 0;
     setAllowOverdriveInput(defaultOverdrive);
-    setOverdriveJustificationInput("");
     setIsGenerateModalOpen(true);
   };
 
@@ -1216,7 +1213,7 @@ export default function ProductionProcessPage() {
         maxBatchSize: effectiveReleaseTargetQty,
         allowOverdrive: allowOverdriveInput,
         justification: allowOverdriveInput
-          ? overdriveJustificationInput.trim()
+          ? "Kích hoạt phát hành lệnh sản xuất chế độ chạy trước (Overdrive) theo tồn kho thực tế."
           : "Phát hành lệnh sản xuất.",
       };
 
@@ -2196,7 +2193,7 @@ export default function ProductionProcessPage() {
               )}
 
               <div className="text-center pt-2">
-                {isLeaderAuthorized ? (
+                {isLeaderOnly ? (
                   <button
                     type="button"
                     onClick={handleOpenGenerateModal}
@@ -2220,8 +2217,7 @@ export default function ProductionProcessPage() {
                   </button>
                 ) : (
                   <div className="text-xs text-slate-500 italic">
-                    Chỉ Tổ trưởng sản xuất (Leader), Chủ xưởng hoặc Admin mới có
-                    quyền phát hành lệnh sản xuất.
+                    Chỉ có Tổ trưởng sản xuất (Leader) mới có quyền phát hành lệnh sản xuất.
                   </div>
                 )}
               </div>
@@ -2292,7 +2288,7 @@ export default function ProductionProcessPage() {
               </div>
 
               {releaseSummary.remainingUnreleasedQty > 0 &&
-                isLeaderAuthorized && (
+                isLeaderOnly && (
                   <button
                     type="button"
                     onClick={handleOpenGenerateModal}
@@ -3455,24 +3451,6 @@ export default function ProductionProcessPage() {
                             </p>
                           </div>
                         </label>
-                      )}
-
-                      {canPartialOverdrive && allowOverdriveInput && (
-                        <div className="pt-1">
-                          <label className="block text-xs font-bold text-slate-700 mb-1">
-                            Ghi chú phát hành (không bắt buộc):
-                          </label>
-                          <textarea
-                            rows={2}
-                            maxLength={500}
-                            value={overdriveJustificationInput}
-                            onChange={(e) =>
-                              setOverdriveJustificationInput(e.target.value)
-                            }
-                            className="w-full px-3 py-2 border border-amber-300 bg-white rounded-lg text-xs"
-                            placeholder="Nhập ghi chú nếu cần (tối đa 500 ký tự)..."
-                          />
-                        </div>
                       )}
                     </div>
                   );

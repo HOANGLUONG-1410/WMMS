@@ -5,9 +5,9 @@ import type {
   BomStagingPreviewDto,
   CalculateDemandRequestDto,
   CalculateDemandResponseDto,
-  ConfirmBomStagingRequestDto,
   CreateBomRequestDto,
   InheritedBomDto,
+  RecordBomChangeEventRequestDto,
   RoutingStageDto,
   UpdateBomRequestDto,
   VisualCatalogProductDto,
@@ -173,10 +173,10 @@ export const bomApi = {
     return res.data;
   },
 
-  /** Xác nhận dữ liệu BOM Staging và lưu tạo BOM chính thức (POST /api/v1/bom/staging-confirm) */
-  confirmBomStaging: async (payload: ConfirmBomStagingRequestDto) => {
-    const res = await apiClient.post<{ success: boolean; data: BomDto; message?: string }>(
-      "/bom/staging-confirm",
+  /** Ghi nhận sự kiện thay đổi BOM trực tiếp vào Lịch sử thay đổi đơn hàng (POST /api/v1/bom/change-events) */
+  recordBomChangeEvent: async (payload: RecordBomChangeEventRequestDto) => {
+    const res = await apiClient.post<{ success: boolean; data: { recorded: boolean }; message?: string }>(
+      "/bom/change-events",
       payload,
     );
     return res.data;

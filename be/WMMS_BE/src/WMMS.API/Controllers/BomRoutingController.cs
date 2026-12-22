@@ -316,6 +316,19 @@ public class BomRoutingController : ControllerBase
         return Ok(ApiResponse<BomDto>.Ok(result, "Nhập định mức BOM thành công và đã lưu ở trạng thái bản nháp."));
     }
 
+    /// <summary>
+    /// Ghi nhận sự kiện thay đổi BOM trực tiếp vào Lịch sử thay đổi đơn hàng (GBR-05),
+    /// dùng khi áp dụng file Excel hoặc thêm/sửa/xóa nguyên vật liệu mới ngay trên màn hình BOM.
+    /// </summary>
+    [HttpPost("change-events")]
+    [Authorize(Roles = BomWriteRoles)]
+    public async Task<ActionResult<ApiResponse<object>>> RecordBomChangeEvent([FromBody] RecordBomChangeEventRequestDto request)
+    {
+        long currentUserId = GetCurrentUserId();
+        await _bomRoutingService.RecordBomChangeEventAsync(request, currentUserId);
+        return Ok(ApiResponse<object>.Ok(new { recorded = true }, "Đã ghi nhận lịch sử thay đổi định mức BOM."));
+    }
+
     private long GetCurrentUserId()
     {
         var claim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value

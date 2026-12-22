@@ -32,4 +32,8 @@ public interface IBomRoutingService
         BomExcelColumnMappingDto? columnMapping = null,
         string? targetProductSku = null);
     Task<BomDto> ConfirmBomStagingAsync(ConfirmBomStagingRequestDto request, long currentUserId);
+    /// <summary>
+    /// Ghi nhận sự kiện thay đổi BOM trực tiếp vào bảng <c>audit_logs</c> (GBR-05) phục vụ hiển thị tại màn Lịch sử thay đổi đơn hàng.
+    /// </summary>
+    Task RecordBomChangeEventAsync(RecordBomChangeEventRequestDto request, long currentUserId);
 }

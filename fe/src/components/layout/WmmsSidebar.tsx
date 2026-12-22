@@ -290,6 +290,9 @@ export default function WmmsSidebar({
   const canAccessStaging = (
     [ROLES.SALES, ROLES.OWNER] as string[]
   ).includes(activeRole);
+  const canAccessOrderHistory = (
+    [ROLES.SALES, ROLES.OWNER, ROLES.PLANNER] as string[]
+  ).includes(activeRole);
   const canAccessBom = ([ROLES.OWNER, ROLES.PLANNER] as string[]).includes(
     activeRole,
   );
@@ -445,17 +448,15 @@ export default function WmmsSidebar({
       label: "Đơn hàng mới",
       path: "/orders/staging",
     });
+  }
+  if (canAccessOrderHistory) {
     orderChildren.push({
       icon: Icons.audit,
       label: "Lịch sử thay đổi",
       path: "/orders/history",
     });
-    if (orderSpaceChildItem) {
-      orderChildren.push({ ...orderSpaceChildItem, dynamicOpen: true });
-    } else if (closingSpaceSnap && closingSpaceSnap.role === activeRole) {
-      orderChildren.push({ ...closingSpaceSnap.item, dynamicOpen: false });
-    }
-  } else if (orderSpaceChildItem) {
+  }
+  if (orderSpaceChildItem) {
     orderChildren.push({ ...orderSpaceChildItem, dynamicOpen: true });
   } else if (closingSpaceSnap && closingSpaceSnap.role === activeRole) {
     orderChildren.push({ ...closingSpaceSnap.item, dynamicOpen: false });

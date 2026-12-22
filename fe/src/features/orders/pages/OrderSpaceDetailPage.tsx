@@ -80,7 +80,7 @@ export default function OrderSpaceDetailPage() {
   const canViewCustomer = ['OWNER', 'SALES'].includes(activeRole);
   const isSales = activeRole === 'SALES';
   const canEditOrderItemsRole = ['OWNER', 'SALES'].includes(activeRole);
-  const canReleaseBatches = ['OWNER', 'LEADER'].includes(activeRole);
+  const canReleaseBatches = activeRole === 'LEADER';
   const canAccessBom = ['OWNER', 'PLANNER'].includes(activeRole);
   const canAccessReconciliation = [
     'OWNER',

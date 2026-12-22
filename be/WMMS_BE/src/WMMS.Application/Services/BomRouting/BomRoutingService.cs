@@ -446,28 +446,28 @@ public class BomRoutingService : IBomRoutingService
             orderItem.Status = OrderItemStatusEnum.BOM_DRAFT;
             await _orderItemRepository.UpdateAsync(orderItem);
 
-            // Ghi vết kiểm toán bất biến GBR-05 vào bảng audit_logs
-            var afterStateJson = JsonSerializer.Serialize(new
-            {
+            // Ghi vết kiểm toán bất biến GBR-05 vào bảng audit_logs (đồng bộ hiển thị tại Lịch sử thay đổi đơn hàng)
+            var (poNumber, spaceKey, productSku, productName) = await ResolveOrderItemAuditMetaAsync(orderItem.OrderItemId, product);
+            var auditEntry = BuildBomAuditLog(
+                currentUserId,
+                now,
                 bomHeader.BomId,
-                bomHeader.OrderItemId,
-                bomHeader.ProductId,
-                bomHeader.ScrapRatePercent,
-                BomStatus = bomHeader.BomStatus.ToString(),
-                MaterialLinesCount = details.Count
-            });
+                orderItem.OrderItemId,
+                poNumber,
+                spaceKey,
+                productSku,
+                productName,
+                defaultActionType: AuditActionConstants.BomCreated,
+                defaultReason: $"Khởi tạo bản nháp định mức vật tư cho sản phẩm {productSku} với {details.Count} dòng vật tư (tỷ lệ hao hụt {request.ScrapRatePercent:0.##}%).",
+                changeContext: request.ChangeContext,
+                beforeScrapRate: null,
+                afterScrapRate: request.ScrapRatePercent,
+                beforeLinesCount: null,
+                afterLinesCount: details.Count,
+                beforeStatus: null,
+                afterStatus: bomHeader.BomStatus.ToString());
 
-            await _bomRepository.AddAuditLogAsync(new AuditLog
-            {
-                UserId = currentUserId,
-                ActionType = AuditActionConstants.BomCreated,
-                EntityName = "BomHeader",
-                EntityId = bomHeader.BomId.ToString(),
-                BeforeState = null,
-                AfterState = afterStateJson,
-                Reason = $"Khởi tạo bản nháp định mức vật tư cho hạng mục sản phẩm với tỷ lệ hao hụt {request.ScrapRatePercent:0.##}%.",
-                CreatedAt = now
-            });
+            await _bomRepository.AddAuditLogAsync(auditEntry);
 
             await _unitOfWork.SaveChangesAsync();
             await _unitOfWork.CommitTransactionAsync();
@@ -515,13 +515,9 @@ public class BomRoutingService : IBomRoutingService
         try
         {
             var now = DateTime.UtcNow;
-            var beforeStateJson = JsonSerializer.Serialize(new
-            {
-                bomHeader.BomId,
-                bomHeader.ScrapRatePercent,
-                BomStatus = bomHeader.BomStatus.ToString(),
-                MaterialLinesCount = bomHeader.BomDetails.Count
-            });
+            var previousScrapRate = bomHeader.ScrapRatePercent;
+            var previousLinesCount = bomHeader.BomDetails.Count;
+            var previousBomStatus = bomHeader.BomStatus.ToString();
 
             bomHeader.ScrapRatePercent = request.ScrapRatePercent;
             if (bomHeader.BomStatus == BomStatusEnum.WAITING_FOR_MATERIALS)
@@ -576,26 +572,28 @@ public class BomRoutingService : IBomRoutingService
                 }
             }
 
-            var afterStateJson = JsonSerializer.Serialize(new
-            {
+            // Ghi vết kiểm toán bất biến GBR-05 vào bảng audit_logs (đồng bộ hiển thị tại Lịch sử thay đổi đơn hàng)
+            var (poNumber, spaceKey, productSku, productName) = await ResolveOrderItemAuditMetaAsync(bomHeader.OrderItemId, bomHeader.Product);
+            var auditEntry = BuildBomAuditLog(
+                currentUserId,
+                now,
                 bomHeader.BomId,
-                bomHeader.ScrapRatePercent,
-                BomStatus = bomHeader.BomStatus.ToString(),
-                MaterialLinesCount = newDetails.Count
-            });
+                bomHeader.OrderItemId,
+                poNumber,
+                spaceKey,
+                productSku,
+                productName,
+                defaultActionType: AuditActionConstants.BomUpdated,
+                defaultReason: $"Cập nhật định mức vật tư cho sản phẩm {productSku} (tỷ lệ hao hụt {request.ScrapRatePercent:0.##}%, {newDetails.Count} dòng vật tư).",
+                changeContext: request.ChangeContext,
+                beforeScrapRate: previousScrapRate,
+                afterScrapRate: request.ScrapRatePercent,
+                beforeLinesCount: previousLinesCount,
+                afterLinesCount: newDetails.Count,
+                beforeStatus: previousBomStatus,
+                afterStatus: bomHeader.BomStatus.ToString());
 
-            // Ghi vết kiểm toán bất biến GBR-05 vào bảng audit_logs
-            await _bomRepository.AddAuditLogAsync(new AuditLog
-            {
-                UserId = currentUserId,
-                ActionType = AuditActionConstants.BomUpdated,
-                EntityName = "BomHeader",
-                EntityId = bomHeader.BomId.ToString(),
-                BeforeState = beforeStateJson,
-                AfterState = afterStateJson,
-                Reason = $"Cập nhật định mức vật tư (tỷ lệ hao hụt {request.ScrapRatePercent:0.##}%) và tính lại tổng nhu cầu nguyên vật liệu.",
-                CreatedAt = now
-            });
+            await _bomRepository.AddAuditLogAsync(auditEntry);
 
             await _unitOfWork.SaveChangesAsync();
             await _unitOfWork.CommitTransactionAsync();
@@ -674,22 +672,38 @@ public class BomRoutingService : IBomRoutingService
                 await _orderItemRepository.UpdateAsync(orderItem);
             }
 
+            var (poNumber, spaceKey, productSku, productName) = await ResolveOrderItemAuditMetaAsync(bomHeader.OrderItemId, bomHeader.Product);
             await _bomRepository.AddAuditLogAsync(new AuditLog
             {
                 UserId = currentUserId,
                 ActionType = AuditActionConstants.BomApproved,
                 EntityName = "BomHeader",
                 EntityId = bomHeader.BomId.ToString(),
-                BeforeState = JsonSerializer.Serialize(new { BomStatus = previousStatus }),
+                BeforeState = JsonSerializer.Serialize(new
+                {
+                    PoNumber = poNumber,
+                    SpaceKey = spaceKey,
+                    bomHeader.OrderItemId,
+                    bomHeader.BomId,
+                    ProductSku = productSku,
+                    ProductName = productName,
+                    BomStatus = previousStatus
+                }),
                 AfterState = JsonSerializer.Serialize(new
                 {
+                    PoNumber = poNumber,
+                    SpaceKey = spaceKey,
+                    bomHeader.OrderItemId,
+                    bomHeader.BomId,
+                    ProductSku = productSku,
+                    ProductName = productName,
                     BomStatus = bomHeader.BomStatus.ToString(),
                     OrderItemStatus = orderItem?.Status.ToString(),
                     HasMaterialShortage = hasShortage
                 }),
                 Reason = hasShortage
-                    ? $"Chốt định mức BOM #{bomId} sang trạng thái Chưa đủ nguyên liệu (WAITING_FOR_MATERIALS) do thiếu tồn kho khả dụng, chuyển sang đối chiếu kho & lập yêu cầu mua hàng."
-                    : $"Chốt khóa và phê duyệt định mức BOM #{bomId} sẵn sàng sản xuất (đủ tồn kho vật tư khả dụng).",
+                    ? $"Chốt định mức BOM sản phẩm {productSku} sang trạng thái Chưa đủ nguyên liệu (WAITING_FOR_MATERIALS) do thiếu tồn kho khả dụng."
+                    : $"Chốt khóa và phê duyệt định mức BOM sản phẩm {productSku} sẵn sàng sản xuất (đủ tồn kho vật tư khả dụng).",
                 CreatedAt = now
             });
 
@@ -917,6 +931,315 @@ public class BomRoutingService : IBomRoutingService
         };
 
         return await CreateBomAsync(createRequest, currentUserId);
+    }
+
+    /// <summary>
+    /// Ghi nhận sự kiện thay đổi BOM trực tiếp vào bảng <c>audit_logs</c> (GBR-05),
+    /// dùng khi người dùng áp dụng file Excel BOM hoặc thêm/sửa/xóa nguyên liệu mới ngay trên màn hình BOM trước khi hoàn tất lưu bản nháp vào CSDL.
+    /// </summary>
+    public async Task RecordBomChangeEventAsync(RecordBomChangeEventRequestDto request, long currentUserId)
+    {
+        if (request == null || request.OrderItemId <= 0 || request.ChangeContext == null)
+        {
+            throw new AppException(
+                "Thiếu thông tin dòng sản phẩm hoặc ngữ cảnh thay đổi BOM để ghi nhận lịch sử.",
+                400,
+                MessageCodes.Msg13ValidationError);
+        }
+
+        var (poNumber, spaceKey, productSku, productName) = await ResolveOrderItemAuditMetaAsync(request.OrderItemId, null);
+        var existingBom = request.BomId.HasValue && request.BomId.Value > 0
+            ? await _bomRepository.GetByIdAsync(request.BomId.Value)
+            : await _bomRepository.GetByOrderItemIdAsync(request.OrderItemId);
+
+        var now = DateTime.UtcNow;
+        var auditEntry = BuildBomAuditLog(
+            currentUserId,
+            now,
+            existingBom?.BomId ?? request.BomId ?? 0,
+            request.OrderItemId,
+            poNumber,
+            spaceKey,
+            productSku,
+            productName,
+            defaultActionType: AuditActionConstants.BomUpdated,
+            defaultReason: $"Cập nhật định mức BOM cho sản phẩm {productSku}.",
+            changeContext: request.ChangeContext,
+            beforeScrapRate: request.ChangeContext.PreviousScrapRatePercent,
+            afterScrapRate: request.ChangeContext.TargetScrapRatePercent,
+            beforeLinesCount: null,
+            afterLinesCount: request.ChangeContext.AppliedRowsCount,
+            beforeStatus: existingBom?.BomStatus.ToString(),
+            afterStatus: existingBom?.BomStatus.ToString());
+
+        await _bomRepository.AddAuditLogAsync(auditEntry);
+        await _unitOfWork.SaveChangesAsync();
+    }
+
+    /// <summary>
+    /// Tra cứu thông tin đơn hàng (PoNumber, SpaceKey, ProductSku, ProductName) của một <c>OrderItemId</c> để gắn vào AuditLog của BOM.
+    /// </summary>
+    private async Task<(string PoNumber, string SpaceKey, string ProductSku, string ProductName)> ResolveOrderItemAuditMetaAsync(
+        long orderItemId,
+        Product? fallbackProduct)
+    {
+        var graph = await _orderItemRepository.GetByIdWithFullMrpGraphAsync(orderItemId);
+        var poNumber = graph?.CustomerOrder?.PoNumber ?? string.Empty;
+        var spaceKey = graph?.CustomerOrder?.OrderSpace?.SpaceKey ?? string.Empty;
+        var sku = graph?.Product?.ProductSku ?? fallbackProduct?.ProductSku ?? string.Empty;
+        var name = graph?.Product?.ProductName ?? fallbackProduct?.ProductName ?? string.Empty;
+        return (poNumber, spaceKey, sku, name);
+    }
+
+    /// <summary>
+    /// Dựng bản ghi <c>AuditLog</c> chuẩn hóa (GBR-05) cho các thao tác BOM: Áp dụng Excel, Đổi mã NVL (cũ → mới),
+    /// Sửa định mức, Thêm/Xóa vật tư và Lưu mã nguyên liệu mới vào Master Data.
+    /// </summary>
+    private static AuditLog BuildBomAuditLog(
+        long currentUserId,
+        DateTime now,
+        long bomId,
+        long orderItemId,
+        string poNumber,
+        string spaceKey,
+        string productSku,
+        string productName,
+        string defaultActionType,
+        string defaultReason,
+        BomChangeContextDto? changeContext,
+        decimal? beforeScrapRate,
+        decimal? afterScrapRate,
+        int? beforeLinesCount,
+        int? afterLinesCount,
+        string? beforeStatus,
+        string? afterStatus)
+    {
+        var actionKey = (changeContext?.ChangeAction ?? string.Empty).Trim().ToUpperInvariant();
+        var actionType = actionKey switch
+        {
+            "EXCEL_APPLIED" => AuditActionConstants.BomExcelApplied,
+            "ITEM_ADDED" => AuditActionConstants.BomItemAdded,
+            "ITEM_UPDATED" => AuditActionConstants.BomItemUpdated,
+            "ITEM_REMOVED" => AuditActionConstants.BomItemRemoved,
+            "MASTER_MATERIAL_SAVED" => AuditActionConstants.BomMasterMaterialSaved,
+            _ => defaultActionType
+        };
+
+        var beforeDict = new Dictionary<string, object?>
+        {
+            ["PoNumber"] = poNumber,
+            ["SpaceKey"] = spaceKey,
+            ["OrderItemId"] = orderItemId,
+            ["BomId"] = bomId,
+            ["ProductSku"] = productSku,
+            ["ProductName"] = productName
+        };
+
+        var afterDict = new Dictionary<string, object?>
+        {
+            ["PoNumber"] = poNumber,
+            ["SpaceKey"] = spaceKey,
+            ["OrderItemId"] = orderItemId,
+            ["BomId"] = bomId,
+            ["ProductSku"] = productSku,
+            ["ProductName"] = productName
+        };
+
+        var createdMaterialsSummary = changeContext?.CreatedMasterMaterials != null && changeContext.CreatedMasterMaterials.Count > 0
+            ? string.Join(", ", changeContext.CreatedMasterMaterials.Select(m =>
+                string.IsNullOrWhiteSpace(m.MaterialName)
+                    ? m.MaterialCode
+                    : $"{m.MaterialCode} ({m.MaterialName}{(string.IsNullOrWhiteSpace(m.UnitOfMeasure) ? "" : $" - {m.UnitOfMeasure}")})"))
+            : null;
+
+        var pendingNewSummary = changeContext?.PendingNewMaterialCodes != null && changeContext.PendingNewMaterialCodes.Count > 0
+            ? string.Join(", ", changeContext.PendingNewMaterialCodes.Where(c => !string.IsNullOrWhiteSpace(c)).Distinct(StringComparer.OrdinalIgnoreCase))
+            : null;
+
+        var sourceFileSummary = !string.IsNullOrWhiteSpace(changeContext?.SourceFileName)
+            ? (!string.IsNullOrWhiteSpace(changeContext.SourceSheetName)
+                ? $"{changeContext.SourceFileName} (Sheet: {changeContext.SourceSheetName})"
+                : changeContext.SourceFileName)
+            : null;
+
+        string FormatQtyWithUom(decimal? qty, string? uom)
+        {
+            if (!qty.HasValue) return string.Empty;
+            var qtyText = qty.Value.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture);
+            return string.IsNullOrWhiteSpace(uom) ? qtyText : $"{qtyText} {uom.Trim()}";
+        }
+
+        string reason = defaultReason;
+        bool includeBefore = false;
+        bool includeAfter = true;
+
+        if (actionType == AuditActionConstants.BomExcelApplied)
+        {
+            var rowsCount = changeContext?.AppliedRowsCount ?? afterLinesCount ?? 0;
+            if (!string.IsNullOrWhiteSpace(sourceFileSummary))
+            {
+                afterDict["SourceFile"] = sourceFileSummary;
+            }
+            if (rowsCount > 0)
+            {
+                afterDict["MaterialLinesCount"] = $"{rowsCount} dòng";
+            }
+            if (changeContext != null && !string.IsNullOrWhiteSpace(changeContext.SubAssemblyName))
+            {
+                afterDict["SubAssemblyName"] = changeContext.SubAssemblyName.Trim();
+            }
+            if (!string.IsNullOrWhiteSpace(createdMaterialsSummary))
+            {
+                afterDict["CreatedMasterMaterials"] = createdMaterialsSummary;
+            }
+            if (!string.IsNullOrWhiteSpace(pendingNewSummary))
+            {
+                afterDict["PendingNewMaterials"] = pendingNewSummary;
+            }
+
+            reason = $"Áp dụng định mức BOM từ file Excel {sourceFileSummary ?? "Excel"} ({rowsCount} dòng) cho sản phẩm {productSku}.";
+            if (!string.IsNullOrWhiteSpace(createdMaterialsSummary))
+            {
+                reason += $" Đã lưu mã mới vào Master Data: {createdMaterialsSummary}.";
+            }
+            else if (!string.IsNullOrWhiteSpace(pendingNewSummary))
+            {
+                reason += $" Có nguyên liệu mới chưa lưu Master Data: {pendingNewSummary}.";
+            }
+        }
+        else if (actionType == AuditActionConstants.BomItemUpdated && changeContext != null)
+        {
+            includeBefore = true;
+            if (!string.IsNullOrWhiteSpace(changeContext.PreviousMaterialCode))
+                beforeDict["MaterialCode"] = changeContext.PreviousMaterialCode.Trim().ToUpperInvariant();
+            if (!string.IsNullOrWhiteSpace(changeContext.TargetMaterialCode))
+                afterDict["MaterialCode"] = changeContext.TargetMaterialCode.Trim().ToUpperInvariant();
+
+            if (!string.IsNullOrWhiteSpace(changeContext.PreviousMaterialName))
+                beforeDict["MaterialName"] = changeContext.PreviousMaterialName.Trim();
+            if (!string.IsNullOrWhiteSpace(changeContext.TargetMaterialName))
+                afterDict["MaterialName"] = changeContext.TargetMaterialName.Trim();
+
+            var oldQty = FormatQtyWithUom(changeContext.PreviousNetQtyPerUnit, changeContext.PreviousUnitOfMeasure);
+            var newQty = FormatQtyWithUom(changeContext.TargetNetQtyPerUnit, changeContext.TargetUnitOfMeasure);
+            if (!string.IsNullOrWhiteSpace(oldQty)) beforeDict["NetQtyPerUnit"] = oldQty;
+            if (!string.IsNullOrWhiteSpace(newQty)) afterDict["NetQtyPerUnit"] = newQty;
+
+            if (!string.IsNullOrWhiteSpace(changeContext.SubAssemblyName))
+            {
+                afterDict["SubAssemblyName"] = changeContext.SubAssemblyName.Trim();
+            }
+            if (!string.IsNullOrWhiteSpace(createdMaterialsSummary))
+            {
+                afterDict["CreatedMasterMaterials"] = createdMaterialsSummary;
+            }
+
+            var codeChanged = !string.Equals(
+                changeContext.PreviousMaterialCode?.Trim(),
+                changeContext.TargetMaterialCode?.Trim(),
+                StringComparison.OrdinalIgnoreCase);
+
+            if (codeChanged && !string.IsNullOrWhiteSpace(changeContext.PreviousMaterialCode) && !string.IsNullOrWhiteSpace(changeContext.TargetMaterialCode))
+            {
+                reason = $"Đổi mã nguyên vật liệu BOM sản phẩm {productSku}: từ {changeContext.PreviousMaterialCode.Trim().ToUpperInvariant()} sang {changeContext.TargetMaterialCode.Trim().ToUpperInvariant()}.";
+            }
+            else
+            {
+                var targetCode = changeContext.TargetMaterialCode?.Trim().ToUpperInvariant() ?? changeContext.PreviousMaterialCode?.Trim().ToUpperInvariant() ?? "vật tư";
+                reason = $"Cập nhật định mức nguyên vật liệu {targetCode} trong BOM sản phẩm {productSku}.";
+            }
+
+            if (!string.IsNullOrWhiteSpace(createdMaterialsSummary))
+            {
+                reason += $" Đã lưu thêm mã mới vào Master Data: {createdMaterialsSummary}.";
+            }
+        }
+        else if (actionType == AuditActionConstants.BomItemAdded && changeContext != null)
+        {
+            if (!string.IsNullOrWhiteSpace(changeContext.TargetMaterialCode))
+                afterDict["MaterialCode"] = changeContext.TargetMaterialCode.Trim().ToUpperInvariant();
+            if (!string.IsNullOrWhiteSpace(changeContext.TargetMaterialName))
+                afterDict["MaterialName"] = changeContext.TargetMaterialName.Trim();
+            var newQty = FormatQtyWithUom(changeContext.TargetNetQtyPerUnit, changeContext.TargetUnitOfMeasure);
+            if (!string.IsNullOrWhiteSpace(newQty)) afterDict["NetQtyPerUnit"] = newQty;
+            if (!string.IsNullOrWhiteSpace(createdMaterialsSummary))
+                afterDict["CreatedMasterMaterials"] = createdMaterialsSummary;
+
+            var addedCode = changeContext.TargetMaterialCode?.Trim().ToUpperInvariant() ?? "vật tư";
+            reason = $"Thêm nguyên vật liệu {addedCode} ({newQty}) vào BOM sản phẩm {productSku}.";
+            if (!string.IsNullOrWhiteSpace(createdMaterialsSummary))
+            {
+                reason += $" Đã lưu mã mới vào Master Data: {createdMaterialsSummary}.";
+            }
+        }
+        else if (actionType == AuditActionConstants.BomItemRemoved && changeContext != null)
+        {
+            includeBefore = true;
+            includeAfter = false;
+            if (!string.IsNullOrWhiteSpace(changeContext.PreviousMaterialCode))
+                beforeDict["MaterialCode"] = changeContext.PreviousMaterialCode.Trim().ToUpperInvariant();
+            if (!string.IsNullOrWhiteSpace(changeContext.PreviousMaterialName))
+                beforeDict["MaterialName"] = changeContext.PreviousMaterialName.Trim();
+            var oldQty = FormatQtyWithUom(changeContext.PreviousNetQtyPerUnit, changeContext.PreviousUnitOfMeasure);
+            if (!string.IsNullOrWhiteSpace(oldQty)) beforeDict["NetQtyPerUnit"] = oldQty;
+
+            var removedCode = changeContext.PreviousMaterialCode?.Trim().ToUpperInvariant() ?? "vật tư";
+            reason = $"Xóa nguyên vật liệu {removedCode} ({oldQty}) khỏi BOM sản phẩm {productSku}.";
+        }
+        else if (actionType == AuditActionConstants.BomMasterMaterialSaved && changeContext != null)
+        {
+            if (!string.IsNullOrWhiteSpace(changeContext.TargetMaterialCode))
+                afterDict["MaterialCode"] = changeContext.TargetMaterialCode.Trim().ToUpperInvariant();
+            if (!string.IsNullOrWhiteSpace(changeContext.TargetMaterialName))
+                afterDict["MaterialName"] = changeContext.TargetMaterialName.Trim();
+            if (!string.IsNullOrWhiteSpace(createdMaterialsSummary))
+                afterDict["CreatedMasterMaterials"] = createdMaterialsSummary;
+
+            reason = !string.IsNullOrWhiteSpace(createdMaterialsSummary)
+                ? $"Lưu thêm nguyên vật liệu mới vào Master Data từ BOM sản phẩm {productSku}: {createdMaterialsSummary}."
+                : $"Lưu thêm nguyên vật liệu mới vào Master Data từ BOM sản phẩm {productSku}.";
+        }
+        else if (actionKey == "CATALOG_INHERITED" && changeContext != null)
+        {
+            var rowsCount = changeContext.AppliedRowsCount ?? afterLinesCount ?? 0;
+            if (!string.IsNullOrWhiteSpace(changeContext.SourceFileName))
+                afterDict["SourceFile"] = $"Mẫu SKU {changeContext.SourceFileName}";
+            if (rowsCount > 0)
+                afterDict["MaterialLinesCount"] = $"{rowsCount} dòng";
+            if (afterScrapRate.HasValue)
+                afterDict["ScrapRatePercent"] = $"{afterScrapRate.Value:0.##}%";
+
+            reason = !string.IsNullOrWhiteSpace(changeContext.SourceFileName)
+                ? $"Kế thừa định mức BOM ({rowsCount} dòng) từ sản phẩm mẫu {changeContext.SourceFileName} cho sản phẩm {productSku}."
+                : defaultReason;
+        }
+        else
+        {
+            if (beforeScrapRate.HasValue || beforeLinesCount.HasValue || !string.IsNullOrWhiteSpace(beforeStatus))
+            {
+                includeBefore = true;
+                if (beforeScrapRate.HasValue) beforeDict["ScrapRatePercent"] = $"{beforeScrapRate.Value:0.##}%";
+                if (beforeLinesCount.HasValue) beforeDict["MaterialLinesCount"] = $"{beforeLinesCount.Value} dòng";
+                if (!string.IsNullOrWhiteSpace(beforeStatus)) beforeDict["BomStatus"] = beforeStatus;
+            }
+            if (afterScrapRate.HasValue) afterDict["ScrapRatePercent"] = $"{afterScrapRate.Value:0.##}%";
+            if (afterLinesCount.HasValue) afterDict["MaterialLinesCount"] = $"{afterLinesCount.Value} dòng";
+            if (!string.IsNullOrWhiteSpace(afterStatus)) afterDict["BomStatus"] = afterStatus;
+            if (!string.IsNullOrWhiteSpace(createdMaterialsSummary))
+                afterDict["CreatedMasterMaterials"] = createdMaterialsSummary;
+        }
+
+        return new AuditLog
+        {
+            UserId = currentUserId,
+            ActionType = actionType,
+            EntityName = "BomHeader",
+            EntityId = bomId > 0 ? bomId.ToString() : $"ITEM-{orderItemId}",
+            BeforeState = includeBefore ? JsonSerializer.Serialize(beforeDict) : null,
+            AfterState = includeAfter ? JsonSerializer.Serialize(afterDict) : null,
+            Reason = reason,
+            CreatedAt = now
+        };
     }
 
     /// <summary>

@@ -101,6 +101,11 @@ public static class AuditActionConstants
     public const string BomCreated = "BOM_CREATED";
     public const string BomUpdated = "BOM_UPDATED";
     public const string BomApproved = "BOM_APPROVED";
+    public const string BomExcelApplied = "BOM_EXCEL_APPLIED";
+    public const string BomItemAdded = "BOM_ITEM_ADDED";
+    public const string BomItemUpdated = "BOM_ITEM_UPDATED";
+    public const string BomItemRemoved = "BOM_ITEM_REMOVED";
+    public const string BomMasterMaterialSaved = "BOM_MASTER_MATERIAL_SAVED";
     public const string RoutingConfigured = "ROUTING_CONFIGURED";
 
     // Phân hệ 6: Inventory, MRP Auto-Allocation & Consolidated PR (INV - QT-03, SC-12..SC-15)

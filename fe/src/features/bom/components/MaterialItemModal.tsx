@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { isAxiosError } from "axios";
 import { catalogApi } from "../../catalog/api/catalogApi";
 import { DEFAULT_MASTER_MATERIALS } from "../../catalog/data/defaultMaterials";
 import type { MaterialCatalogDto } from "../../catalog/types";
-import type { BomDetailDto } from "../types";
+import type { BomDetailDto, CreatedMasterMaterialInfoDto } from "../types";
 import { isDiscreteUom } from "../../../lib/numberFormat";
 
 const MATERIAL_GROUP_OPTIONS = [
@@ -45,7 +46,10 @@ interface MaterialItemModalProps {
   isOpen: boolean;
   editingItem: BomDetailDto | null;
   onClose: () => void;
-  onSave: (item: BomDetailDto) => void;
+  onSave: (
+    item: BomDetailDto,
+    meta?: { createdMasterMaterial?: CreatedMasterMaterialInfoDto | null },
+  ) => void;
 }
 
 export default function MaterialItemModal({
@@ -80,6 +84,8 @@ export default function MaterialItemModal({
   const [newFscCertified, setNewFscCertified] = useState(false);
   const [pendingConfirmCreate, setPendingConfirmCreate] = useState(false);
   const [isCreatingMaterial, setIsCreatingMaterial] = useState(false);
+  const [createdMasterInSession, setCreatedMasterInSession] =
+    useState<CreatedMasterMaterialInfoDto | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -115,13 +121,31 @@ export default function MaterialItemModal({
   // Khởi tạo dữ liệu form mỗi khi mở modal hoặc đổi dòng đang sửa
   useEffect(() => {
     if (!isOpen) return;
-    setIsCreatingNewMode(false);
     setPendingConfirmCreate(false);
     setIsCreatingMaterial(false);
     setIsDropdownOpen(false);
     setErrorMsg("");
+    setCreatedMasterInSession(null);
 
-    if (editingItem) {
+    if (editingItem && (editingItem.isNewMaterial || editingItem.materialId <= 0)) {
+      // Dòng nguyên liệu mới từ Excel chưa có trong Master Data -> mở sẵn chế độ chỉnh sửa & lưu vào Master Data (có thể bấm Quay lại để chọn mã có sẵn)
+      setIsCreatingNewMode(true);
+      setSelectedMaterialId(null);
+      setSearchQuery("");
+      setMaterialCode("");
+      setMaterialGroup("");
+      setMaterialName("");
+      setDimensionSpec("");
+      setUnitOfMeasure("");
+      setNewMaterialCode((editingItem.materialCode || "").trim().toUpperCase());
+      setNewMaterialGroup(editingItem.materialGroup || "HARDWARE");
+      setNewMaterialName(editingItem.materialName || "");
+      setNewDimensionSpec(editingItem.dimensionSpec || editingItem.componentDimensionSpec || "");
+      setNewUnitOfMeasure(editingItem.unitOfMeasure || "PCS");
+      setNewFscCertified(Boolean(editingItem.fscCertified));
+      setNetQtyPerUnit(String(editingItem.netQtyPerUnit || 1));
+    } else if (editingItem) {
+      setIsCreatingNewMode(false);
       setSelectedMaterialId(editingItem.materialId > 0 ? editingItem.materialId : null);
       setSearchQuery(`[${editingItem.materialCode}] ${editingItem.materialName}`);
       setMaterialCode(editingItem.materialCode);
@@ -131,6 +155,7 @@ export default function MaterialItemModal({
       setUnitOfMeasure(editingItem.unitOfMeasure || "");
       setNetQtyPerUnit(String(editingItem.netQtyPerUnit));
     } else {
+      setIsCreatingNewMode(false);
       setSelectedMaterialId(null);
       setSearchQuery("");
       setMaterialCode("");
@@ -327,15 +352,25 @@ export default function MaterialItemModal({
       };
 
       setMasterMaterials((prev) => [createdMat, ...prev]);
+      setCreatedMasterInSession({
+        materialCode: createdMat.materialCode,
+        materialName: createdMat.materialName,
+        materialGroup: createdMat.materialGroup,
+        unitOfMeasure: createdMat.unitOfMeasure,
+        dimensionSpec: createdMat.dimensionSpec ?? null,
+      });
       setPendingConfirmCreate(false);
       setIsCreatingNewMode(false);
       applySelectedMaterial(createdMat);
       setErrorMsg("");
-    } catch (err: any) {
-      const msg =
-        err?.response?.data?.message ||
-        err?.message ||
-        "Không thể thêm vật tư mới vào Master Data. Vui lòng kiểm tra lại dữ liệu hoặc phân quyền tài khoản.";
+    } catch (err: unknown) {
+      const msg = isAxiosError(err)
+        ? err.response?.data?.message ||
+          err.message ||
+          "Không thể thêm vật tư mới vào Master Data. Vui lòng kiểm tra lại dữ liệu hoặc phân quyền tài khoản."
+        : err instanceof Error
+          ? err.message
+          : "Không thể thêm vật tư mới vào Master Data. Vui lòng kiểm tra lại dữ liệu hoặc phân quyền tài khoản.";
       setErrorMsg(msg);
       setPendingConfirmCreate(false);
     } finally {
@@ -376,20 +411,33 @@ export default function MaterialItemModal({
       return;
     }
 
-    onSave({
-      bomDetailId: editingItem?.bomDetailId || Date.now(),
-      materialId: selectedMaterial.materialId,
-      materialCode: selectedMaterial.materialCode,
-      materialGroup: selectedMaterial.materialGroup,
-      materialName: selectedMaterial.materialName,
-      dimensionSpec: selectedMaterial.dimensionSpec || null,
-      fscCertified: selectedMaterial.fscCertified,
-      unitOfMeasure: selectedMaterial.unitOfMeasure || "PCS",
-      netQtyPerUnit: parsedQty,
-      grossTotalDemand: editingItem?.grossTotalDemand || 0,
-      availableStock: selectedMaterial.currentStockQty ?? editingItem?.availableStock,
-      notes: null,
-    });
+    onSave(
+      {
+        bomDetailId: editingItem?.bomDetailId || Date.now(),
+        materialId: selectedMaterial.materialId,
+        materialCode: selectedMaterial.materialCode,
+        materialGroup: selectedMaterial.materialGroup,
+        materialName: selectedMaterial.materialName,
+        dimensionSpec: selectedMaterial.dimensionSpec || null,
+        fscCertified: selectedMaterial.fscCertified,
+        unitOfMeasure: selectedMaterial.unitOfMeasure || "PCS",
+        netQtyPerUnit: parsedQty,
+        grossTotalDemand: editingItem?.grossTotalDemand || 0,
+        availableStock: selectedMaterial.currentStockQty ?? editingItem?.availableStock,
+        subAssemblyName: editingItem?.subAssemblyName ?? null,
+        componentDimensionSpec: editingItem?.componentDimensionSpec ?? null,
+        notes: editingItem?.notes ?? null,
+        isNewMaterial: false,
+      },
+      {
+        createdMasterMaterial:
+          createdMasterInSession &&
+          createdMasterInSession.materialCode.toUpperCase() ===
+            selectedMaterial.materialCode.toUpperCase()
+            ? createdMasterInSession
+            : null,
+      },
+    );
     onClose();
   };
 
@@ -795,7 +843,11 @@ export default function MaterialItemModal({
               onClick={isCreatingNewMode ? handleBackToCombobox : onClose}
               className="px-4 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-sm font-semibold rounded-lg transition cursor-pointer"
             >
-              {isCreatingNewMode ? "Quay lại" : "Hủy"}
+              {isCreatingNewMode
+                ? editingItem && (editingItem.isNewMaterial || editingItem.materialId <= 0)
+                  ? "Đổi sang mã sẵn có"
+                  : "Quay lại"
+                : "Hủy"}
             </button>
             {isCreatingNewMode ? (
               <button

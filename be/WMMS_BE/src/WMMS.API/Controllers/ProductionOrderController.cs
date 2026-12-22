@@ -56,7 +56,7 @@ public class ProductionOrderController : ControllerBase
     /// SC-19 &amp; UC-62: Thuật toán tách lô sản xuất thông minh &amp; Phát hành Lệnh sản xuất (Production Order Release).
     /// </summary>
     /// <remarks>
-    /// API cho phép Quản đốc hoặc Tổ trưởng phát hành Lệnh sản xuất từ dòng sản phẩm đơn hàng (<c>OrderItemId</c>):
+    /// API chỉ cho phép Tổ trưởng sản xuất (<c>LEADER</c>) phát hành Lệnh sản xuất từ dòng sản phẩm đơn hàng (<c>OrderItemId</c>):
     /// <list type="bullet">
     ///   <item><b>Tách lô tự động:</b> Chia đều theo công suất định mức của trạm máy (<c>MaxBatchSize</c>, mặc định 100 SP/lô).</item>
     ///   <item><b>Tách lô tùy chỉnh:</b> Phân bổ theo mảng số lượng tùy biến (<c>CustomBatchSplits</c>, ví dụ: [100, 100, 50]).</item>
@@ -69,7 +69,7 @@ public class ProductionOrderController : ControllerBase
     /// <response code="400">Dữ liệu yêu cầu không hợp lệ hoặc vi phạm quy tắc chia lô / BOM chưa duyệt.</response>
     /// <response code="404">Không tìm thấy dòng sản phẩm đơn hàng.</response>
     [HttpPost("generate-batches")]
-    [Authorize(Roles = $"{RoleConstants.Owner},{RoleConstants.Leader}")]
+    [Authorize(Roles = RoleConstants.Leader)]
     public async Task<ActionResult<ApiResponse<ProductionOrderSummaryDto>>> GenerateBatches([FromBody] GenerateBatchesRequestDto request)
     {
         // 1. Kiểm tra tính hợp lệ dữ liệu đầu vào thông qua FluentValidation

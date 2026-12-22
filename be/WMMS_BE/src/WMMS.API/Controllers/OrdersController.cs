@@ -293,10 +293,11 @@ public class OrdersController : ApiControllerBase
     }
 
     /// <summary>
-    /// Xem danh sách Lịch sử thay đổi đơn hàng (Khởi tạo Space, Thêm/Sửa/Xóa sản phẩm) từ bảng <c>audit_logs</c> bất biến (chỉ SALES &amp; OWNER).
+    /// Xem danh sách Lịch sử thay đổi đơn hàng &amp; định mức BOM (Khởi tạo Space, Thêm/Sửa/Xóa sản phẩm, Áp dụng BOM Excel, Đổi mã/Thêm/Xóa NVL BOM, Lưu Master Data)
+    /// từ bảng <c>audit_logs</c> bất biến (SALES, OWNER &amp; PLANNER).
     /// </summary>
     [HttpGet("change-history")]
-    [Authorize(Roles = $"{RoleConstants.Sales},{RoleConstants.Owner}")]
+    [Authorize(Roles = $"{RoleConstants.Sales},{RoleConstants.Owner},{RoleConstants.Planner}")]
     [ProducesResponseType(typeof(ApiResponse<PagedResult<OrderChangeHistoryItemDto>>), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetOrderChangeHistoryAsync(
         [FromQuery] OrderChangeHistoryFilterDto filter,

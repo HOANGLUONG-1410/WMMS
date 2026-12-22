@@ -13,17 +13,32 @@ const ACTION_OPTIONS = [
   { value: "ORDER_ITEM_ADDED", label: "Thêm sản phẩm" },
   { value: "ORDER_ITEM_UPDATED", label: "Sửa sản phẩm" },
   { value: "ORDER_ITEM_REMOVED", label: "Xóa sản phẩm" },
+  { value: "BOM_EXCEL_APPLIED", label: "Áp dụng BOM Excel" },
+  { value: "BOM_ITEM_UPDATED", label: "Sửa / Đổi mã NVL BOM" },
+  { value: "BOM_ITEM_ADDED", label: "Thêm NVL BOM" },
+  { value: "BOM_ITEM_REMOVED", label: "Xóa NVL BOM" },
+  { value: "BOM_MASTER_MATERIAL_SAVED", label: "Lưu mã mới Master Data" },
+  { value: "BOM_UPDATED", label: "Cập nhật BOM" },
+  { value: "BOM_APPROVED", label: "Duyệt BOM" },
 ];
 
 function getActionBadgeStyle(actionType: string): string {
   switch (actionType) {
     case "CONFIRM_PO_STAGING":
+    case "BOM_EXCEL_APPLIED":
       return "bg-blue-50 text-blue-700 border-blue-200";
     case "ORDER_ITEM_ADDED":
+    case "BOM_ITEM_ADDED":
+    case "BOM_APPROVED":
       return "bg-emerald-50 text-emerald-700 border-emerald-200";
     case "ORDER_ITEM_UPDATED":
+    case "BOM_ITEM_UPDATED":
+    case "BOM_UPDATED":
       return "bg-amber-50 text-amber-700 border-amber-200";
+    case "BOM_MASTER_MATERIAL_SAVED":
+      return "bg-indigo-50 text-indigo-700 border-indigo-200";
     case "ORDER_ITEM_REMOVED":
+    case "BOM_ITEM_REMOVED":
       return "bg-rose-50 text-rose-700 border-rose-200";
     default:
       return "bg-slate-100 text-slate-700 border-slate-200";
@@ -36,6 +51,8 @@ function getRoleBadgeStyle(role: string): string {
       return "bg-indigo-50 text-indigo-700 border-indigo-200";
     case "SALES":
       return "bg-sky-50 text-sky-700 border-sky-200";
+    case "PLANNER":
+      return "bg-teal-50 text-teal-700 border-teal-200";
     default:
       return "bg-slate-100 text-slate-600 border-slate-200";
   }
@@ -55,7 +72,7 @@ export default function OrderChangeHistoryPage() {
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
   const [pageNumber, setPageNumber] = useState(1);
-  const [pageSize, setPageSize] = useState(20);
+  const [pageSize, setPageSize] = useState(6);
   const [selectedItem, setSelectedItem] =
     useState<OrderChangeHistoryItem | null>(null);
 
@@ -93,18 +110,18 @@ export default function OrderChangeHistoryPage() {
   };
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] p-6">
-      <div className="max-w-7xl mx-auto space-y-5">
+    <div className="min-h-screen bg-[#F8FAFC] px-5 py-4">
+      <div className="max-w-7xl mx-auto space-y-3.5">
         {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h1 className="text-xl font-bold tracking-tight text-slate-900">
             Lịch sử thay đổi đơn hàng
           </h1>
           <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={() => refetch()}
-              className="px-3.5 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition cursor-pointer"
+              className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition cursor-pointer"
             >
               Làm mới
             </button>
@@ -112,7 +129,7 @@ export default function OrderChangeHistoryPage() {
         </div>
 
         {/* Filter Bar */}
-        <div className="bg-white rounded-xl border border-slate-200 shadow-xs p-4">
+        <div className="bg-white rounded-xl border border-slate-200 shadow-xs px-4 py-3">
           <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
             <div className="md:col-span-4">
               <label className="block text-xs font-semibold text-slate-600 mb-1">
@@ -125,7 +142,7 @@ export default function OrderChangeHistoryPage() {
                   setSearchKeyword(e.target.value);
                   setPageNumber(1);
                 }}
-                placeholder="Mã PO, SpaceKey, SKU, người thực hiện..."
+                placeholder="Mã PO, SpaceKey, SKU, mã NVL, file Excel, người thực hiện..."
                 className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
               />
             </div>
@@ -209,52 +226,67 @@ export default function OrderChangeHistoryPage() {
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
-                  <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold uppercase tracking-wider text-slate-600">
-                    <th className="py-3 px-4 whitespace-nowrap">Thời gian</th>
-                    <th className="py-3 px-4 whitespace-nowrap">
+                  <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-600">
+                    <th className="py-2.5 px-3 whitespace-nowrap">Thời gian</th>
+                    <th className="py-2.5 px-3 whitespace-nowrap">
                       Đơn hàng / Space
                     </th>
-                    <th className="py-3 px-4 whitespace-nowrap">
+                    <th className="py-2.5 px-3 whitespace-nowrap">
                       Người thực hiện
                     </th>
-                    <th className="py-3 px-4 whitespace-nowrap">
+                    <th className="py-2.5 px-3 whitespace-nowrap">
                       Loại thay đổi
                     </th>
-                    <th className="py-3 px-4 whitespace-nowrap">Sản phẩm</th>
-                    <th className="py-3 px-4">Chi tiết thay đổi</th>
+                    <th className="py-2.5 px-3 whitespace-nowrap">Sản phẩm</th>
+                    <th className="py-2.5 px-3">Chi tiết thay đổi</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-200 text-sm">
+                <tbody className="divide-y divide-slate-200 text-xs">
                   {items.map((item) => (
                     <tr
                       key={item.logId}
-                      className="hover:bg-slate-50/70 transition align-top"
+                      className="hover:bg-slate-50/70 transition align-middle"
                     >
-                      <td className="py-3.5 px-4 whitespace-nowrap text-slate-600 font-mono text-xs">
+                      <td className="py-2 px-3 whitespace-nowrap text-slate-600 font-mono text-[11px]">
                         {formatDateTimeVn(item.createdAt)}
                       </td>
 
-                      <td className="py-3.5 px-4 whitespace-nowrap">
-                        <div className="font-semibold text-slate-900">
+                      <td className="py-2 px-3 whitespace-nowrap">
+                        <div className="font-semibold text-slate-900 leading-tight">
                           {item.poNumber || "—"}
                         </div>
-                        {item.spaceKey ? (
+                        {(item.recordCategory === "BOM" ||
+                          item.actionType.startsWith("BOM_")) &&
+                        item.productSku ? (
+                          item.spaceKey && item.orderItemId ? (
+                            <Link
+                              to={`/bom?spaceKey=${encodeURIComponent(item.spaceKey)}&orderItemId=${item.orderItemId}&sku=${encodeURIComponent(item.productSku)}`}
+                              className="text-[11px] font-mono text-blue-600 hover:text-blue-800 hover:underline"
+                            >
+                              {item.productSku}
+                            </Link>
+                          ) : (
+                            <span className="text-[11px] font-mono text-blue-700">
+                              {item.productSku}
+                            </span>
+                          )
+                        ) : item.spaceKey ? (
                           <Link
                             to={`/orders/spaces/${encodeURIComponent(item.spaceKey)}`}
-                            className="text-xs font-mono text-blue-600 hover:text-blue-800 hover:underline"
+                            className="text-[11px] font-mono text-blue-600 hover:text-blue-800 hover:underline"
                           >
                             {item.spaceKey}
                           </Link>
                         ) : null}
                       </td>
 
-                      <td className="py-3.5 px-4 whitespace-nowrap">
-                        <div className="font-medium text-slate-800">
+                      <td className="py-2 px-3 whitespace-nowrap">
+                        <div className="font-medium text-slate-800 leading-tight">
                           {item.actorName}
                         </div>
                         {item.actorRole ? (
                           <span
-                            className={`inline-flex mt-1 px-2 py-0.5 text-[11px] font-semibold rounded border ${getRoleBadgeStyle(
+                            className={`inline-flex mt-0.5 px-1.5 py-0 text-[10px] font-semibold rounded border ${getRoleBadgeStyle(
                               item.actorRole,
                             )}`}
                           >
@@ -263,9 +295,9 @@ export default function OrderChangeHistoryPage() {
                         ) : null}
                       </td>
 
-                      <td className="py-3.5 px-4 whitespace-nowrap">
+                      <td className="py-2 px-3 whitespace-nowrap">
                         <span
-                          className={`inline-flex px-2.5 py-1 text-xs font-semibold rounded-md border ${getActionBadgeStyle(
+                          className={`inline-flex px-2 py-0.5 text-[11px] font-semibold rounded-md border ${getActionBadgeStyle(
                             item.actionType,
                           )}`}
                         >
@@ -273,14 +305,14 @@ export default function OrderChangeHistoryPage() {
                         </span>
                       </td>
 
-                      <td className="py-3.5 px-4 min-w-[160px]">
+                      <td className="py-2 px-3 min-w-[140px] max-w-[190px]">
                         {item.productSku ? (
                           <div>
-                            <div className="font-mono text-xs font-semibold text-slate-900">
+                            <div className="font-mono text-[11px] font-semibold text-slate-900 leading-tight">
                               {item.productSku}
                             </div>
                             {item.productName ? (
-                              <div className="text-xs text-slate-600 line-clamp-2 mt-0.5">
+                              <div className="text-[11px] text-slate-500 truncate mt-0.5" title={item.productName}>
                                 {item.productName}
                               </div>
                             ) : null}
@@ -290,53 +322,52 @@ export default function OrderChangeHistoryPage() {
                         )}
                       </td>
 
-                      <td className="py-3.5 px-4 min-w-[260px]">
-                        <div className="text-slate-800 text-xs font-medium">
-                          {item.summary}
+                      <td className="py-2 px-3 min-w-[260px]">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="text-slate-800 text-xs font-medium line-clamp-1" title={item.summary}>
+                            {item.summary}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedItem(item)}
+                            className="text-[11px] font-semibold text-blue-600 hover:text-blue-800 hover:underline cursor-pointer shrink-0"
+                          >
+                            Xem chi tiết
+                          </button>
                         </div>
 
                         {item.fieldChanges && item.fieldChanges.length > 0 ? (
-                          <div className="mt-2 flex flex-wrap gap-1.5">
-                            {item.fieldChanges.slice(0, 3).map((diff, idx) => (
+                          <div className="mt-1 flex flex-wrap items-center gap-1">
+                            {item.fieldChanges.slice(0, 2).map((diff, idx) => (
                               <span
                                 key={`${item.logId}-${diff.fieldName}-${idx}`}
-                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-100 border border-slate-200 text-[11px] text-slate-700"
+                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-[10px] text-slate-700 max-w-[260px] truncate"
                               >
-                                <span className="font-semibold">
+                                <span className="font-semibold shrink-0">
                                   {diff.fieldLabel}:
                                 </span>
                                 {diff.oldValue ? (
-                                  <span className="line-through text-rose-600">
+                                  <span className="line-through text-rose-600 truncate">
                                     {diff.oldValue}
                                   </span>
                                 ) : null}
                                 {diff.oldValue && diff.newValue ? (
-                                  <span className="text-slate-400">→</span>
+                                  <span className="text-slate-400 shrink-0">→</span>
                                 ) : null}
                                 {diff.newValue ? (
-                                  <span className="font-medium text-emerald-700">
+                                  <span className="font-medium text-emerald-700 truncate">
                                     {diff.newValue}
                                   </span>
                                 ) : null}
                               </span>
                             ))}
-                            {item.fieldChanges.length > 3 ? (
-                              <span className="text-[11px] text-slate-500 self-center">
-                                +{item.fieldChanges.length - 3} trường khác
+                            {item.fieldChanges.length > 2 ? (
+                              <span className="text-[10px] text-slate-500">
+                                +{item.fieldChanges.length - 2}
                               </span>
                             ) : null}
                           </div>
                         ) : null}
-
-                        <div className="mt-2">
-                          <button
-                            type="button"
-                            onClick={() => setSelectedItem(item)}
-                            className="text-xs font-semibold text-blue-600 hover:text-blue-800 hover:underline cursor-pointer"
-                          >
-                            Xem chi tiết
-                          </button>
-                        </div>
                       </td>
                     </tr>
                   ))}
@@ -360,6 +391,7 @@ export default function OrderChangeHistoryPage() {
                 }}
                 className="px-2 py-1 border border-slate-300 rounded bg-white text-xs"
               >
+                <option value={6}>6 / trang</option>
                 <option value={10}>10 / trang</option>
                 <option value={20}>20 / trang</option>
                 <option value={50}>50 / trang</option>

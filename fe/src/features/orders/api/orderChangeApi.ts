@@ -23,8 +23,10 @@ export interface OrderChangeHistoryItem {
   createdAt: string;
   actionType: string;
   actionLabel: string;
+  recordCategory?: "ORDER" | "BOM" | string;
   poNumber: string;
   spaceKey: string;
+  orderItemId?: number | null;
   actorName: string;
   actorRole: string;
   productSku?: string | null;
@@ -69,7 +71,7 @@ export const orderChangeApi = {
   },
 
   async addItem(spaceKey: string, payload: UpsertOrderSpaceItemPayload) {
-    const res = await apiClient.post<ApiResponseEnvelope<any>>(
+    const res = await apiClient.post<ApiResponseEnvelope<unknown>>(
       `/orders/spaces/${encodeURIComponent(spaceKey)}/items`,
       payload,
     );
@@ -81,7 +83,7 @@ export const orderChangeApi = {
     orderItemId: number,
     payload: UpsertOrderSpaceItemPayload,
   ) {
-    const res = await apiClient.put<ApiResponseEnvelope<any>>(
+    const res = await apiClient.put<ApiResponseEnvelope<unknown>>(
       `/orders/spaces/${encodeURIComponent(spaceKey)}/items/${orderItemId}`,
       payload,
     );
@@ -89,7 +91,7 @@ export const orderChangeApi = {
   },
 
   async deleteItem(spaceKey: string, orderItemId: number, reason?: string) {
-    const res = await apiClient.delete<ApiResponseEnvelope<any>>(
+    const res = await apiClient.delete<ApiResponseEnvelope<unknown>>(
       `/orders/spaces/${encodeURIComponent(spaceKey)}/items/${orderItemId}`,
       {
         params: { reason: reason?.trim() || undefined },

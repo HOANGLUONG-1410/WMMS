@@ -340,7 +340,7 @@ public class OrderChangeFieldDiffDto
 }
 
 /// <summary>
-/// Một dòng bản ghi trên màn hình Lịch sử thay đổi đơn hàng (đọc từ bảng <c>audit_logs</c> bất biến, GBR-05).
+/// Một dòng bản ghi trên màn hình Lịch sử thay đổi đơn hàng (bao gồm cả thay đổi Đơn hàng Sales và thay đổi Định mức BOM, đọc từ bảng <c>audit_logs</c> bất biến, GBR-05).
 /// </summary>
 public class OrderChangeHistoryItemDto
 {
@@ -348,8 +348,12 @@ public class OrderChangeHistoryItemDto
     public DateTime CreatedAt { get; set; }
     public string ActionType { get; set; } = string.Empty;
     public string ActionLabel { get; set; } = string.Empty;
+    /// <summary>Phân loại nhóm bản ghi: <c>ORDER</c> (đơn hàng Sales) hoặc <c>BOM</c> (định mức BOM sản phẩm).</summary>
+    public string RecordCategory { get; set; } = "ORDER";
     public string PoNumber { get; set; } = string.Empty;
     public string SpaceKey { get; set; } = string.Empty;
+    /// <summary>ID dòng sản phẩm đơn hàng (có giá trị với bản ghi BOM để điều hướng thẳng tới màn hình BOM của sản phẩm).</summary>
+    public long? OrderItemId { get; set; }
     public string ActorName { get; set; } = string.Empty;
     public string ActorRole { get; set; } = string.Empty;
     public string? ProductSku { get; set; }

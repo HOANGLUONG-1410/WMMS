@@ -6,7 +6,6 @@ import type {
   BomDto,
   BomExcelColumnMappingDto,
   CalculateDemandRequestDto,
-  ConfirmBomStagingRequestDto,
   CreateBomRequestDto,
   RoutingStageDto,
   UpdateBomRequestDto,
@@ -213,18 +212,5 @@ export function usePreviewBomStaging() {
         columnMapping,
         targetProductSku,
       }),
-  });
-}
-
-export function useConfirmBomStaging() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    meta: { skipGlobalErrorToast: true },
-    mutationFn: (payload: ConfirmBomStagingRequestDto) => bomApi.confirmBomStaging(payload),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["bom"] });
-      queryClient.invalidateQueries({ queryKey: ["order-space"] });
-      queryClient.invalidateQueries({ queryKey: ["sales-orders"] });
-    },
   });
 }

@@ -152,6 +152,11 @@ export const router = createBrowserRouter([
         element: <ProtectedRoute allowedRoles={[ROLES.SALES, ROLES.OWNER]} />,
         children: [
           { path: "/orders/staging", element: <StagingGridPage /> },
+        ],
+      },
+      {
+        element: <ProtectedRoute allowedRoles={[ROLES.SALES, ROLES.OWNER, ROLES.PLANNER]} />,
+        children: [
           { path: "/orders/history", element: <OrderChangeHistoryPage /> },
         ],
       },
